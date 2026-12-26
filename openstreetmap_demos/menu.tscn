@@ -40,6 +40,21 @@ layout_mode = 2
 size_flags_horizontal = 3
 text = "Clear storage"
 
+[node name="Download" type="Button" parent="VBoxContainer/Buttons"]
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Download the app"
+
+[node name="Downloads" type="GridContainer" parent="VBoxContainer"]
+visible = false
+layout_mode = 2
+
+[node name="Back" type="Button" parent="VBoxContainer/Downloads"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Back"
+
 [node name="Sound" type="Label" parent="VBoxContainer"]
 visible = false
 layout_mode = 2
@@ -85,6 +100,8 @@ horizontal_alignment = 1
 [connection signal="pressed" from="VBoxContainer/Buttons/Vehicle" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/car/test.tscn"]]
 [connection signal="pressed" from="VBoxContainer/Buttons/ThirdPerson" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/third_person/test.tscn"]]
 [connection signal="pressed" from="VBoxContainer/Buttons/FullScreen" to="." method="_on_FullScreen_pressed"]
+[connection signal="pressed" from="VBoxContainer/Buttons/Download" to="." method="show_downloads" binds= [true]]
+[connection signal="pressed" from="VBoxContainer/Downloads/Back" to="." method="show_downloads" binds= [false]]
 [connection signal="pressed" from="VBoxContainer/Protection/Help" to="." method="show_help" binds= [true]]
 [connection signal="pressed" from="VBoxContainer/Protection/Copy" to="." method="_on_Copy_pressed"]
 [connection signal="pressed" from="VBoxContainer/Protection/Back" to="." method="show_help" binds= [false]]

@@ -26,6 +26,7 @@ func _ready():
 		if !JavaScriptBridge.pwa_update_available.is_connected(Browser.update_app):
 			JavaScriptBridge.pwa_update_available.connect(Browser.update_app)
 		Browser.check_for_update()
+		find_downloads()
 	$VBoxContainer/Protection.visible = Browser.hides_graphics()
 	$VBoxContainer/Sound.visible = !Browser.has_sound()
 	$VBoxContainer/Version.text = "Version "+ProjectSettings.get_setting("application/config/version")
@@ -38,6 +39,7 @@ func fit_notice():
 	$VBoxContainer/Protection.custom_minimum_size.x = min(size.x-24, 560)
 	$VBoxContainer/Sound.custom_minimum_size.x = min(size.x-24, 560)
 	$VBoxContainer/Buttons.columns = 2 if size.y < 420 else 1
+	$VBoxContainer/Downloads.columns = $VBoxContainer/Buttons.columns
 
 func _process(_delta):
 	$VBoxContainer/Buttons/FullScreen.visible = DemoInterface.can_fill_screen()
@@ -74,7 +76,40 @@ func _on_Button_pressed(path):
 		await get_tree().process_frame
 	get_tree().change_scene_to_packed(ResourceLoader.load_threaded_get(path))
 
+# Web pages that have a downloads folder beside them also offer the app for other systems, see README.md
+const DOWNLOADS = "downloads/"
+const PLATFORM_FEATURES = { "Android": "web_android", "Windows": "web_windows", "Linux": "web_linuxbsd", "macOS": "web_macos" }
+
+func find_downloads():
+	var request = HTTPRequest.new()
+	add_child(request)
+	if request.request(Browser.get_page_url(DOWNLOADS+"downloads.json")) != OK:
+		return
+	var answer = await request.request_completed
+	request.queue_free()
+	var list = JSON.parse_string(answer[3].get_string_from_utf8()) if answer[1] == 200 else null
+	if !(list is Array) or list.is_empty():
+		return
+	# The system that runs the browser comes first
+	list.sort_custom(func(a, b): return is_own_system(a) and !is_own_system(b))
+	for download in list:
+		var button = Button.new()
+		button.text = "%s (%s)" % [ download.name, String.humanize_size(int(download.size)) ]
+		button.size_flags_horizontal = SIZE_EXPAND_FILL
+		button.pressed.connect(func(): Browser.download(Browser.get_page_url(DOWNLOADS+str(download.file).get_file())))
+		$VBoxContainer/Downloads.add_child(button)
+	$VBoxContainer/Downloads.move_child($VBoxContainer/Downloads/Back, -1)
+	$VBoxContainer/Buttons/Download.show()
+
+static func is_own_system(download) -> bool:
+	return OS.has_feature(PLATFORM_FEATURES.get(download.name, "web_other"))
+
+func show_downloads(is_open: bool):
+	$VBoxContainer/Buttons.visible = !is_open
+	$VBoxContainer/Downloads.visible = is_open
+
 func show_help(is_open: bool):
+	show_downloads(false)
 	$VBoxContainer/Buttons.visible = !is_open
 	$VBoxContainer/Protection/Text.text = PROTECTION_HELP if is_open else notice
 	$VBoxContainer/Protection/Help.visible = !is_open

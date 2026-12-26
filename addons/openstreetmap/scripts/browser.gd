@@ -64,3 +64,11 @@ static func get_site_domain() -> String:
 		return ".".join(labels)
 	var count = 3 if labels[-1].length() == 2 and labels[-2].length() <= 3 else 2
 	return ".".join(labels.slice(-count))
+
+# Returns the address of a file beside the web page
+static func get_page_url(file: String) -> String:
+	return str(JavaScriptBridge.eval("new URL(%s, location.href).href" % JSON.stringify(file), true))
+
+# Saves a file in the download folder of the browser, and the game goes on meanwhile
+static func download(url: String):
+	JavaScriptBridge.eval("{ const link = document.createElement('a'); link.href = %s; link.download = ''; document.body.append(link); link.click(); link.remove(); }" % JSON.stringify(url), true)

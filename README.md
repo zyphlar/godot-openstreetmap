@@ -27,6 +27,13 @@ The game never downloads from OpenStreetMap itself. A map server does it once fo
 
 Maps stay on the device. Those older than a day get downloaded again while their area is open, and the stored ones stay in use until then and without internet. Set `osm.max_map_age_hours` to change that, and 0 keeps them forever.
 
+## Downloads on the web
+The main menu of the web version offers the app for other systems when there's a `downloads` folder beside `index.html`. Put the files there together with a `downloads.json` that lists them, with sizes in bytes. `name` has to be Android, Windows, Linux or macOS for the menu to put the visitor's own system first.
+
+```json
+[ { "name": "Windows", "file": "godot-openstreetmap-windows.zip", "size": 97971749 } ]
+```
+
 ## Building colors
 Buildings use the `building:colour` and `roof:colour` tags from OSM, and fall back to a typical color for `building:material` and `roof:material`. Those materials also have a look of their own, with bricks, stone blocks, wood siding, metal ribs, glass panes, concrete panels, plaster, tiles or plants. Add more to `MATERIALS` in `global/osm.gd`. Buildings without any of those tags get neutral walls and roofs. Change `default_color` on a roof material to pick another roof color.
 
