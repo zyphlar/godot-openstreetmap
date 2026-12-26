@@ -71,6 +71,8 @@ func update_data(data):
 		for space in network.spaces:
 			for i in range(space.points.size()):
 				add_line(space.points[i-1], space.points[i], 0.1*scale_factor, BLUE if space.disabled else WHITE)
+		for i in range(0, network.space_lines.size(), 2):
+			add_line(network.space_lines[i], network.space_lines[i+1], 0.1*scale_factor, WHITE)
 	for area in network.areas:
 		height = base_height+PATH_LAYER
 		var indexes = Geometry2D.triangulate_polygon(area.points)
