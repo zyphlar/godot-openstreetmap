@@ -82,6 +82,8 @@ const PLATFORM_FEATURES = { "Android": "web_android", "Windows": "web_windows", 
 
 func find_downloads():
 	var request = HTTPRequest.new()
+	# Browsers already unpack compressed answers
+	request.accept_gzip = false
 	add_child(request)
 	if request.request(Browser.get_page_url(DOWNLOADS+"downloads.json")) != OK:
 		return
