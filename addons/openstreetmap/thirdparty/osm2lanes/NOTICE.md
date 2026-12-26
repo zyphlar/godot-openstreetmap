@@ -9,5 +9,6 @@ Copyright A/B Street contributors. Licensed under the Apache License 2.0, see [L
 - Sidewalks also come from `sidewalk:left`, `sidewalk:right` and `sidewalk:both`, and aren't inferred when tags are missing.
 - Parking also comes from `parking:left`, `parking:right` and `parking:both`, and keeps its orientation.
 - Lane widths depend on the road class and are typical values in meters.
+- Highways, ramps and single-lane one-way roads get shoulders, and there are always two car widths of room.
 - Turn lanes are ordered correctly when driving on the left.
 - Railways aren't handled.

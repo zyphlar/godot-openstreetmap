@@ -235,6 +235,7 @@ static func _add_sidewalks_and_shoulders(sides, tags, drive_on_left):
 	var both = _is(tags, "sidewalk", [ "both" ]) or _is(tags, "sidewalk:both", [ "yes" ])
 	var left = both or _is(tags, "sidewalk", [ "left" ]) or _is(tags, "sidewalk:left", [ "yes" ])
 	var right = both or _is(tags, "sidewalk", [ "right" ]) or _is(tags, "sidewalk:right", [ "yes" ])
+	_add_wide_shoulders(sides, tags)
 	if left if drive_on_left else right:
 		forward.append(_lane(SIDEWALK, true))
 	if right if drive_on_left else left:
@@ -243,6 +244,27 @@ static func _add_sidewalks_and_shoulders(sides, tags, drive_on_left):
 		forward.append(_lane(SHOULDER, true))
 		if !sides.oneway:
 			backward.append(_lane(SHOULDER, false))
+
+# Highways, ramps and narrow one-way roads keep room to pass a stopped car, which isn't part of the original
+static func _add_wide_shoulders(sides, tags):
+	var highway = tags.get("highway", "")
+	var is_fast = highway.trim_suffix("_link") in [ "motorway", "trunk" ]
+	var is_narrow = sides.oneway and sides.forward.size() == 1 and highway != "service"
+	if sides.driving_lane != DRIVING or !(is_fast or highway.ends_with("_link") or is_narrow):
+		return
+	var outer = 2.4 if highway == "motorway" else 1.8
+	if sides.forward[-1].type == DRIVING:
+		sides.forward.append(_shoulder(true, outer))
+	if sides.oneway:
+		if sides.forward[0].type == DRIVING:
+			sides.forward.push_front(_shoulder(true, 0.8))
+	elif sides.backward[-1].type == DRIVING:
+		sides.backward.append(_shoulder(false, outer))
+
+static func _shoulder(forward: bool, width: float) -> Dictionary:
+	var lane = _lane(SHOULDER, forward)
+	lane.width = width
+	return lane
 
 static func _apply_turns(lanes, value, reverse):
 	if value == "":
@@ -268,7 +290,7 @@ static func _apply_width(lanes, tags) -> Array:
 					lane.width = 3.0 if tags.get("service", "") == "parking_aisle" else 2.0
 				else:
 					lane.width = 3.0
-				if tags.get("service", "") == "" and lanes.size() == 1 and highway != "motorway":
+				if tags.get("service", "") == "" and lanes.filter(func(other): return other.type != SHOULDER).size() == 1 and highway != "motorway":
 					lane.width = max(lane.width, 3.5)
 			PARKING:
 				lane.width = { parallel = 2.4, diagonal = 5.0, perpendicular = 5.2 }[lane.orientation]
@@ -277,7 +299,7 @@ static func _apply_width(lanes, tags) -> Array:
 			SIDEWALK:
 				lane.width = 1.8
 			SHOULDER:
-				lane.width = 0.5
+				lane.width = max(lane.width, 0.5)
 			FOOTWAY:
 				lane.width = 2.0
 			SHARED_USE:
