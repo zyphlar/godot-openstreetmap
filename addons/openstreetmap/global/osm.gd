@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 5
+const TWM_VERSION = 6
 
 # White with zero alpha marks a building part that has no color in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -90,6 +90,8 @@ func gen_twm(in_file, out_file, x, y):
 	parser.open(in_file)
 	var nodes = { }
 	var ways = { }
+	var building_relations = [ ]
+	var building_ways = { }
 	var buildings = [ ]
 	var houses = [ ]
 	var grasslands = [ ]
@@ -127,10 +129,18 @@ func gen_twm(in_file, out_file, x, y):
 				stack.back().nodes = [ ]
 				stack.back().type = "none"
 				stack.back().tags = { }
+				stack.back().refs = [ ]
 				last_node = null
 				last_node2 = null
+			elif name == "relation":
+				stack.back().tags = { }
+				stack.back().members = [ ]
+			elif name == "member":
+				if parser.get_named_attribute_value("type") == "way":
+					stack[stack.size()-2].members.append({ id = parser.get_named_attribute_value("ref"), role = parser.get_named_attribute_value("role") })
 			elif name == "nd":
 				var node = nodes[parser.get_named_attribute_value("ref")]
+				stack[stack.size()-2].refs.append(parser.get_named_attribute_value("ref"))
 				if last_node == null || (node-last_node).length() > 2:
 					if last_node2 != null && abs((last_node - last_node2).angle_to(node-last_node)) < 0.1:
 						stack[stack.size()-2].nodes.pop_back()
@@ -156,7 +166,7 @@ func gen_twm(in_file, out_file, x, y):
 								add_item(fountains, pos, 0.5)
 				if stack[stack_size-2].has("tags"):
 					stack[stack_size-2].tags[k] = v
-				if k == "building":
+				if k == "building" && v != "no":
 					stack[stack.size()-2].type = "building"
 				elif k == "landuse" && v == "grass" || k == "natural" && v == "grassland":
 					stack[stack.size()-2].type = "grassland"
@@ -166,42 +176,18 @@ func gen_twm(in_file, out_file, x, y):
 					stack[stack.size()-2].type = "road"
 				elif k == "lanes":
 					stack[stack.size()-2].lanes = int(v)
-				elif k == "building:levels":
-					stack[stack.size()-2].height = int(v)
 		elif type == XMLParser.NODE_ELEMENT_END:
 			pop_item = true
 		if pop_item:
 			# Operations that must be executed when exiting an XML node
-			if stack.back().name == "way":
+			if stack.back().name == "relation":
+				if stack.back().tags.get("type") == "multipolygon" and !stack.back().tags.has("building:part"):
+					building_relations.append(stack.back())
+			elif stack.back().name == "way":
 				var way_nodes = stack.back().nodes
+				ways[stack.back().id] = { refs = stack.back().refs, tags = stack.back().tags }
 				if stack.back().type == "building":
-					var building_nodes = geometry.fix_polygon(way_nodes)
-					if rect.has_point(way_center(building_nodes)):
-						var area = geometry.polygon_area(way_nodes)
-						if area < 0:
-							area = -area
-						else:
-							geometry.reverse_polygon(way_nodes)
-						var height = 0
-						if stack.back().has("height"):
-							height = stack.back().height
-						if int(height) < 1:
-							height = floor(0.75*sqrt(sqrt(area)))
-						if height > 0 && geometry.polygon_has_problems(building_nodes) == 0:
-							var fixed_nodes
-							for i in range(10):
-								var retry = false
-								fixed_nodes = [ ]
-								for n in building_nodes:
-									fixed_nodes.append(n+0.1*Vector2(randf(), randf()))
-								var skeleton = geometry.create_straight_skeleton(building_nodes)
-								for p in skeleton:
-									if Geometry2D.triangulate_polygon(p).size() == 0:
-										retry = true
-								if !retry:
-									break
-							var tags = stack.back().tags
-							buildings.append({ height = height, polygon = fixed_nodes, wall_color = part_color(tags, "building"), roof_color = part_color(tags, "roof") })
+					building_ways[stack.back().id] = true
 				elif stack.back().type == "grassland":
 					var grassland_nodes = geometry.fix_polygon(way_nodes)
 					if true || rect.has_point(way_center(grassland_nodes)):
@@ -228,6 +214,10 @@ func gen_twm(in_file, out_file, x, y):
 							lanes = stack.back().lanes
 						roads.append( { nodes = road_nodes, lanes = lanes } )
 			stack.pop_back()
+	for relation in building_relations:
+		add_building_relation(buildings, relation, ways, building_ways, nodes, rect)
+	for id in building_ways:
+		add_building(buildings, simplify_ring(ways[id].refs, nodes), [ ], ways[id].tags, rect)
 	var out = FileAccess.open(out_file,FileAccess.WRITE)
 	out.store_16(TWM_ID)
 	out.store_8(TWM_VERSION)
@@ -236,10 +226,10 @@ func gen_twm(in_file, out_file, x, y):
 		out.store_8(b.height)
 		out.store_32(b.wall_color.to_rgba32())
 		out.store_32(b.roof_color.to_rgba32())
-		out.store_16(b.polygon.size())
-		for v in b.polygon:
-			out.store_float(v.x)
-			out.store_float(v.y)
+		store_polygon(out, b.polygon)
+		out.store_16(b.holes.size())
+		for hole in b.holes:
+			store_polygon(out, hole)
 	out.store_16(grasslands.size())
 	for g in grasslands:
 		out.store_16(g.size())
@@ -264,6 +254,100 @@ func gen_twm(in_file, out_file, x, y):
 	store_list(out, post_boxes)
 	store_list(out, fountains)
 	out.close()
+
+func store_polygon(out, polygon):
+	out.store_16(polygon.size())
+	for v in polygon:
+		out.store_float(v.x)
+		out.store_float(v.y)
+
+# Joins ways end to end into closed rings of node ids, and leaves out rings with members missing from this tile
+func assemble_rings(way_refs: Array) -> Array:
+	var rings = [ ]
+	var remaining = way_refs.filter(func(refs): return refs.size() > 1)
+	while !remaining.is_empty():
+		var ring = remaining.pop_back().duplicate()
+		var extended = true
+		while ring[0] != ring[-1] and extended:
+			extended = false
+			for i in range(remaining.size()):
+				var refs = remaining[i].duplicate()
+				if refs[-1] == ring[-1]:
+					refs.reverse()
+				if refs[0] == ring[-1]:
+					ring.append_array(refs.slice(1))
+					remaining.remove_at(i)
+					extended = true
+					break
+		if ring[0] == ring[-1] and ring.size() > 3:
+			rings.append(ring)
+	return rings
+
+# Drops corners that are too close or too flat to matter
+func simplify_ring(refs: Array, nodes: Dictionary) -> PackedVector2Array:
+	var points = PackedVector2Array()
+	for ref in refs:
+		var p = nodes[ref]
+		if points.is_empty() or (p-points[-1]).length() > 2:
+			if points.size() > 1 and abs((points[-1]-points[-2]).angle_to(p-points[-1])) < 0.1:
+				points.remove_at(points.size()-1)
+			points.append(p)
+	if points.size() > 1:
+		points = geometry.fix_polygon(points)
+	return points
+
+# Adds one building per outer ring, and claims the member ways so they aren't drawn a second time
+func add_building_relation(buildings, relation, ways, building_ways, nodes, rect):
+	var outer = [ ]
+	var inner = [ ]
+	var tags = relation.tags
+	for member in relation.members:
+		if ways.has(member.id):
+			if member.role == "inner":
+				inner.append(ways[member.id].refs)
+			else:
+				outer.append(ways[member.id].refs)
+				# Old style multipolygons keep the building tags on the outer way
+				if !tags.has("building") and building_ways.has(member.id):
+					tags = ways[member.id].tags
+	if tags.get("building", "no") == "no":
+		return
+	var outer_rings = assemble_rings(outer)
+	if outer_rings.is_empty():
+		return
+	for member in relation.members:
+		if member.role != "inner":
+			building_ways.erase(member.id)
+	var holes = [ ]
+	for ring in assemble_rings(inner):
+		var hole = simplify_ring(ring, nodes)
+		if hole.size() > 2:
+			holes.append(hole)
+	for ring in outer_rings:
+		var polygon = simplify_ring(ring, nodes)
+		add_building(buildings, polygon, holes.filter(func(hole): return Geometry2D.is_point_in_polygon(way_center(hole), polygon)), tags, rect)
+
+func add_building(buildings, polygon, holes, tags, rect):
+	if polygon.size() < 3 or !rect.has_point(way_center(polygon)) or geometry.polygon_has_problems(polygon) > 0:
+		return
+	var area = geometry.polygon_area(polygon)
+	if area > 0:
+		geometry.reverse_polygon(polygon)
+	for hole in holes:
+		area = abs(area)-abs(geometry.polygon_area(hole))
+		# Holes wind the other way so that their walls face the courtyard
+		if geometry.polygon_area(hole) < 0:
+			geometry.reverse_polygon(hole)
+	var height = int(tags.get("building:levels", "0"))
+	if height < 1:
+		height = int(0.75*sqrt(sqrt(abs(area))))
+	if height < 1:
+		return
+	# A tiny offset keeps the roof algorithm away from exact ties
+	var fixed_nodes = PackedVector2Array()
+	for p in polygon:
+		fixed_nodes.append(p+0.1*Vector2(randf(), randf()))
+	buildings.append({ height = min(height, 255), polygon = fixed_nodes, holes = holes, wall_color = part_color(tags, "building"), roof_color = part_color(tags, "roof") })
 
 func way_center(points):
 	var c = Vector2(0, 0)

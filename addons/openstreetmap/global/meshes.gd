@@ -61,6 +61,7 @@ class Walls:
 		uv2s.append(Vector2(x, y))
 
 	func add(polygon, color, height, texture_width, texture_height, texture2_width):
+		polygon = polygon.duplicate()
 		polygon.append(polygon[0])
 		var p0 = polygon[0]
 		var t0 = PackedFloat32Array([0, 0, 0, 0])

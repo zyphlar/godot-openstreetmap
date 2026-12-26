@@ -97,15 +97,12 @@ func load_twm(twm_file_name, osm_file_name):
 		var height = file.get_8()
 		var wall_color = Color.hex(file.get_32())
 		var roof_color = Color.hex(file.get_32())
-		var point_count = file.get_16()
-		var polygon = PackedVector2Array()
-		var c = Vector2(0, 0)
-		for j in range(point_count):
-			var x = file.get_float()
-			var y = file.get_float()
-			var p = Vector2(x, y)
-			polygon.append(p)
-		data.buildings.append({ height=height, points=polygon, wall_color=wall_color, roof_color=roof_color })
+		var polygon = load_polygon(file)
+		var holes = []
+		for j in range(file.get_16()):
+			holes.append(load_polygon(file))
+		# Use pieces to fill the footprint, and points with holes to follow its edges
+		data.buildings.append({ height=height, points=polygon, holes=holes, pieces=geometry.polygon_pieces(polygon, holes), wall_color=wall_color, roof_color=roof_color })
 	#
 	# Read and create grasslands and water
 	#
@@ -154,6 +151,13 @@ func load_twm(twm_file_name, osm_file_name):
 			c.update_data(data)
 	get_parent().generate_ground_texture(self)
 	set_state("Ready")
+
+func load_polygon(file) -> PackedVector2Array:
+	var polygon = PackedVector2Array()
+	for i in range(file.get_16()):
+		var x = file.get_float()
+		polygon.append(Vector2(x, file.get_float()))
+	return polygon
 
 func set_ground_texture(t):
 	for c in get_children():

@@ -16,8 +16,10 @@ func update_data(data):
 		var polygon = b.points
 		# Roofs borrow the wall color here because walls are barely visible from above
 		var roof_color = b.roof_color if b.roof_color.a > 0 else b.wall_color
-		flat_roofs.add(polygon, building_height, roof_color)
-		building_walls.add(polygon, b.wall_color, building_height, 0.5, 0, 0.25)
+		for piece in b.pieces:
+			flat_roofs.add(piece, building_height, roof_color)
+		for ring in [ polygon ]+b.holes:
+			building_walls.add(ring, b.wall_color, building_height, 0.5, 0, 0.25)
 	building_walls.add_to_mesh(generated_mesh, building_wall_material)
 	flat_roofs.add_to_mesh(generated_mesh, building_roof_material)
 	call_deferred("on_updated", generated_mesh)

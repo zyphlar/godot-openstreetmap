@@ -271,6 +271,37 @@ static func create_straight_skeleton(polygon, canvas_item = null, epsilon = 0.01
 		faces[f] = points
 	return faces
 
+# Cuts a polygon with holes into pieces without holes, by slicing through the middle of every hole
+static func polygon_pieces(polygon: PackedVector2Array, holes: Array) -> Array:
+	if holes.is_empty():
+		return [ polygon ]
+	var bounds = Rect2(polygon[0], Vector2.ZERO)
+	for p in polygon:
+		bounds = bounds.expand(p)
+	bounds = bounds.grow(1)
+	var cuts = [ bounds.position.x, bounds.end.x ]
+	for hole in holes:
+		var hole_bounds = Rect2(hole[0], Vector2.ZERO)
+		for p in hole:
+			hole_bounds = hole_bounds.expand(p)
+		cuts.append(hole_bounds.get_center().x)
+	cuts.sort()
+	var pieces = [ ]
+	for i in range(cuts.size()-1):
+		if cuts[i+1]-cuts[i] < 0.01:
+			continue
+		var top = bounds.position.y
+		var bottom = bounds.end.y
+		var strip = PackedVector2Array([ Vector2(cuts[i], top), Vector2(cuts[i+1], top), Vector2(cuts[i+1], bottom), Vector2(cuts[i], bottom) ])
+		var parts = Geometry2D.intersect_polygons(polygon, strip)
+		for hole in holes:
+			var remaining = [ ]
+			for part in parts:
+				remaining.append_array(Geometry2D.clip_polygons(part, hole))
+			parts = remaining
+		pieces.append_array(parts.filter(func(part): return abs(polygon_area(part)) > 0.01))
+	return pieces
+
 # polygon clamping algorithm
 
 static func is_inside_edge(p, e):

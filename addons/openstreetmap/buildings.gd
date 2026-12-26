@@ -31,7 +31,7 @@ func update_data(data):
 		var roofs = null
 		var flat_roof = true
 		var is_convex = geometry.polygon_is_convex(polygon)
-		if height < 4:
+		if height < 4 and b.holes.is_empty():
 			if false:
 				for j in range(point_count):
 					polygon[j] -= c
@@ -53,8 +53,10 @@ func update_data(data):
 				else:
 					height = max(1, int(height * 0.7))
 		if flat_roof:
-			flat_roofs.add(polygon, building_level_height*height, b.roof_color)
-			building_walls.add(polygon, b.wall_color, building_level_height*height, 0.5, height, 0.25)
+			for piece in b.pieces:
+				flat_roofs.add(piece, building_level_height*height, b.roof_color)
+			for ring in [ polygon ]+b.holes:
+				building_walls.add(ring, b.wall_color, building_level_height*height, 0.5, height, 0.25)
 	building_walls.add_to_mesh(generated_mesh, building_wall_material)
 	flat_roofs.add_to_mesh(generated_mesh, building_roof_material)
 	house_walls.add_to_mesh(generated_mesh, house_wall_material)

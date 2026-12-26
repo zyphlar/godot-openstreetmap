@@ -22,4 +22,5 @@ This is also an example of how to bring more OSM data into a scene:
 4. `materials/building_tint.gdshaderinc` applies them to the wall and roof textures. A vertex alpha of zero means the color is unknown.
 
 ## Known limits
-Buildings mapped as relations (multipolygons) or as `building:part` aren't drawn.
+- `building:part` isn't drawn, only the outline of the whole building.
+- A multipolygon building is skipped when some of its outer ways are missing from the tile that holds its center.
