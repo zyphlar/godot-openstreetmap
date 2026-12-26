@@ -19,6 +19,10 @@ const OPEN_HEIGHT = 0.5
 const SINK = 0.02
 
 func update_data(data):
+	mesh = build(data)
+
+# Tiles call this outside the main thread, so it only returns the mesh
+func build(data) -> Mesh:
 	var surface = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var network = data.road_network
@@ -26,9 +30,10 @@ func update_data(data):
 		add_deck(surface, deck, network.scale)
 	for pier in network.piers:
 		add_pier(surface, pier, network.scale)
-	mesh = surface.commit()
-	if mesh != null and mesh.get_surface_count() > 0:
-		mesh.surface_set_material(0, material)
+	var result = surface.commit()
+	if result != null and result.get_surface_count() > 0:
+		result.surface_set_material(0, material)
+	return result
 
 # Junctions become rings around their center, with a wall along every corner
 static func all_decks(network) -> Array:

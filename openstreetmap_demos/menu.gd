@@ -62,8 +62,17 @@ func _on_Storage_pressed():
 func _on_FullScreen_pressed():
 	DemoInterface.fill_screen()
 
+# The menu keeps running while a demo loads, except in browsers without threads
 func _on_Button_pressed(path):
-	get_tree().change_scene_to_file(path)
+	if OS.has_feature("nothreads") or ResourceLoader.load_threaded_request(path) != OK:
+		get_tree().change_scene_to_file(path)
+		return
+	for button in $VBoxContainer/Buttons.get_children():
+		button.disabled = true
+	$VBoxContainer/Version.text = "Loading"
+	while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		await get_tree().process_frame
+	get_tree().change_scene_to_packed(ResourceLoader.load_threaded_get(path))
 
 func show_help(is_open: bool):
 	$VBoxContainer/Buttons.visible = !is_open

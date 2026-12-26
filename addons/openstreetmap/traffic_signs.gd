@@ -51,8 +51,8 @@ const LETTERS = {
 	"Y": [ 0, 0, 0.5, 0.5, 1, 0, 0.5, 0.5, 0.5, 1 ],
 }
 
-# Many signs share a name, and all tiles share these meshes
-static var text_meshes = { }
+# Many signs share a name, and all tiles share these triangles
+static var texts = { }
 
 var vertices : PackedVector3Array
 var normals : PackedVector3Array
@@ -63,40 +63,56 @@ var lamp_corners : PackedVector2Array
 # Meters with x to the right and z towards the driver
 var frame : Transform3D
 
+# Collects the letters of all signs that share a color
+class Letters:
+	var vertices = PackedVector3Array()
+	var normals = PackedVector3Array()
+
+	func add(text, place: Transform3D):
+		vertices.append_array(place*text.vertices)
+		normals.append_array(Transform3D(place.basis.orthonormalized())*text.normals)
+
+	func add_to_mesh(result: ArrayMesh, letter_material: Material):
+		if vertices.is_empty():
+			return
+		var surface_array = []
+		surface_array.resize(Mesh.ARRAY_MAX)
+		surface_array[Mesh.ARRAY_VERTEX] = vertices
+		surface_array[Mesh.ARRAY_NORMAL] = normals
+		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
+		result.surface_set_material(result.get_surface_count()-1, letter_material)
+
 func update_data(data):
+	mesh = build(data)
+
+# Tiles call this outside the main thread, so it only returns the mesh
+func build(data) -> Mesh:
 	var network = data.road_network
 	vertices = PackedVector3Array()
 	normals = PackedVector3Array()
 	colors = PackedColorArray()
 	uvs = PackedVector2Array()
 	lamp_corners = PackedVector2Array()
-	var text = SurfaceTool.new()
-	text.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var dark_text = SurfaceTool.new()
-	dark_text.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var has_text = false
-	var has_dark_text = false
+	var text = Letters.new()
+	var dark_text = Letters.new()
 	for traffic_sign in network.signs:
 		if traffic_sign.kind == "street_name":
 			add_name_sign(text, traffic_sign, network.scale, network.yellow_center)
-			has_text = true
 			continue
 		var ahead = Vector3(traffic_sign.direction.x, 0, traffic_sign.direction.y)
 		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, traffic_sign.height, traffic_sign.position.y))
 		if traffic_sign.kind == "stop":
 			add_stop_sign()
 		elif traffic_sign.kind == "guide":
-			has_dark_text = add_guide_sign(text, dark_text, traffic_sign, network.yellow_center) or has_dark_text
-			has_text = true
+			add_guide_sign(text, dark_text, traffic_sign, network.yellow_center)
 		elif traffic_sign.kind == "one_way":
 			add_one_way_sign(traffic_sign.turn, traffic_sign.stack, network.yellow_center)
 		elif traffic_sign.kind == "no_entry":
 			add_no_entry_sign(traffic_sign.stack, network.yellow_center)
 		else:
 			add_traffic_light(traffic_sign.reaches.map(func(reach): return reach/network.scale), traffic_sign.has_pole, traffic_sign.phase)
-	mesh = null
 	if vertices.is_empty():
-		return
+		return null
 	var surface_array = []
 	surface_array.resize(Mesh.ARRAY_MAX)
 	surface_array[Mesh.ARRAY_VERTEX] = vertices
@@ -104,15 +120,12 @@ func update_data(data):
 	surface_array[Mesh.ARRAY_COLOR] = colors
 	surface_array[Mesh.ARRAY_TEX_UV] = uvs
 	surface_array[Mesh.ARRAY_TEX_UV2] = lamp_corners
-	mesh = ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
-	mesh.surface_set_material(0, material)
-	if has_text:
-		text.commit(mesh)
-		mesh.surface_set_material(1, text_material)
-	if has_dark_text:
-		dark_text.commit(mesh)
-		mesh.surface_set_material(mesh.get_surface_count()-1, dark_text_material)
+	var result = ArrayMesh.new()
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
+	result.surface_set_material(0, material)
+	text.add_to_mesh(result, text_material)
+	dark_text.add_to_mesh(result, dark_text_material)
+	return result
 
 # The points have to form a flat convex polygon, and lamp is the uv that tells the shader when it's lit
 func add_face(points: Array, normal: Vector3, color: Color, lamp = Vector2.ZERO):
@@ -205,16 +218,28 @@ func add_no_entry_sign(stack: int, is_american: bool):
 		add_words("DO NOT", front+Vector3(0, 0.45*radius, 0.006), Vector2(0.065, 0.12), SIGN_WHITE)
 		add_words("ENTER", front+Vector3(0, -0.45*radius, 0.006), Vector2(0.065, 0.12), SIGN_WHITE)
 
-static func get_text_mesh(text: String) -> TextMesh:
-	if !text_meshes.has(text):
+# Returns the triangles of a text and its width, centered on the origin
+static func get_text(text: String) -> Dictionary:
+	if !texts.has(text):
 		var text_mesh = TextMesh.new()
 		text_mesh.text = text
 		text_mesh.font_size = 32
 		text_mesh.pixel_size = 0.017
 		text_mesh.depth = 0.0
 		text_mesh.curve_step = 5.0
-		text_meshes[text] = text_mesh
-	return text_meshes[text]
+		var surface_array = text_mesh.get_mesh_arrays()
+		var corners = PackedVector3Array()
+		var corner_normals = PackedVector3Array()
+		var left = 0.0
+		var right = 0.0
+		for i in surface_array[Mesh.ARRAY_INDEX]:
+			var corner = surface_array[Mesh.ARRAY_VERTEX][i]
+			corners.append(corner)
+			corner_normals.append(surface_array[Mesh.ARRAY_NORMAL][i])
+			left = min(left, corner.x)
+			right = max(right, corner.x)
+		texts[text] = { vertices = corners, normals = corner_normals, width = right-left }
+	return texts[text]
 
 # Shortens names the way American signs do, but keeps names like North Street from losing their only word
 static func abbreviate(street_name: String) -> String:
@@ -230,7 +255,7 @@ static func abbreviate(street_name: String) -> String:
 	return " ".join(words)
 
 # Every name runs along its own street away from the intersection and can be read from both sides
-func add_name_sign(text: SurfaceTool, name_sign, units_per_meter: float, is_american: bool):
+func add_name_sign(text: Letters, name_sign, units_per_meter: float, is_american: bool):
 	var origin = Vector3(name_sign.position.x, name_sign.height, name_sign.position.y)
 	for i in range(name_sign.names.size()):
 		var along = Vector3(name_sign.directions[i].x, 0, name_sign.directions[i].y)
@@ -238,12 +263,12 @@ func add_name_sign(text: SurfaceTool, name_sign, units_per_meter: float, is_amer
 		if i == 0:
 			var height = NAME_HEIGHT+BLADE_HEIGHT*name_sign.names.size()
 			add_box(Vector3(0, 0.5*height, 0), Vector3(0.07, height, 0.07), POLE)
-		var text_mesh = get_text_mesh(abbreviate(name_sign.names[i]) if is_american else name_sign.names[i])
-		var width = text_mesh.get_aabb().size.x+0.4
+		var letters = get_text(abbreviate(name_sign.names[i]) if is_american else name_sign.names[i])
+		var width = letters.width+0.4
 		var center = Vector3(0.5*width-0.1, NAME_HEIGHT+(i+0.5)*(BLADE_HEIGHT+0.03), 0)
 		add_box(center, Vector3(width, BLADE_HEIGHT, 0.08), NAME_GREEN if is_american else NAME_BLUE)
 		for turn in [ 0.0, PI ]:
-			text.append_from(text_mesh, 0, frame*Transform3D(Basis(Vector3.UP, turn), center+Vector3(0, 0, 0.045).rotated(Vector3.UP, turn)))
+			text.add(letters, frame*Transform3D(Basis(Vector3.UP, turn), center+Vector3(0, 0, 0.045).rotated(Vector3.UP, turn)))
 
 # Every lane gets its own head on the arm, and a negative reach points left
 func add_traffic_light(reaches: Array, has_pole: bool, phase: int):
@@ -289,13 +314,12 @@ func get_guide_rows(panel, is_american: bool) -> Array:
 	rows = rows.filter(func(row): return !row.is_empty())
 	for row in rows:
 		for item in row:
-			item.mesh = get_text_mesh(item.text)
-			item.width = GUIDE_TEXT_SIZE*item.mesh.get_aabb().size.x+(0.4 if item.shield != "" else 0.0)
+			item.letters = get_text(item.text)
+			item.width = GUIDE_TEXT_SIZE*item.letters.width+(0.4 if item.shield != "" else 0.0)
 	return rows
 
-# Hangs one panel for every destination from a frame across the road, and returns whether it needed dark text
-func add_guide_sign(text: SurfaceTool, dark_text: SurfaceTool, guide, is_american: bool) -> bool:
-	var has_dark_text = false
+# Hangs one panel for every destination from a frame across the road
+func add_guide_sign(text: Letters, dark_text: Letters, guide, is_american: bool):
 	var color = NAME_GREEN if is_american else NAME_BLUE
 	var panels = [ ]
 	for panel in guide.panels:
@@ -325,12 +349,12 @@ func add_guide_sign(text: SurfaceTool, dark_text: SurfaceTool, guide, is_america
 		var middle = Vector3(panel.center, GUIDE_HEIGHT+0.5*panel.size.y, 0)
 		add_guide_plate(middle, panel.size, color)
 		if panel.exit != "":
-			var exit_mesh = get_text_mesh(("EXIT " if is_american else "")+panel.exit)
-			var size = Vector2(GUIDE_TEXT_SIZE*exit_mesh.get_aabb().size.x+0.4, ROW_HEIGHT+0.15)
+			var exit_letters = get_text(("EXIT " if is_american else "")+panel.exit)
+			var size = Vector2(GUIDE_TEXT_SIZE*exit_letters.width+0.4, ROW_HEIGHT+0.15)
 			var side = sign(panel.arrows[0]) if panel.arrows[0] != PI else 1.0
 			var place = middle+Vector3(side*0.5*(panel.size.x-size.x), 0.5*(panel.size.y+size.y), 0)
 			add_guide_plate(place, size, color)
-			add_guide_text(text, exit_mesh, place)
+			add_guide_text(text, exit_letters, place)
 		var y = GUIDE_HEIGHT+panel.size.y-0.15-0.5*ROW_HEIGHT
 		for row in panel.rows:
 			var x = panel.center-0.5*row.reduce(func(sum, item): return sum+item.width+0.25, -0.25)
@@ -340,16 +364,14 @@ func add_guide_sign(text: SurfaceTool, dark_text: SurfaceTool, guide, is_america
 					add_rectangle(place+Vector3(0, 0, 0.09), Vector2(item.width, ROW_HEIGHT-0.06), SIGN_BLUE if item.shield == "interstate" else SIGN_WHITE)
 				if item.shield == "interstate":
 					add_rectangle(place+Vector3(0, 0.5*ROW_HEIGHT-0.07, 0.095), Vector2(item.width, 0.08), SIGN_RED)
-				add_guide_text(dark_text if item.shield == "route" else text, item.mesh, place)
-				has_dark_text = has_dark_text or item.shield == "route"
+				add_guide_text(dark_text if item.shield == "route" else text, item.letters, place)
 				x += item.width+0.25
 			y -= ROW_HEIGHT
 		for i in range(panel.arrows.size()):
 			add_arrow(Vector3(panel.center+(i-0.5*(panel.arrows.size()-1))*min(3.0, panel.size.x/panel.arrows.size()), GUIDE_HEIGHT+0.15+0.75*ROW_HEIGHT, 0.09), panel.arrows[i])
-	return has_dark_text
 
-func add_guide_text(text: SurfaceTool, text_mesh: TextMesh, place: Vector3):
-	text.append_from(text_mesh, 0, frame*Transform3D(Basis().scaled(GUIDE_TEXT_SIZE*Vector3.ONE), place+Vector3(0, 0, 0.11)))
+func add_guide_text(text: Letters, letters: Dictionary, place: Vector3):
+	text.add(letters, frame*Transform3D(Basis().scaled(GUIDE_TEXT_SIZE*Vector3.ONE), place+Vector3(0, 0, 0.11)))
 
 # The back stays gray
 func add_guide_plate(center: Vector3, size: Vector2, color: Color):

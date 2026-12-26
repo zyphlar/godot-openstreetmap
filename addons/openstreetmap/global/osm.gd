@@ -78,6 +78,7 @@ var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/litera
 
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
+const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
 const EnvFile = preload("res://addons/openstreetmap/scripts/env_file.gd")
 const BuildingKinds = preload("res://addons/openstreetmap/building_kinds.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
@@ -102,6 +103,39 @@ const LEFT_DRIVING_REGIONS = [
 	[ 11.5, -35, 41, -17.5 ], [ 22, -17.5, 41, -13 ], [ 30.8, -13, 41, -1 ], [ 34, -5, 42, 4.5 ], [ 29.8, -1, 35, 4 ],
 	[ -78.5, 17.6, -76, 18.6 ], [ -79.5, 23.5, -72.7, 27.3 ], [ -62, 10, -60.5, 11.4 ], [ -61, 1, -54, 8.6 ],
 ]
+
+# Runs before any scene loads its materials
+func _init():
+	Browser.skip_unused_shaders()
+
+func _exit_tree():
+	finish_job()
+
+# The background job that converts a tile, and only one runs at a time because the converter remembers the last maps
+var task = -1
+# Nodes that a job still uses after their scene closed
+var leftovers = [ ]
+
+func start_job(run: Callable):
+	task = WorkerThreadPool.add_task(run)
+
+# Scenes don't wait for their job when they close, so check this before starting the next one
+func is_busy() -> bool:
+	if task != -1 and WorkerThreadPool.is_task_completed(task):
+		WorkerThreadPool.wait_for_task_completion(task)
+		task = -1
+	if task == -1:
+		for node in leftovers:
+			node.free()
+		leftovers.clear()
+	return task != -1
+
+# Call this before anything that a running job can't handle, such as deleting its files
+func finish_job():
+	while is_busy():
+		# Jobs that write text wait for the main thread, and this answers them
+		RenderingServer.force_sync()
+		OS.delay_msec(1)
 
 func pos2tile(lon, lat):
 	var n = 1 << ZOOM
@@ -295,6 +329,7 @@ func storage_size() -> int:
 
 # Only call this while no map is open, and everything is downloaded again when it's needed
 func clear_storage():
+	finish_job()
 	for name in stored_files():
 		DirAccess.remove_absolute(name)
 	recent_maps.clear()

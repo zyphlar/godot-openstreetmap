@@ -67,6 +67,10 @@ var slope_piece = null
 var slope_index = 0
 
 func update_data(data):
+	mesh = build(data)
+
+# Tiles call this outside the main thread, so it only returns the mesh
+func build(data) -> Mesh:
 	var network = data.road_network
 	scale_factor = network.scale
 	vertices = PackedVector3Array()
@@ -108,9 +112,8 @@ func update_data(data):
 	for junction in network.junctions:
 		ground = base_height+junction.layer*BRIDGE_LAYER
 		add_junction(junction)
-	mesh = null
 	if vertices.is_empty():
-		return
+		return null
 	var normals = PackedVector3Array()
 	normals.resize(vertices.size())
 	normals.fill(Vector3.UP)
@@ -121,9 +124,10 @@ func update_data(data):
 	surface_array[Mesh.ARRAY_COLOR] = colors
 	surface_array[Mesh.ARRAY_TEX_UV] = uvs
 	surface_array[Mesh.ARRAY_TEX_UV2] = sort_layers
-	mesh = ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
-	mesh.surface_set_material(0, material)
+	var result = ArrayMesh.new()
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
+	result.surface_set_material(0, material)
+	return result
 
 # Pass raises for the height of every corner above the ground when it isn't that of the slope piece
 func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vector2.ZERO, uv_b = Vector2.ZERO, uv_c = Vector2.ZERO, raises = Vector3.ZERO):

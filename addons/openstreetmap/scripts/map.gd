@@ -24,30 +24,38 @@ func _ready():
 	for d in [ "user://tiles3d", "user://tiles3d/osm", "user://tiles3d/twm" ]:
 		if !DirAccess.dir_exists_absolute(d):
 			DirAccess.make_dir_absolute(d)
+	# Browsers without threads let every tile build its own meshes, one in each frame
+	if !OS.has_feature("nothreads"):
+		for o in map_objects:
+			var builder = o.instantiate()
+			if builder.has_method("build"):
+				builders.append(builder)
+			else:
+				builder.free()
 
 func _exit_tree():
 	http.cancel()
 	jobs.clear()
-	if task != -1:
-		WorkerThreadPool.wait_for_task_completion(task)
-		task = -1
+	if running_job != null:
+		running_job.is_canceled = true
+	osm.leftovers.append_array(builders)
+	builders = [ ]
+	osm.is_busy()
 
 # Tiles that wait for their data, and one of them loads at a time
 var jobs = [ ]
 var running_job = null
-var task = -1
+# One of each map object that can build its mesh outside the main thread, and they never enter the scene
+var builders = [ ]
 
 func queue_job(job):
 	if !(jobs+[ running_job ]).any(func(other): return other != null and other.tile == job.tile and other.x == job.x and other.y == job.y):
 		jobs.append(job)
 
 func _process(_delta):
+	if osm.is_busy():
+		return
 	if running_job != null:
-		if task != -1:
-			if !WorkerThreadPool.is_task_completed(task):
-				return
-			WorkerThreadPool.wait_for_task_completion(task)
-			task = -1
 		var job = running_job
 		running_job = null
 		job.tile.finish_job(job)
@@ -59,12 +67,14 @@ func _process(_delta):
 	var next = jobs.find_custom(is_ready)
 	if next != -1:
 		running_job = jobs.pop_at(next)
-		var run = running_job.tile.run_job.bind(running_job)
-		# Some browsers have no threads
+		running_job.builders = builders
+		running_job.is_canceled = false
+		# Tiles may be gone before their job ends, and their script stays
+		var run = Callable(running_job.tile.get_script(), "run_job").bind(running_job)
 		if OS.has_feature("nothreads"):
 			run.call()
 		else:
-			task = WorkerThreadPool.add_task(run)
+			osm.start_job(run)
 
 # Tiles with bridges need their neighbors, and only the one in the center doesn't wait for them
 func is_ready(job) -> bool:

@@ -17,7 +17,26 @@ const CHECK = """(() => {
 	return isNoisy || isLimited;
 })()"""
 
+# Godot prepares every shader for baked lightmaps together with all kinds of lights, which takes browsers seconds and never gets drawn
+# Remove this from your game when it uses lightmaps
+const SKIP_UNUSED_SHADERS = """(() => {
+	const context = window.WebGL2RenderingContext;
+	if (!context || context.skipsUnusedShaders) return;
+	context.skipsUnusedShaders = true;
+	const empty = '#version 300 es\\nprecision mediump float;\\nvoid main() {}';
+	const shaderSource = context.prototype.shaderSource;
+	context.prototype.shaderSource = function(shader, source) {
+		const isUnused = source.includes('#ifndef DISABLE_LIGHTMAP') && !/^#define (DISABLE_LIGHTMAP|MODE_RENDER_DEPTH)/m.test(source);
+		return shaderSource.call(this, shader, isUnused ? empty : source);
+	};
+})()"""
+
 static var is_protected = null
+
+# Call this before anything gets drawn
+static func skip_unused_shaders():
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval(SKIP_UNUSED_SHADERS, true)
 
 static func hides_graphics() -> bool:
 	if is_protected == null:

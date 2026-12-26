@@ -98,6 +98,11 @@ static func run_job(job):
 	job.data = read_twm(job.twm_file_name)
 	if !is_complete:
 		DirAccess.remove_absolute(job.twm_file_name)
+	job.meshes = { }
+	for builder in job.builders:
+		if job.is_canceled:
+			return
+		job.meshes[builder.scene_file_path] = builder.build(job.data)
 
 # Tiles that moved on to another place ignore the job
 func finish_job(job):
@@ -108,12 +113,12 @@ func finish_job(job):
 			data.neighbors = job.neighbors
 			if job.has("data"):
 				get_parent().redraw_started.emit()
-				show_data(job.data)
+				show_data(job.data, job.meshes)
 				get_parent().redraw_finished.emit()
 	elif !data.is_empty():
 		return
 	elif job.has("data"):
-		show_data(job.data)
+		show_data(job.data, job.meshes)
 	else:
 		set_state("Downloading")
 		http.download(job.downloads[0].url, job.downloads[0].file, self, "update_tile", [job.twm_file_name, job.osm_file_name], true)
@@ -141,14 +146,17 @@ static func read_twm(twm_file_name) -> Dictionary:
 	return result
 
 # Draws one map object per frame, and starts with those that cars and people stand on
-func show_data(new_data):
+func show_data(new_data, built_meshes = { }):
 	data = new_data
 	set_state("Loading")
 	var objects = get_children().filter(func(c): return c.has_method("update_data"))
 	objects.sort_custom(func(a, b): return a is CollisionObject3D and !(b is CollisionObject3D))
 	for c in objects:
 		c.show()
-		c.update_data(data)
+		if built_meshes.has(c.scene_file_path):
+			c.mesh = built_meshes[c.scene_file_path]
+		else:
+			c.update_data(data)
 		if !(c is CollisionObject3D):
 			await get_tree().process_frame
 			if !is_same(data, new_data) or !is_inside_tree():

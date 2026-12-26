@@ -9,6 +9,10 @@ const BAYS = { Kinds.PLAIN: 4.0, Kinds.HOUSE: 4.6, Kinds.CHURCH: 5.6, Kinds.RETA
 @export var house_roof_material : Material
 
 func update_data(data):
+	mesh = build(data)
+
+# Tiles call this outside the main thread, so it only returns the mesh
+func build(data) -> Mesh:
 	var generated_mesh = ArrayMesh.new()
 	var walls = meshes.Walls.new()
 	var plain_roofs = meshes.Surfaces.new()
@@ -38,7 +42,4 @@ func update_data(data):
 	walls.add_to_mesh(generated_mesh, building_wall_material)
 	plain_roofs.add_to_mesh(generated_mesh, building_roof_material)
 	tiled_roofs.add_to_mesh(generated_mesh, house_roof_material)
-	call_deferred("on_updated", generated_mesh)
-
-func on_updated(generated_mesh):
-	mesh = generated_mesh
+	return generated_mesh
