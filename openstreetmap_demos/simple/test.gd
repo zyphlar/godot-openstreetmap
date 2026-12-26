@@ -16,6 +16,8 @@ const START_LATITUDE = 48.74034
 const START_LONGITUDE = 9.101
 
 func _ready():
+	map.redraw_started.connect(remember_heights)
+	map.redraw_finished.connect(follow_heights)
 	teleport(START_LATITUDE, START_LONGITUDE)
 	$Locations.show_location(START_LATITUDE, START_LONGITUDE)
 
@@ -39,6 +41,24 @@ func teleport(lat : float, lon : float):
 		map.reference_position = Vector2(x, y) # reference_position?
 		map.set_center(Vector2(0, 0))
 		is_landing = true
+
+# Heights of the roads below the car and the person while a tile is redrawn
+var road_heights = { }
+
+func remember_heights():
+	road_heights.clear()
+	for body in [ get_node_or_null("Car"), get_node_or_null("Player") ]:
+		if body != null:
+			road_heights[body] = map.height_at(Vector2(body.position.x, body.position.z))
+
+func follow_heights():
+	for body in road_heights:
+		var height = map.height_at(Vector2(body.position.x, body.position.z))
+		var old_height = road_heights[body]
+		# Those below a bridge stay there
+		if height != null and old_height != null and abs(height-old_height) > 0.05 and abs(body.position.y-old_height) < 2.0:
+			body.position.y += height-old_height+(0.1 if height > old_height else 0.0)
+			body.reset_physics_interpolation()
 
 func _physics_process(_delta):
 	if !is_landing or map == null:

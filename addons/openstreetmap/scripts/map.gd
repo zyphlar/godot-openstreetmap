@@ -9,6 +9,10 @@ const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
 # Hangs a large sign with the loading state above every tile, for debugging
 @export var show_tile_states: bool = false
 
+# Roads may change their height in between, and everything that stands on them has to follow
+signal redraw_started
+signal redraw_finished
+
 @onready var tile_class = load(tile_model)
 # Tile coordinates of the scene origin, and loaded tiles follow when it changes
 var reference_position = Vector2(0, 0) : set = set_reference_position
@@ -48,14 +52,23 @@ func _process(_delta):
 		running_job = null
 		job.tile.finish_job(job)
 	jobs = jobs.filter(func(job): return job.tile.is_visible() and job.tile.x == job.x and job.tile.y == job.y)
-	if !jobs.is_empty():
-		running_job = jobs.pop_front()
+	if jobs.is_empty() and http.is_idle():
+		for t in tiles:
+			if t.is_visible() and !t.data.is_empty() and osm.existing_neighbors(t.x, t.y) & ~t.data.neighbors != 0:
+				t.refresh()
+	var next = jobs.find_custom(is_ready)
+	if next != -1:
+		running_job = jobs.pop_at(next)
 		var run = running_job.tile.run_job.bind(running_job)
 		# Browsers have no threads here
 		if OS.has_feature("web"):
 			run.call()
 		else:
 			task = WorkerThreadPool.add_task(run)
+
+# Tiles with bridges need their neighbors, and only the one in the center doesn't wait for them
+func is_ready(job) -> bool:
+	return http.is_idle() or (job.x == x and job.y == y) or !osm.is_near_bridges(job.x, job.y)
 
 func set_reference_position(p):
 	reference_position = p

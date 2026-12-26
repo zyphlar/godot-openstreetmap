@@ -46,9 +46,9 @@ Roads show their real lanes, with center lines, lane lines, turn arrows, bike la
 - `roads_poly.tscn` is a simpler choice that draws one flat strip per way in a material of your own.
 
 ### Bridges
-Bridges rise to their mapped `height`, or to 5.8 meters for every `layer`. They always leave room above the roads, railways and paths below, which is the mapped `maxheight` or 5 meters for vehicles and 3 meters for people. Short bridges over water stay low. Ramps climb at 6%, continue on the connected roads when a bridge is too short, and get up to 15% steep where there's no room.
+Bridges rise just far enough to leave room above the roads, railways and paths below, which is the mapped `maxheight` or 5 meters for vehicles and 3 meters for people. Mapped layers only tell which road is on top. Where nothing passes below, bridges climb towards 5.5 meters and short ones stay low. Ramps climb at about 6% and continue on the connected roads when a bridge is too short. Heights are smoothed for an even ride, and intersections on a ramp are level.
 
-- `elevation.gd` works out the heights when a tile is converted. A tile with bridges also downloads the neighbors that they lead to, because all of them have to agree about the height at their borders.
+- `elevation.gd` works out the heights when a tile is converted. Change `SMOOTH_LENGTH` and `SLOPE` there for gentler or shorter ramps. Tiles with bridges use the maps of their neighbors, and a tile is converted and drawn again when a neighbor arrives later. A map emits `redraw_started` and `redraw_finished` around that, and the demos keep the car on the road with them.
 - `road_surface.gd` joins the decks of roads that split or merge into one surface without steps.
 - `bridges.tscn` draws decks, railings and piers. Piers stay off the roads and paths below. Add it to the `map_objects` next to `roads.tscn`.
 - `collider.tscn` makes the decks solid. Turn off `bridges` if you don't need that.
@@ -65,7 +65,6 @@ Lanes use typical widths, scaled like the rest of the map. Traffic drives on the
 ## Known limits
 - Seas aren't drawn, and neither is a tile in the middle of a lake that no shoreline passes through. Streams mapped as a single line aren't drawn either.
 - The ground is flat, and tunnels and railways aren't drawn.
-- Ramps on roads next to a bridge end at the border of their tile, so some of them are steeper than usual or leave less space below.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and get a single level.
 - Traffic light poles and signs stand where the curb is estimated to be, and nothing collides with them.

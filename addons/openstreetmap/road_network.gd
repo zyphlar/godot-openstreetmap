@@ -40,7 +40,7 @@ const DECK_THICKNESS = 0.8
 const PIER_SPACING = 28.0
 const PIER_SIZE = 1.4
 # Free space between a pier and the roads and paths beside it
-const PIER_MARGIN = 0.8
+const PIER_MARGIN = 1.6
 # Cells of the grid that finds the raised roads at a point
 const CELL = 12.0
 # Lower ends of a bridge rest on walls, and higher ones on piers
@@ -124,7 +124,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	_add_decks(network, pieces, raised, scale)
 	for piece in pieces:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area" ]:
 				piece.erase(key)
 			network.pieces.append(piece)
 	return network
@@ -977,6 +977,11 @@ static func _add_decks(network, pieces, raised, scale):
 	var grid = _segment_grid(raised, CELL*scale)
 	var edge = DECK_EDGE*scale
 	var areas = [ ] if raised.is_empty() else pieces.map(_area_of)
+	var below = [ ]
+	for i in range(pieces.size()):
+		if raised.any(func(piece): return piece.area.intersects(areas[i])):
+			below.append(pieces[i])
+	below = _segment_grid(below, CELL*scale)
 	for piece in raised:
 		var next_pier = 0.5*PIER_SPACING*scale
 		# Decks stop where a junction takes over
@@ -998,7 +1003,7 @@ static func _add_decks(network, pieces, raised, scale):
 			for side in range(2):
 				var ends = [ quad[side], 0.5*(quad[side]+quad[side+2]), quad[side+2] ]
 				walls.append(!ends.any(func(point): return _is_on_deck(point, 0.5*(heights[0]+heights[1]), piece, grid, network.junctions, scale)))
-			network.decks.append({ points = PackedVector2Array(quad), heights = quad_heights, walls = walls, is_bridge = piece.is_bridge })
+			network.decks.append({ points = PackedVector2Array(quad), heights = quad_heights, walls = walls, is_bridge = piece.is_bridge, is_open = _is_above_road([ quad[0], quad[1], quad[2], quad[3], 0.5*(quad[0]+quad[2]), 0.5*(quad[1]+quad[3]) ], min(heights[0], heights[1]), below, scale) })
 			if piece.is_bridge and piece.s[i+1] > next_pier and heights[1] > WALL_HEIGHT*scale:
 				var width = piece.base_bounds[-1]-piece.base_bounds[0]
 				var pier = {
@@ -1011,12 +1016,28 @@ static func _add_decks(network, pieces, raised, scale):
 					network.piers.append(pier)
 	for junction in network.junctions:
 		if junction.is_raised:
+			junction.is_open = _is_above_road(junction.outline, junction.center_height, below, scale)
 			for side in junction.sides:
 				side.walls = [ ]
 				for i in range(side.points.size()-1):
 					var middle = 0.5*(side.points[i]+side.points[i+1])
 					var height = 0.5*(side.heights[-1][i]+side.heights[-1][i+1])
 					side.walls.append(![ side.points[i], middle, side.points[i+1] ].any(func(point): return _is_on_deck(point, height, null, grid, network.junctions, scale, junction)))
+
+# Checks for roads and paths that need an opening below a deck
+static func _is_above_road(points, height, below, scale) -> bool:
+	for point in points:
+		for entry in below.get(Vector2i((point/(CELL*scale)).floor()), [ ]):
+			var piece = entry[0]
+			var i = entry[1]
+			if !piece.visible[i] or max(piece.heights[i], piece.heights[i+1]) > height-DECK_THICKNESS*scale:
+				continue
+			var along = piece.positions[i+1]-piece.positions[i]
+			var t = (point-piece.positions[i]).dot(along)/along.length_squared()
+			var across = (point-piece.positions[i]).dot(_normal(along.normalized()))
+			if t >= 0 and t <= 1 and across > piece.bounds[i][0] and across < piece.bounds[i][-1]:
+				return true
+	return false
 
 # Lists the pieces and segments whose deck may reach into each cell
 static func _segment_grid(raised, cell: float) -> Dictionary:
@@ -1053,7 +1074,7 @@ static func _blocks_road(pier, pieces, areas, junctions, scale) -> bool:
 			return true
 	for i in range(pieces.size()):
 		var piece = pieces[i]
-		if !areas[i].grow(reach).has_point(pier.position) or _height_near(piece, pier.position) > pier.height-scale:
+		if !areas[i].grow(reach).has_point(pier.position) or _height_near(piece, pier.position) > pier.height-0.5*scale:
 			continue
 		for j in range(piece.positions.size()-1):
 			if Geometry2D.get_closest_point_to_segment(pier.position, piece.positions[j], piece.positions[j+1]).distance_to(pier.position) > reach+piece.base_bounds[-1]-piece.base_bounds[0]:

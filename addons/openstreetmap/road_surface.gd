@@ -40,7 +40,6 @@ static func apply(raised: Array):
 	for piece in raised:
 		piece.heights = piece.smooth_heights
 		piece.erase("smooth_heights")
-		piece.erase("area")
 
 # Paths follow the roads beside them, and roads ignore paths
 static func neighbors(piece, raised: Array) -> Array:
@@ -69,10 +68,14 @@ static func ring_count(center: Vector2, points: PackedVector2Array, scale: float
 # Returns the heights of all rings from the center to the edge
 static func ring_heights(center: Vector2, points: PackedVector2Array, rings: int, ends: Array, raised: Array, scale: float) -> Array:
 	var result = [ ]
+	var box = Rect2(center, Vector2.ZERO)
+	for p in points:
+		box = box.expand(p)
+	var near = raised.filter(func(piece): return piece.level > 0 and piece.area.intersects(box, true))
 	for ring in range(rings+1):
 		var heights = PackedFloat32Array()
 		for p in points:
-			heights.append(height_at(center.lerp(p, float(ring)/rings), ends, raised, scale))
+			heights.append(height_at(center.lerp(p, float(ring)/rings), ends, near, scale))
 		result.append(heights)
 	return result
 

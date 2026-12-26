@@ -50,7 +50,7 @@ static func all_decks(network) -> Array:
 						for edge in [ ring, ring+1 ]:
 							points.append(junction.center.lerp(corner[0].points[corner[1]], float(edge)/rings))
 							heights.append(corner[0].heights[edge][corner[1]])
-					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_bridge = junction.is_bridge })
+					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_bridge = junction.is_bridge, is_open = junction.is_open })
 	return decks
 
 # Returns the corners of a deck in the order start left, start right, end left and end right
@@ -67,14 +67,14 @@ static func add_quad(surface, a: Vector3, b: Vector3, c: Vector3, d: Vector3, co
 	for p in [ a, c, b, a, d, c ] if is_flipped else [ a, b, c, a, c, d ]:
 		surface.add_vertex(p)
 
-# Returns how far down a wall reaches from a deck, which is to the ground near its ends
-static func wall_bottom(height: float, is_bridge: bool, scale: float) -> float:
-	return 0.0 if !is_bridge or height < Network.WALL_HEIGHT*scale else height-Network.DECK_THICKNESS*scale
+# Returns how far down a wall reaches from a deck, which is to the ground near its ends unless something passes below
+static func wall_bottom(height: float, deck, scale: float) -> float:
+	return max(0.0, height-Network.DECK_THICKNESS*scale) if deck.is_open or (deck.is_bridge and height >= Network.WALL_HEIGHT*scale) else 0.0
 
 static func add_deck(surface, deck, scale: float):
 	var top = corners(deck, -SINK*scale)
 	add_quad(surface, top[0], top[1], top[3], top[2], DECK_COLOR, Vector3.UP)
-	if deck.is_bridge and Array(deck.heights).max() > Network.WALL_HEIGHT*scale:
+	if deck.is_open or (deck.is_bridge and Array(deck.heights).max() > Network.WALL_HEIGHT*scale):
 		var below = corners(deck, -Network.DECK_THICKNESS*scale)
 		add_quad(surface, below[0], below[1], below[3], below[2], DECK_COLOR, Vector3.DOWN)
 	for side in range(2):
@@ -86,9 +86,9 @@ static func add_deck(surface, deck, scale: float):
 		if outside.dot(top[side]-top[1-side]) < 0:
 			outside = -outside
 		var low = min(deck.heights[side], deck.heights[side+2])
-		var foot = wall_bottom(low, deck.is_bridge, scale)
-		var from_foot = Vector3(from.x, wall_bottom(deck.heights[side], deck.is_bridge, scale) if foot > 0 else 0.0, from.z)
-		var to_foot = Vector3(to.x, wall_bottom(deck.heights[side+2], deck.is_bridge, scale) if foot > 0 else 0.0, to.z)
+		var foot = wall_bottom(low, deck, scale)
+		var from_foot = Vector3(from.x, wall_bottom(deck.heights[side], deck, scale) if foot > 0 else 0.0, from.z)
+		var to_foot = Vector3(to.x, wall_bottom(deck.heights[side+2], deck, scale) if foot > 0 else 0.0, to.z)
 		add_quad(surface, from, to, to_foot, from_foot, DECK_COLOR, outside)
 		if low > OPEN_HEIGHT*scale:
 			var up = Vector3(0, (RAILING_HEIGHT+SINK)*scale, 0)
@@ -118,7 +118,7 @@ static func collision_faces(network) -> PackedVector3Array:
 		for side in range(2):
 			var low = min(deck.heights[side], deck.heights[side+2])
 			if deck.walls[side] and low > OPEN_HEIGHT*scale:
-				var foot = Vector3(0, -0.5*scale if deck.is_bridge and low > Network.WALL_HEIGHT*scale else -INF, 0)
+				var foot = Vector3(0, -0.5*scale if wall_bottom(low, deck, scale) > 0 else -INF, 0)
 				var up = Vector3(0, RAILING_HEIGHT*scale, 0)
 				var a = top[side]
 				var b = top[side+2]

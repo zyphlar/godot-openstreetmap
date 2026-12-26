@@ -69,17 +69,28 @@ func resume_loading():
 
 # Called again after every download until nothing is missing
 func update_tile(twm_file_name, osm_file_name):
-	if !osm.is_twm_current(twm_file_name) and !osm.is_valid(osm_file_name):
+	if !osm.is_valid(osm_file_name):
 		set_state("Downloading")
 		http.download(osm.map_url(osm_x, osm_y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
 		return
 	set_state("Waiting")
 	get_parent().queue_job({ tile = self, x = x, y = y, osm_x = osm_x, osm_y = osm_y, twm_file_name = twm_file_name, osm_file_name = osm_file_name, failed = http.failed.duplicate() })
 
-# Runs outside the main thread, and only one at a time because the converter remembers its last map
+# Call this when maps of neighbors arrived after the tile was drawn, because bridges reach across the border
+func refresh():
+	var twm_file_name = "user://tiles3d/twm/"+"tile_"+str(osm.ZOOM)+"_"+str(x)+"_"+str(y)+".twm"
+	get_parent().queue_job({ tile = self, x = x, y = y, osm_x = osm_x, osm_y = osm_y, twm_file_name = twm_file_name, osm_file_name = osm.map_file(osm_x, osm_y), old_data = data })
+
+# Runs outside the main thread, and only one at a time because the converter remembers the last maps
 static func run_job(job):
 	var is_complete = true
-	if !osm.is_twm_current(job.twm_file_name):
+	job.neighbors = osm.existing_neighbors(job.x, job.y)
+	var is_current = osm.is_twm_current(job.twm_file_name, job.x, job.y)
+	if job.has("old_data"):
+		if is_current:
+			return
+		is_complete = osm.gen_twm(job.osm_file_name, job.twm_file_name, job.x, job.y)
+	elif !is_current:
 		job.downloads = osm.missing_downloads(job.osm_file_name, job.osm_x, job.osm_y).filter(func(download): return !job.failed.has(download.url))
 		if !job.downloads.is_empty():
 			return
@@ -90,9 +101,18 @@ static func run_job(job):
 
 # Tiles that moved on to another place ignore the job
 func finish_job(job):
-	if job.x != x or job.y != y or !data.is_empty():
+	if job.x != x or job.y != y:
 		return
-	if job.has("data"):
+	if job.has("old_data"):
+		if is_same(job.old_data, data):
+			data.neighbors = job.neighbors
+			if job.has("data"):
+				get_parent().redraw_started.emit()
+				show_data(job.data)
+				get_parent().redraw_finished.emit()
+	elif !data.is_empty():
+		return
+	elif job.has("data"):
 		show_data(job.data)
 	else:
 		set_state("Downloading")
@@ -103,6 +123,7 @@ static func read_twm(twm_file_name) -> Dictionary:
 	var file = FileAccess.open(twm_file_name, FileAccess.READ)
 	# Skips the id, the version and the building setting
 	file.seek(4)
+	result.neighbors = file.get_8()
 	result.buildings = file.get_var()
 	# Grass and water
 	result.merge(file.get_var())

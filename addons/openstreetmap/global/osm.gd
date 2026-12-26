@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 27
+const TWM_VERSION = 28
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -81,8 +81,12 @@ const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 
-# The map that was read last, because checking for missing downloads and converting both need it
-var last_map = { }
+# The maps that were read last, because tiles also need the maps of their neighbors
+var recent_maps = [ ]
+const MAX_RECENT_MAPS = 10
+# Remembers which map files contain bridges
+var bridge_files = { }
+const NEIGHBORS = [ Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1) ]
 var area_cache = { }
 
 # Rough boxes of the regions that drive on the left, as west, south, east and north
@@ -167,16 +171,69 @@ func is_valid(f):
 	DirAccess.remove_absolute(f)
 	return false
 
-func is_twm_current(twm_file: String) -> bool:
+# Tiles become outdated when a neighbor arrives whose bridges reach into them
+func is_twm_current(twm_file: String, x: int, y: int) -> bool:
 	var file = FileAccess.open(twm_file, FileAccess.READ)
-	return file != null and file.get_16() == TWM_ID and file.get_8() == TWM_VERSION and file.get_8() == int(literal_buildings)
+	if file == null or file.get_16() != TWM_ID or file.get_8() != TWM_VERSION or file.get_8() != int(literal_buildings):
+		return false
+	var known = file.get_8()
+	var new = existing_neighbors(x, y) & ~known
+	if new == 0:
+		return true
+	if new & bridge_neighbors(read_map(map_file(x, y), x, y)) != 0:
+		return false
+	file = FileAccess.open(twm_file, FileAccess.READ_WRITE)
+	file.seek(4)
+	file.store_8(known | new)
+	return true
+
+# Returns a bit for each of the NEIGHBORS whose map is downloaded
+func existing_neighbors(x: int, y: int) -> int:
+	var mask = 0
+	for i in range(NEIGHBORS.size()):
+		if FileAccess.file_exists(map_file(x+NEIGHBORS[i].x, y+NEIGHBORS[i].y)):
+			mask |= 1 << i
+	return mask
+
+func has_bridges(file: String) -> bool:
+	if !bridge_files.has(file):
+		bridge_files[file] = FileAccess.get_file_as_string(file).contains('k="bridge"')
+	return bridge_files[file]
+
+func is_near_bridges(x: int, y: int) -> bool:
+	return ([ Vector2i.ZERO ]+NEIGHBORS).any(func(tile): return FileAccess.file_exists(map_file(x+tile.x, y+tile.y)) and has_bridges(map_file(x+tile.x, y+tile.y)))
+
+# Returns a bit for each of the NEIGHBORS that shares a bridge or its ramps with the map
+func bridge_neighbors(map: Dictionary) -> int:
+	var scale = units_per_meter(map.y)
+	var rect = Rect2(0, 0, TILE_SIZE, TILE_SIZE)
+	var existing = existing_neighbors(map.x, map.y)
+	var areas = Elevation.bridge_areas(map.ways, map.nodes, scale)
+	for i in range(NEIGHBORS.size()):
+		var tile = NEIGHBORS[i]
+		var file = map_file(map.x+tile.x, map.y+tile.y)
+		if existing & (1 << i) and has_bridges(file):
+			var neighbor = read_map(file, map.x+tile.x, map.y+tile.y)
+			for area in Elevation.bridge_areas(neighbor.ways, neighbor.nodes, scale):
+				areas.append(Rect2(area.position+TILE_SIZE*Vector2(tile), area.size))
+	areas = areas.filter(func(area): return area.intersects(rect))
+	var mask = 0
+	for i in range(NEIGHBORS.size()):
+		if existing & (1 << i) and areas.any(func(area): return area.intersects(Rect2(TILE_SIZE*Vector2(NEIGHBORS[i]), rect.size))):
+			mask |= 1 << i
+	return mask
 
 # Reads everything the converters need from an OSM file, with nodes in units from the corner of a tile
 func read_map(in_file: String, x: int, y: int) -> Dictionary:
-	if last_map.get("file", "") == in_file and last_map.x == x and last_map.y == y:
-		return last_map
-	last_map = parse_map(in_file, x, y)
-	return last_map
+	for map in recent_maps:
+		if map.file == in_file and map.x == x and map.y == y:
+			recent_maps.erase(map)
+			recent_maps.push_front(map)
+			return map
+	recent_maps.push_front(parse_map(in_file, x, y))
+	if recent_maps.size() > MAX_RECENT_MAPS:
+		recent_maps.pop_back()
+	return recent_maps[0]
 
 func parse_map(in_file: String, x: int, y: int) -> Dictionary:
 	var map = { file = in_file, x = x, y = y, nodes = { }, node_tags = { }, ways = { }, relations = [ ] }
@@ -232,37 +289,25 @@ func missing_downloads(in_file: String, x: int, y: int) -> Array:
 	var downloads = [ ]
 	for id in Areas.incomplete_relations(map.relations, map.ways):
 		downloads.append({ url = "https://api.openstreetmap.org/api/0.6/relation/"+id+"/full", file = area_file(id) })
-	for tile in add_bridge_maps(map).missing:
-		downloads.append({ url = map_url(x+tile.x, y+tile.y), file = map_file(x+tile.x, y+tile.y) })
 	return downloads.filter(func(download): return !is_valid(download.file))
 
-# Collects the ways and nodes of a tile and of the neighbors that its bridges need, and lists missing neighbors
+# Collects the ways and nodes of a tile and of the neighbors that share its bridges
 func add_bridge_maps(map: Dictionary) -> Dictionary:
-	if map.has("bridge_map") and map.bridge_map.missing.all(func(tile): return !FileAccess.file_exists(map_file(map.x+tile.x, map.y+tile.y))):
-		return map.bridge_map
-	var rect = Rect2(0, 0, TILE_SIZE, TILE_SIZE)
-	var scale = units_per_meter(map.y)
-	var result = { ways = map.ways.duplicate(), nodes = map.nodes.duplicate(), missing = [ ] }
-	var done = { }
-	var is_growing = true
-	while is_growing:
-		is_growing = false
-		for tile in Elevation.neighbors_with_bridges(result.ways, result.nodes, rect, scale):
-			if done.has(tile):
-				continue
-			done[tile] = true
-			var file = map_file(map.x+tile.x, map.y+tile.y)
-			if !is_valid(file):
-				result.missing.append(tile)
-				continue
-			var neighbor = parse_map(file, map.x, map.y)
-			for way in neighbor.ways.values():
+	var result = { ways = map.ways.duplicate(), nodes = map.nodes.duplicate() }
+	var mask = bridge_neighbors(map)
+	for i in range(NEIGHBORS.size()):
+		if mask & (1 << i) == 0:
+			continue
+		var tile = NEIGHBORS[i]
+		var neighbor = read_map(map_file(map.x+tile.x, map.y+tile.y), map.x+tile.x, map.y+tile.y)
+		var offset = TILE_SIZE*Vector2(tile)
+		for id in neighbor.nodes:
+			if !result.nodes.has(id):
+				result.nodes[id] = neighbor.nodes[id]+offset
+		for id in neighbor.ways:
+			if !result.ways.has(id):
 				# Only helps to get junctions right, and the neighbor draws it
-				way.is_foreign = true
-			result.ways.merge(neighbor.ways)
-			result.nodes.merge(neighbor.nodes)
-			is_growing = true
-	map.bridge_map = result
+				result.ways[id] = { id = id, refs = neighbor.ways[id].refs, tags = neighbor.ways[id].tags, is_foreign = true }
 	return result
 
 # Tiles have the same size everywhere, and that makes a meter grow with latitude
@@ -325,8 +370,9 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 			add_item(fountains, pos, 0.5)
 	var position = tile2pos(x+0.5, y+0.5)
 	var scale = units_per_meter(y)
+	var neighbors = existing_neighbors(x, y)
 	var bridge_map = add_bridge_maps(map)
-	var is_complete = bridge_map.missing.is_empty()
+	var is_complete = true
 	var rings = { }
 	for id in Areas.incomplete_relations(map.relations, map.ways):
 		if is_valid(area_file(id)):
@@ -337,10 +383,11 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	out.store_16(TWM_ID)
 	out.store_8(TWM_VERSION)
 	out.store_8(int(literal_buildings))
+	out.store_8(neighbors)
 	out.store_var(BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, part_color))
 	out.store_var(Areas.build(map.ways, map.relations, nodes, rect, rings))
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
-	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), Elevation.build(bridge_map.ways, bridge_map.nodes, TILE_SIZE, scale))
+	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), Elevation.build(bridge_map.ways, bridge_map.nodes, Rect2(0, 0, TILE_SIZE, TILE_SIZE), scale))
 	network.merge(Parking.build(map.ways, map.relations, nodes, rect, scale))
 	# Center lines are yellow in the Americas and white almost everywhere else
 	network.yellow_center = position.x < -30

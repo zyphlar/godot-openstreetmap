@@ -21,6 +21,10 @@ func _ready():
 func is_waiting() -> bool:
 	return !queue.is_empty() and Time.get_ticks_msec() < resume_time
 
+# True when nothing arrives soon
+func is_idle() -> bool:
+	return queue.is_empty() or is_waiting()
+
 func process_queue():
 	if is_waiting():
 		wait_timer.start(0.001*(resume_time-Time.get_ticks_msec())+0.05)
