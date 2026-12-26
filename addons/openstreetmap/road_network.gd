@@ -17,10 +17,11 @@ const CORNER_RADIUS = 3.5
 const MAX_CUT = 25.0
 const CROSSING_WIDTH = 3.0
 const CURB_WIDTH = 0.2
+const CIRCLE_RADIUS = 6.0
 
 # Units per meter grows with latitude because tiles are drawn at the same size everywhere
 static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool) -> Dictionary:
-	var network = { scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ] }
+	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ] }
 	var roads = [ ]
 	var crossing_ways = { }
 	for way in ways:
@@ -53,6 +54,8 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	var junctions = { }
 	for ref in ends:
 		_connect(ref, ends[ref], uses[ref], junctions, scale)
+		if ends[ref].size() == 1 and _is_circle(node_tags, ref):
+			_narrow_end(ends[ref][0])
 	var claimed = { }
 	for piece in pieces:
 		_fit_cuts(piece)
@@ -63,21 +66,54 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 		if rect.has_point(nodes[ref]):
 			network.junctions.append(_junction_shape(nodes[ref], junctions[ref], scale))
 	for ref in uses:
-		if node_tags.get(ref, { }).get("highway", "") == "turning_circle" and rect.has_point(nodes[ref]):
+		if _is_circle(node_tags, ref) and rect.has_point(nodes[ref]):
 			var street = uses[ref][0]
 			for road in uses[ref]:
 				if road.level > street.level:
 					street = road
-			var circle = PackedVector2Array()
-			for i in range(24):
-				circle.append(nodes[ref]+Vector2(6.0*scale, 0).rotated(TAU*i/24))
-			network.junctions.append({ center = nodes[ref], outline = circle, corners = [ ], surface = street.surface, layer = street.layer })
+			network.junctions.append(_circle_shape(nodes[ref], street, scale))
 	for piece in pieces:
 		if piece.visible.has(1):
-			for key in [ "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent" ]:
 				piece.erase(key)
 			network.pieces.append(piece)
 	return network
+
+static func _is_circle(node_tags, ref) -> bool:
+	return node_tags.get(ref, { }).get("highway", "") == "turning_circle"
+
+# Closes the parking lanes of a street before it reaches its turning circle
+static func _narrow_end(end):
+	var piece = end.piece
+	var narrow = PackedFloat32Array([ 0.0 ])
+	for i in range(piece.lanes.size()):
+		var width = piece.base_bounds[i+1]-piece.base_bounds[i]
+		narrow.append(narrow[-1]+(0.0 if piece.lanes[i].type == Lanes.PARKING else width))
+	var center = 0.5*(narrow[piece.roadway.x]+narrow[piece.roadway.y])
+	for i in range(narrow.size()):
+		narrow[i] -= center
+	piece["start_bounds" if end.at_start else "end_bounds"] = narrow
+
+static func _circle_shape(center, road, scale) -> Dictionary:
+	var driving = 0.0
+	for lane in road.lanes:
+		if Lanes.is_roadway(lane) and lane.type != Lanes.PARKING:
+			driving += lane.width
+	var radius = max(CIRCLE_RADIUS, 0.5*driving+2.5)*scale
+	var corners = [ ]
+	if road.curbs[0] or road.curbs[1]:
+		corners.append({ inner = _circle(center, radius), outer = _circle(center, radius+CURB_WIDTH*scale), curb = true })
+	for lane in [ road.lanes[0], road.lanes[-1] ]:
+		if lane.type == Lanes.SIDEWALK:
+			corners.append({ inner = _circle(center, radius), outer = _circle(center, radius+lane.width*scale), curb = false })
+			break
+	return { center = center, outline = _circle(center, radius), corners = corners, surface = road.surface, layer = road.layer }
+
+static func _circle(center, radius) -> PackedVector2Array:
+	var points = PackedVector2Array()
+	for i in range(33):
+		points.append(center+Vector2(radius, 0).rotated(TAU*i/32))
+	return points
 
 static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left):
 	var tags = way.tags
@@ -110,8 +146,13 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 	var sidewalk = tags.get("sidewalk", "")
 	var separate = sidewalk == "separate" or tags.get("sidewalk:both", "") == "separate"
 	var has_sidewalk = [ lanes[0].type == Lanes.SIDEWALK, lanes[-1].type == Lanes.SIDEWALK ]
+	# Tiles only know the ways that have a node inside of them
+	var tiles = { }
+	for ref in refs:
+		tiles[_tile_of(nodes[ref], network.tile_size)] = true
 	roads.append({
 		refs = refs,
+		tiles = tiles,
 		level = level,
 		layer = clampi(int(tags.get("layer", "0")), 0, 5),
 		surface = surface,
@@ -419,6 +460,9 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, claimed, s
 		if control != "":
 			piece.stops.append({ position = piece.mark_end-0.3*scale if forward else piece.mark_start+0.3*scale, forward = forward, dashed = control == "give_way" })
 
+static func _tile_of(point: Vector2, tile_size: float) -> Vector2i:
+	return Vector2i((point/tile_size).floor())
+
 static func _normal(direction: Vector2) -> Vector2:
 	return Vector2(-direction.y, direction.x)
 
@@ -445,9 +489,10 @@ static func _add_stations(piece, rect, scale):
 	stations.append(piece.length-piece.end_cut)
 	for i in range(count-1):
 		for axis in [ 0, 1 ]:
-			for border in [ rect.position[axis], rect.end[axis] ]:
-				if (points[i][axis] < border) != (points[i+1][axis] < border):
-					stations.append(lerp(piece.distances[i], piece.distances[i+1], inverse_lerp(points[i][axis], points[i+1][axis], border)))
+			var low = min(points[i][axis], points[i+1][axis])/rect.size.x
+			var high = max(points[i][axis], points[i+1][axis])/rect.size.x
+			for border in range(ceili(low), floori(high)+1):
+				stations.append(lerp(piece.distances[i], piece.distances[i+1], clamp(inverse_lerp(points[i][axis], points[i+1][axis], border*rect.size.x), 0.0, 1.0)))
 	var taper = min(TAPER*scale, 0.5*piece.length)
 	for step in range(1, 7):
 		if piece.start_bounds != null:
@@ -469,7 +514,10 @@ static func _add_stations(piece, rect, scale):
 		var t = clamp(inverse_lerp(piece.distances[vertex], piece.distances[vertex+1], s), 0.0, 1.0)
 		var position = points[vertex].lerp(points[vertex+1], t)
 		if !piece.s.is_empty():
-			piece.visible.append(1 if rect.has_point(0.5*(position+piece.positions[-1])) else 0)
+			# The tile where a segment starts also draws it across tiles that don't know the way
+			var tile = _tile_of(0.5*(position+piece.positions[-1]), rect.size.x)
+			var is_owner = tile == Vector2i.ZERO or (!piece.tiles.has(tile) and _tile_of(points[vertex], rect.size.x) == Vector2i.ZERO)
+			piece.visible.append(1 if is_owner else 0)
 		piece.s.append(s)
 		piece.positions.append(position)
 		piece.offsets.append(offsets[vertex].lerp(offsets[vertex+1], t))

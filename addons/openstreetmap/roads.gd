@@ -276,6 +276,9 @@ func edge_offset(piece, edge: int, s: float) -> float:
 	var i = clampi(piece.s.bsearch(s)-1, 0, piece.s.size()-2)
 	return lerp(piece.bounds[i][edge], piece.bounds[i+1][edge], (s-piece.s[i])/(piece.s[i+1]-piece.s[i]))
 
+func lane_width(piece, lane: int, s: float) -> float:
+	return edge_offset(piece, lane+1, s)-edge_offset(piece, lane, s)
+
 func add_crossing(piece, crossing):
 	var s = crossing.position
 	if !is_visible_at(piece, s):
@@ -317,7 +320,7 @@ func add_parking(piece, lane: int, start: float, end: float):
 	for r in marked_ranges(piece, start+4*scale_factor, end-4*scale_factor):
 		var s = r.x
 		while s < r.y:
-			if is_visible_at(piece, s) and s+slant > 0 and s+slant < piece.length:
+			if is_visible_at(piece, s) and s+slant > 0 and s+slant < piece.length and min(lane_width(piece, lane, s), lane_width(piece, lane, s+slant)) > 0.9*piece.lanes[lane].width*scale_factor:
 				add_line(lane_point(piece, lane, s, curb), lane_point(piece, lane, s+slant, 1.0-curb), 0.1*scale_factor, WHITE)
 			s += spacing
 
