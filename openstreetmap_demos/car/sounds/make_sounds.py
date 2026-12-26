@@ -17,6 +17,11 @@ def shaped_noise(count, gain):
     return noise/np.std(noise)
 
 
+def soften(samples):
+    """Leaves a fifth of everything above the low hum, and a larger number here makes the car sound smaller and sharper."""
+    return np.fft.irfft(np.fft.rfft(samples)*(0.2+0.8/(1+(np.fft.rfftfreq(len(samples), 1/RATE)/260)**4)), len(samples))
+
+
 def engine(rpm, cycles, brightness):
     """A four-cylinder engine fires four times in two turns, and every shot rings through the exhaust."""
     count = round(cycles*120/rpm*RATE)
@@ -30,7 +35,6 @@ def engine(rpm, cycles, brightness):
         shots[(base+1) % count] += force*(place-base)
     t = np.arange(count)/RATE
     ring = np.zeros(count)
-    # Phone speakers can't play the lowest rings, and the higher ones are for them
     for frequency, decay, level in [(62, 24, 0.7), (118, 32, 0.7), (205, 48, 0.6), (390, 75, 0.6*brightness), (610, 100, 0.5*brightness), (980, 150, 0.35*brightness), (1650, 240, 0.18*brightness)]:
         ring += level*np.exp(-decay*t)*np.sin(2*np.pi*frequency*t)
     ring *= 1-np.exp(-t/0.0012)
@@ -39,7 +43,7 @@ def engine(rpm, cycles, brightness):
     # Intake noise breathes with the shots
     envelope = np.fft.irfft(np.fft.rfft(shots)*np.fft.rfft(np.exp(-t/0.006)), count)
     intake = shaped_noise(count, lambda f: 1/(1+(f/900)**2)*(f/(f+150)))*envelope/envelope.max()
-    return np.tanh(0.7*(exhaust+0.3*brightness*intake))
+    return soften(np.tanh(0.7*(exhaust+0.3*brightness*intake)))
 
 
 def road(seconds):
@@ -47,7 +51,7 @@ def road(seconds):
     count = round(seconds*RATE)
     tires = shaped_noise(count, lambda f: np.exp(-((f-160)/190)**2)*(f > 25))
     wind = shaped_noise(count, lambda f: (f > 120)/(1+(f/800)**1.8))
-    return 0.6*tires+0.55*wind
+    return soften(0.6*tires+0.55*wind)
 
 
 def save(name, samples):
@@ -58,6 +62,6 @@ def save(name, samples):
     (FOLDER/name).write_bytes(b"RIFF"+struct.pack("<I", 4+len(chunks))+b"WAVE"+chunks)
 
 
-save("engine_low.wav", engine(1200, 26, 0.8))
-save("engine_high.wav", engine(3200, 64, 1.0))
+save("engine_low.wav", engine(1000, 22, 0.8))
+save("engine_high.wav", engine(2200, 44, 0.8))
 save("road.wav", road(4.0))

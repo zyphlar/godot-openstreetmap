@@ -2,16 +2,16 @@ extends Node
 
 # Plays the engine, tires and wind of its parent vehicle, louder and higher the faster it goes
 
-const IDLE_RPM = 850.0
-const SHIFT_UP_RPM = 2700.0
+const IDLE_RPM = 700.0
+const SHIFT_UP_RPM = 1800.0
 # Added to the shift point under full throttle
-const SHIFT_UP_EXTRA = 900.0
-const SHIFT_DOWN_RPM = 1450.0
+const SHIFT_UP_EXTRA = 500.0
+const SHIFT_DOWN_RPM = 1000.0
 # Engine turns per minute for every meter per second, one number per gear
-const GEARS = [ 330.0, 190.0, 128.0, 92.0, 70.0 ]
+const GEARS = [ 280.0, 165.0, 110.0, 78.0, 58.0 ]
 # These match the engine speeds that make_sounds.py uses
-const LOW_RPM = 1200.0
-const HIGH_RPM = 3200.0
+const LOW_RPM = 1000.0
+const HIGH_RPM = 2200.0
 # Tires and wind are at full volume from this speed on, in meters per second
 const FULL_ROAD_SPEED = 38.0
 
@@ -32,7 +32,7 @@ func _process(delta):
 	elif gear > 0 and speed*GEARS[gear] < SHIFT_DOWN_RPM:
 		gear -= 1
 	# The clutch slips when the car starts to move
-	var target = max(speed*GEARS[gear], IDLE_RPM+700.0*throttle)
+	var target = max(speed*GEARS[gear], IDLE_RPM+500.0*throttle)
 	rpm = lerp(rpm, target, 1.0-exp(-7.0*delta))
 	var pace = clamp(speed/FULL_ROAD_SPEED, 0.0, 1.0)
 	var mix = clamp((rpm-LOW_RPM)/(HIGH_RPM-LOW_RPM), 0.0, 1.0)

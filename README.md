@@ -57,7 +57,7 @@ Bridges rise just far enough to leave room above the roads, railways and paths b
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
 
 ## Car sounds
-`car_sounds.tscn` plays the engine, tires and wind of the car, and they rise with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project.
+`car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project.
 
 ## Grass and water
 `areas.gd` collects mapped parks, gardens, lawns, woods, cemeteries, school grounds and residential land as grass, plus rivers, lakes and pools as water. Meadows, heath and woods get tall grass in the vehicle demo, and everything else is a mowed lawn. Change its `GREEN` and `WILD` lists to pick other kinds of land. A river's outline often continues for miles outside a tile, so the complete outline is downloaded once and shared by every tile along it.
