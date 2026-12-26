@@ -61,7 +61,7 @@ Change these in `.env` or with environment variables. `python3 map_server.py --h
 | `MAP_DOWNLOADS_PER_DAY` | 2000 | Overpass, from all visitors together. |
 | `MAP_REQUESTS_PER_MINUTE` | 240 | Your connection, from a single visitor. |
 | `MAP_MAX_CONNECTIONS` | 64 | Memory. |
-| `MAP_MAX_AGE_DAYS` | 30 | Nothing, but older maps get downloaded again. They stay in use while Overpass is unavailable. |
+| `MAP_MAX_AGE_HOURS` | 24 | Nothing, but older maps get downloaded again when somebody asks for them. They stay in use while Overpass is unavailable. |
 
 Only one download from Overpass runs at a time, and the server pauses when Overpass asks for it. Visitors above a limit get status 429 or 503 with a `Retry-After` header, and the game waits that long. Put a way to contact you into `MAP_USER_AGENT` when the server is public.
 

@@ -30,7 +30,7 @@ SETTINGS = {
     "MAP_CACHE": ("cache", "folder for the stored maps, which must not hold anything else"),
     "MAP_CACHE_MB": (2000, "the maps that nobody used for the longest time make room above this size"),
     "MAP_MIN_FREE_MB": (2000, "nothing new gets stored when the disk has less space than this"),
-    "MAP_MAX_AGE_DAYS": (30, "older maps get downloaded again when somebody asks for them"),
+    "MAP_MAX_AGE_HOURS": (24, "older maps get downloaded again when somebody asks for them"),
     "MAP_REQUESTS_PER_MINUTE": (240, "requests for each visitor"),
     "MAP_NEW_AREAS_PER_HOUR": (60, "requests for each visitor that need a download from Overpass"),
     "MAP_DOWNLOADS_PER_DAY": (2000, "downloads from Overpass for all visitors together"),
@@ -324,7 +324,7 @@ class Maps:
 
     def get(self, name, file, visitor, query, split):
         found = self.cache.read(name, file)
-        if found and found[1] < self.settings["MAP_MAX_AGE_DAYS"] * 86400:
+        if found and found[1] < self.settings["MAP_MAX_AGE_HOURS"] * 3600:
             return found[0]
         try:
             return self.download(name, file, visitor, query, split)
@@ -417,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
         except Refused as refusal:
             log("refused a request, %s" % refusal)
             return self.answer(refusal.status, b"Try again later\n", headers={"Retry-After": str(refusal.wait)})
-        self.answer(200, data, "application/gzip", {"Cache-Control": "public, max-age=86400"})
+        self.answer(200, data, "application/gzip", {"Cache-Control": "public, max-age=%d" % (self.server.maps.settings["MAP_MAX_AGE_HOURS"] * 3600)})
 
     def visitor(self):
         address = self.client_address[0]

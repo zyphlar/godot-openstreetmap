@@ -154,7 +154,7 @@ class MapServerTest(unittest.TestCase):
         self.assertEqual(self.server.maps.cache.total, 0)
 
     def test_old_maps_get_renewed_or_stay_when_overpass_is_down(self):
-        self.start(MAP_MAX_AGE_DAYS=0)
+        self.start(MAP_MAX_AGE_HOURS=1)
         self.assertEqual(self.tile()[0], 200)
         file = self.server.maps.cache.folder / "tile_2912_5913" / ("%d_%d.osm.gz" % (X, Y))
         map_server.os.utime(file, (0, 0))
