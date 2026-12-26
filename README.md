@@ -18,7 +18,7 @@ Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles 
 
 Phones get a stick and buttons on the screen, a Location button that opens the city list, and two fingers zoom in the simple demo. Browsers also show a Full screen button where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
 
-A compass at the top shows where the camera looks, and the vehicle and third person demos show your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both.
+The red end of the compass at the top points north, and the vehicle and third person demos show your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both.
 
 Type a latitude and longitude at the top right and press Enter to go anywhere. In the vehicle demo this also puts a flipped car back on its wheels. Central Moscow (55.75, 37.6) has plenty of colored buildings.
 

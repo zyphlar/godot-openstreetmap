@@ -1,13 +1,16 @@
 extends Control
 
-# Shows which way the camera looks, and the real speed of the car or player when the scene has one
+# Shows a needle that points north for the camera, and the real speed of the car or player when the scene has one
 
-const COMPASS_SIZE = Vector2(360, 40)
-const VISIBLE_DEGREES = 120.0
-const DIRECTIONS = [ "N", "NE", "E", "SE", "S", "SW", "W", "NW" ]
+const COMPASS_RADIUS = 28.0
+# The size of the needle as parts of the radius
+const NEEDLE_LENGTH = 0.74
+const NEEDLE_WIDTH = 0.27
+const NORTH_COLOR = Color(0.9, 0.16, 0.13)
+const SOUTH_COLOR = Color(0.95, 0.95, 0.93)
 # The compass moves below the other controls when the window is narrower than this
-const WIDE_WINDOW = 1020
-const WIDE_PHONE = 680
+const WIDE_WINDOW = 740
+const WIDE_PHONE = 420
 const BACKGROUND = Color(0.08, 0.12, 0.15, 0.55)
 
 func _process(_delta):
@@ -15,7 +18,7 @@ func _process(_delta):
 
 func _draw():
 	var font = get_theme_default_font()
-	draw_compass(font)
+	draw_compass()
 	var body = find_body()
 	if body != null:
 		draw_speed(font, get_speed(body))
@@ -45,24 +48,16 @@ func get_speed(body) -> float:
 	var tile = map.reference_position+Vector2(body.position.x, body.position.z)/osm.TILE_SIZE
 	return Vector2(velocity.x, velocity.z).length()*cos(deg_to_rad(osm.tile2pos(tile.x, tile.y).y))
 
-func draw_compass(font: Font):
-	var heading = get_heading()
-	var left = 0.5*(size.x-COMPASS_SIZE.x)
-	var center = 0.5*size.x
-	var is_phone = owner.is_phone_layout
-	draw_set_transform(Vector2(0, 0 if size.x >= (WIDE_PHONE if is_phone else WIDE_WINDOW) else 112))
-	draw_rect(Rect2(Vector2(left, 4), COMPASS_SIZE), BACKGROUND)
-	for degrees in range(0, 360, 15):
-		var offset = wrapf(degrees-heading, -180.0, 180.0)
-		if abs(offset) > 0.5*VISIBLE_DEGREES-4:
-			continue
-		var x = center+offset*COMPASS_SIZE.x/VISIBLE_DEGREES
-		var color = Color(1, 1, 1, 1.0-1.2*abs(offset)/VISIBLE_DEGREES)
-		if degrees % 45 == 0:
-			draw_string(font, Vector2(x-20, 24), DIRECTIONS[degrees/45], HORIZONTAL_ALIGNMENT_CENTER, 40, 18, Color(1, 0.45, 0.35, color.a) if degrees == 0 else color)
-		draw_line(Vector2(x, 44), Vector2(x, 34 if degrees % 45 == 0 else 38), color, 2.0)
-	draw_colored_polygon(PackedVector2Array([ Vector2(center-6, 46), Vector2(center, 38), Vector2(center+6, 46) ]), Color(1, 0.8, 0.2))
-	draw_string(font, Vector2(center-40, 62), "%d°" % (roundi(heading) % 360), HORIZONTAL_ALIGNMENT_CENTER, 80, 14)
+# The red end of the needle points north
+func draw_compass():
+	var top = 6 if size.x >= (WIDE_PHONE if owner.is_phone_layout else WIDE_WINDOW) else 116
+	draw_set_transform(Vector2(0.5*size.x, top+COMPASS_RADIUS), -deg_to_rad(get_heading()))
+	draw_circle(Vector2.ZERO, COMPASS_RADIUS, Color(BACKGROUND, 0.75), true, -1.0, true)
+	var side = Vector2(NEEDLE_WIDTH*COMPASS_RADIUS, 0)
+	for end in [ [ Vector2(0, -NEEDLE_LENGTH*COMPASS_RADIUS), NORTH_COLOR ], [ Vector2(0, NEEDLE_LENGTH*COMPASS_RADIUS), SOUTH_COLOR ] ]:
+		# The darker half makes the needle look folded
+		draw_colored_polygon(PackedVector2Array([ -side, end[0], Vector2.ZERO ]), end[1])
+		draw_colored_polygon(PackedVector2Array([ side, end[0], Vector2.ZERO ]), end[1].darkened(0.25))
 	draw_set_transform(Vector2.ZERO)
 
 func draw_speed(font: Font, speed: float):
