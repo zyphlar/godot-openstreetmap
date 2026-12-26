@@ -36,6 +36,10 @@ const LIGHT_DISTANCE = 12.0
 # Shorter roads between two traffic lights belong to the middle of one large intersection
 const INTERSECTION_SIZE = 40.0
 const DRIVEWAY_SIZE = 6.0
+# Decks that overlap only lose their walls when they join within this many meters
+const JOIN_REACH = 120.0
+# Deeper overlaps come from inaccurate maps, and a wall would block a lane
+const MAX_SHARED = 3.0
 const DECK_EDGE = 0.3
 const DECK_THICKNESS = 0.8
 const PIER_SPACING = 28.0
@@ -1023,7 +1027,7 @@ static func _junction_shape(center, ends, raised, scale) -> Dictionary:
 	for end in ends:
 		if end.piece.lanes.size() > main.lanes.size():
 			main = end.piece
-	var result = { center = center, outline = outline, corners = corners, surface = main.surface, layer = main.layer, is_raised = is_raised, sides = sides, is_bridge = main.is_bridge }
+	var result = { center = center, outline = outline, corners = corners, surface = main.surface, layer = main.layer, is_raised = is_raised, sides = sides, is_bridge = main.is_bridge, pieces = end_pieces }
 	if is_raised:
 		result.center_height = Surface.height_at(center, end_pieces, raised, scale)
 		result.heights = Surface.ring_heights(center, outline, Surface.ring_count(center, outline, scale), end_pieces, raised, scale)
@@ -1059,6 +1063,7 @@ static func _corner_curve(center, a, b, right_extra, left_extra, scale) -> Packe
 # Adds the structure that carries raised roads as quads with a wall flag for both sides, and the piers below them
 static func _add_decks(network, pieces, raised, scale):
 	var grid = _segment_grid(raised, CELL*scale)
+	var links = _links(pieces)
 	var edge = DECK_EDGE*scale
 	var areas = [ ] if raised.is_empty() else pieces.map(_area_of)
 	var below = [ ]
@@ -1085,11 +1090,15 @@ static func _add_decks(network, pieces, raised, scale):
 					quad.append(point_at(piece, s[j], offset))
 					quad_heights.append(height_at(piece, s[j], offset))
 			var walls = [ ]
+			var insets = [ 0.0, 0.0, 0.0, 0.0 ]
 			for side in range(2):
 				var ends = [ quad[side], 0.5*(quad[side]+quad[side+2]), quad[side+2] ]
-				walls.append(!ends.any(func(point): return _is_on_deck(point, 0.5*(heights[0]+heights[1]), piece, grid, network.junctions, scale)))
+				var overlaps = ends.map(func(point): return _deck_overlap(point, 0.5*(heights[0]+heights[1]), [ piece ], grid, network.junctions, links, scale))
+				walls.append(overlaps.max() < INF)
+				insets[side] = 0.5*overlaps[0]
+				insets[side+2] = 0.5*overlaps[2]
 			var is_open = _is_above_road([ quad[0], quad[1], quad[2], quad[3], 0.5*(quad[0]+quad[2]), 0.5*(quad[1]+quad[3]) ], min(heights[0], heights[1]), below, scale)
-			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, ends = [ s[0] == start and piece.start_cut > 0, s[1] == end and piece.end_cut > 0 ], is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
+			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ s[0] == start and piece.start_cut > 0, s[1] == end and piece.end_cut > 0 ], is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
 			# An abutment closes the ground below a ramp where the bridge begins
 			if last != null and last.is_grounded != deck.is_grounded:
 				last.ends[1] = last.is_grounded
@@ -1114,7 +1123,36 @@ static func _add_decks(network, pieces, raised, scale):
 				for i in range(side.points.size()-1):
 					var middle = 0.5*(side.points[i]+side.points[i+1])
 					var height = 0.5*(side.heights[-1][i]+side.heights[-1][i+1])
-					side.walls.append(![ side.points[i], middle, side.points[i+1] ].any(func(point): return _is_on_deck(point, height, null, grid, network.junctions, scale, junction)))
+					side.walls.append([ side.points[i], middle, side.points[i+1] ].all(func(point): return _deck_overlap(point, height, junction.pieces, grid, network.junctions, links, scale, junction) < INF))
+
+	for junction in network.junctions:
+		junction.erase("pieces")
+
+# Lists the pieces that meet at every node
+static func _links(pieces) -> Dictionary:
+	var links = { }
+	for piece in pieces:
+		for ref in piece.refs:
+			if !links.has(ref):
+				links[ref] = [ ]
+			links[ref].append(piece)
+	return links
+
+# Tells whether cars can get from one of the pieces to one of the others close to a point, because bridges that only pass each other keep their walls
+static func _joins_near(point, from: Array, to: Array, links, scale) -> bool:
+	var reached = from.duplicate()
+	var next = 0
+	while next < reached.size():
+		var piece = reached[next]
+		next += 1
+		if to.any(func(other): return is_same(other, piece)):
+			return true
+		for i in range(piece.refs.size()):
+			if links.has(piece.refs[i]) and links[piece.refs[i]].size() > 1 and piece.points[i].distance_to(point) < JOIN_REACH*scale:
+				for other in links[piece.refs[i]]:
+					if !reached.any(func(known): return is_same(known, other)):
+						reached.append(other)
+	return false
 
 # Checks for roads and paths that need an opening below a deck
 static func _is_above_road(points, height, below, scale) -> bool:
@@ -1189,19 +1227,33 @@ static func _height_near(piece, point) -> float:
 	return height
 
 # True where the side of a deck opens to another road or junction at the same height
-static func _is_on_deck(point, height, own, grid, junctions, scale, own_junction = null) -> bool:
+# Returns how far a point lies inside a deck that only passes by and shares its wall in the middle, or infinity where no wall belongs
+static func _deck_overlap(point, height, own: Array, grid, junctions, links, scale, own_junction = null) -> float:
 	for junction in junctions:
-		if junction.is_raised and !is_same(junction, own_junction) and abs(junction.center_height-height) < 1.5*scale and Geometry2D.is_point_in_polygon(point, junction.outline):
-			return true
+		if junction.is_raised and !is_same(junction, own_junction) and abs(junction.center_height-height) < 1.5*scale and Geometry2D.is_point_in_polygon(point, junction.outline) and _joins_near(point, own, junction.pieces, links, scale):
+			return INF
+	var result = 0.0
 	for entry in grid.get(Vector2i((point/(CELL*scale)).floor()), [ ]):
 		var piece = entry[0]
 		var i = entry[1]
-		if is_same(piece, own):
+		if own_junction == null and is_same(piece, own[0]):
 			continue
 		var along = piece.positions[i+1]-piece.positions[i]
 		var t = (point-piece.positions[i]).dot(along)/along.length_squared()
 		if t >= 0 and t <= 1 and abs(lerp(piece.heights[i], piece.heights[i+1], t)-height) < 1.5*scale:
 			var across = (point-piece.positions[i]).dot(_normal(along.normalized()))
-			if across > piece.bounds[i][0] and across < piece.bounds[i][-1]:
-				return true
-	return false
+			var depth = min(across-piece.bounds[i][0], piece.bounds[i][-1]-across)
+			if depth <= 0:
+				continue
+			if depth > MAX_SHARED*scale or _joins_near(point, own, [ piece ], links, scale) or _shares_wall_of(own[0], piece):
+				return INF
+			result = max(result, depth)
+	return result
+
+# Picks which of two overlapping decks draws the wall between them, and every tile decides the same
+static func _shares_wall_of(piece, other) -> bool:
+	if piece.level != other.level:
+		return piece.level < other.level
+	if piece.lanes.size() != other.lanes.size():
+		return piece.lanes.size() < other.lanes.size()
+	return str(piece.refs) < str(other.refs)

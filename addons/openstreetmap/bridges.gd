@@ -67,6 +67,12 @@ static func add_quad(surface, a: Vector3, b: Vector3, c: Vector3, d: Vector3, co
 	for p in [ a, c, b, a, d, c ] if is_flipped else [ a, b, c, a, c, d ]:
 		surface.add_vertex(p)
 
+# Returns both ends of a wall, which moves inward where another deck passes too closely
+static func wall_corners(deck, top, side: int) -> Array:
+	return [ 0, 2 ].map(func(end):
+		var across = top[end+1-side]-top[end+side]
+		return top[end+side]+across.normalized()*deck.insets[end+side] if deck.has("insets") else top[end+side])
+
 # Returns how far down a wall reaches from a deck
 static func wall_bottom(height: float, deck, scale: float) -> float:
 	return 0.0 if deck.is_grounded else max(0.0, height-Network.DECK_THICKNESS*scale)
@@ -85,8 +91,9 @@ static func add_deck(surface, deck, scale: float):
 	for side in range(2):
 		if !deck.walls[side]:
 			continue
-		var from = top[side]
-		var to = top[side+2]
+		var wall = wall_corners(deck, top, side)
+		var from = wall[0]
+		var to = wall[1]
 		var outside = Vector3(to.z-from.z, 0, from.x-to.x).normalized()
 		if outside.dot(top[side]-top[1-side]) < 0:
 			outside = -outside
@@ -136,8 +143,9 @@ static func collision_faces(network) -> PackedVector3Array:
 			if deck.walls[side] and low > OPEN_HEIGHT*scale:
 				var foot = Vector3(0, -0.5*scale if wall_bottom(low, deck, scale) > 0 else -INF, 0)
 				var up = Vector3(0, RAILING_HEIGHT*scale, 0)
-				var a = top[side]
-				var b = top[side+2]
+				var wall = wall_corners(deck, top, side)
+				var a = wall[0]
+				var b = wall[1]
 				var a_foot = Vector3(a.x, max(0.0, a.y+foot.y), a.z)
 				var b_foot = Vector3(b.x, max(0.0, b.y+foot.y), b.z)
 				_add_faces(faces, [ a_foot, b_foot, b+up, a+up ])
