@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/openstreetmap/traffic.gd" id="1"]
+[ext_resource type="Material" path="res://addons/openstreetmap/materials/traffic.tres" id="2"]
+[ext_resource type="Material" path="res://addons/openstreetmap/materials/traffic_signs.tres" id="3"]
+
+[node name="Traffic" type="Node3D"]
+physics_interpolation_mode = 2
+script = ExtResource("1")
+material = ExtResource("2")
+signs_material = ExtResource("3")

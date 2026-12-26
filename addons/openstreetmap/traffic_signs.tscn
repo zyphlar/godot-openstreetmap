@@ -1,13 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://addons/openstreetmap/traffic_signs.gd" id="1"]
-[ext_resource type="Shader" path="res://addons/openstreetmap/materials/traffic_signs.gdshader" id="2"]
-
-[sub_resource type="ShaderMaterial" id="1"]
-shader = ExtResource("2")
-shader_parameter/cycle_seconds = 40.0
-shader_parameter/brightness = 3.0
-shader_parameter/full_size_distance = 45.0
+[ext_resource type="Material" path="res://addons/openstreetmap/materials/traffic_signs.tres" id="2"]
 
 [sub_resource type="StandardMaterial3D" id="2"]
 albedo_color = Color(0.94, 0.94, 0.92, 1)
@@ -19,6 +13,6 @@ roughness = 0.6
 
 [node name="TrafficSigns" type="MeshInstance3D"]
 script = ExtResource("1")
-material = SubResource("1")
+material = ExtResource("2")
 text_material = SubResource("2")
 dark_text_material = SubResource("3")

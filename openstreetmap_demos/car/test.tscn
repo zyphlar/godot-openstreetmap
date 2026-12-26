@@ -51,7 +51,7 @@ map_objects = [ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource
 [node name="DirectionalLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.325859, 0.945418, 0, -0.945418, 0.325859, 0, 39.6899, 0.910561)
 
-[node name="Car" parent="." instance=ExtResource("10")]
+[node name="Car" parent="." groups=["traffic_obstacles"] instance=ExtResource("10")]
 physics_material_override = SubResource("3")
 engine_force = 0.0
 

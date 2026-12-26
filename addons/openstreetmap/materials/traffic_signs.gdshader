@@ -4,6 +4,8 @@ shader_type spatial;
 
 // UV.x is 1 for red, 2 for yellow and 3 for green lamps, and UV.y is the half of the cycle that a light belongs to
 uniform float cycle_seconds = 40.0;
+// Traffic sets this so that cars see the same lights, and lights run on their own below zero
+uniform float clock = -1.0;
 uniform float brightness = 3.0;
 // Lit lamps look as large as from this distance when they're farther away, and lower it for more visible lights
 uniform float full_size_distance = 45.0;
@@ -12,7 +14,7 @@ varying flat float lit;
 
 // UV2 is the place on a lamp, measured from its center to the right and up
 void vertex() {
-	float time = fract(TIME / cycle_seconds + 0.5 * UV.y);
+	float time = fract((clock < 0.0 ? TIME : clock) / cycle_seconds + 0.5 * UV.y);
 	float lamp = time < 0.4 ? 3.0 : (time < 0.48 ? 2.0 : 1.0);
 	lit = 1.0 - step(0.5, abs(UV.x - lamp));
 	if (lit > 0.5) {

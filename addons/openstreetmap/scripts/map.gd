@@ -1,6 +1,7 @@
 extends Node3D
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+const TRAFFIC = "res://addons/openstreetmap/traffic.tscn"
 
 @export var tile_model: String = "res://addons/openstreetmap/tile3d.tscn"
 @export_range(0,4) var size : int = 1
@@ -18,8 +19,15 @@ var reference_position = Vector2(0, 0) : set = set_reference_position
 var x = null
 var y = null
 var tiles = []
+# Position of the center in the scene
+var center = Vector2.ZERO
+# Moves the road users when openstreetmap/traffic is on in the project settings
+var traffic = null
 
 func _ready():
+	if osm.traffic:
+		traffic = load(TRAFFIC).instantiate()
+		add_child(traffic)
 	http.downloaded.connect(check_neighbors)
 	for d in [ "user://tiles3d", "user://tiles3d/osm", "user://tiles3d/twm" ]:
 		if !DirAccess.dir_exists_absolute(d):
@@ -123,6 +131,8 @@ func is_ready(job) -> bool:
 
 func set_reference_position(p):
 	reference_position = p
+	if traffic != null:
+		traffic.clear()
 	for t in tiles:
 		t.update_position()
 
@@ -133,6 +143,7 @@ func tile_order(t1, t2):
 	return tile_distance(t1) < tile_distance(t2)
 
 func set_center(p):
+	center = p
 	var map_pos = reference_position + p/osm.TILE_SIZE
 	var _x = int(map_pos.x)
 	var _y = int(map_pos.y)

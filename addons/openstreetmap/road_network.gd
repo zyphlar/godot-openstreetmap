@@ -67,6 +67,11 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 				if !uses.has(ref):
 					uses[ref] = [ ]
 				uses[ref].append(road)
+	var path_uses = { }
+	for road in roads:
+		if road.level == PATH:
+			for ref in road.refs:
+				path_uses[ref] = path_uses.get(ref, 0)+1
 	var ends = { }
 	var pieces = [ ]
 	for road in roads:
@@ -75,11 +80,13 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 		var distances = _distances(_points(road.refs, nodes))
 		if road.level == PATH:
 			pieces.append(_make_piece(road, road.refs, nodes, 0.0))
+			_add_nodes(pieces[-1], path_uses, uses)
 			continue
 		var first = 0
 		for i in range(1, road.refs.size()):
 			if i == road.refs.size()-1 or _splits(road, uses[road.refs[i]]):
 				var piece = _make_piece(road, road.refs.slice(first, i+1), nodes, distances[first])
+				_add_nodes(piece, { }, { })
 				pieces.append(piece)
 				for at_start in [ true, false ]:
 					var ref = piece.refs[0 if at_start else -1]
@@ -135,6 +142,17 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 				piece.erase(key)
 			network.pieces.append(piece)
 	return network
+
+# Remembers where a piece meets others, and traffic changes to another road or path there
+static func _add_nodes(piece, path_uses, road_uses):
+	for i in range(piece.refs.size()):
+		if i == 0 or i == piece.refs.size()-1 or path_uses.get(piece.refs[i], 0) > 1:
+			# Paths that end on a road stop beside it
+			var margin = 0.0
+			if piece.crossing == "" and path_uses.get(piece.refs[i], 0) == 1:
+				for road in road_uses.get(piece.refs[i], [ ]):
+					margin = max(margin, 0.5*(road.bounds[-1]-road.bounds[0]))
+			piece.nodes.append([ clamp(piece.distances[i], margin, max(margin, piece.length-margin)), piece.refs[i] ])
 
 static func _is_circle(node_tags, ref) -> bool:
 	return node_tags.get(ref, { }).get("highway", "") == "turning_circle"
@@ -221,6 +239,9 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		level = level,
 		guide = Guides.parse(tags) if level == ROAD else null,
 		is_roundabout = tags.get("junction", "") in [ "roundabout", "circular" ],
+		speed = _speed_of(tags, kind),
+		is_steps = highway == "steps",
+		crossing = tags.get("crossing", "unmarked") if tags.get("footway", tags.get("cycleway", tags.get("path", ""))) == "crossing" else "",
 		is_cycleway = highway == "cycleway" or (level == PATH and tags.get("bicycle", "") == "designated"),
 		name = tags.get("name", ""),
 		layer = clampi(int(tags.get("layer", "0")), 0, 5) if elevation == null else 0,
@@ -237,6 +258,15 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		oneway = driving > 0 and lanes.all(func(lane): return lane.forward),
 		curbs = [ has_curb or has_sidewalk[0] or tags.get("sidewalk:left", "") == "separate", has_curb or has_sidewalk[1] or tags.get("sidewalk:right", "") == "separate" ],
 	})
+
+# Returns how fast people usually drive in meters per second
+static func _speed_of(tags, kind) -> float:
+	var limit = tags.get("maxspeed", "")
+	var factor = 0.447 if limit.ends_with("mph") else 1.0/3.6
+	limit = limit.trim_suffix("mph").strip_edges()
+	if limit.is_valid_float():
+		return clamp(float(limit)*factor, 2.0, 36.0)
+	return { "motorway": 27.0, "trunk": 22.0, "primary": 15.0, "secondary": 14.0, "tertiary": 13.0, "service": 5.0, "living_street": 4.0 }.get(kind, 10.0)
 
 static func surface_of(tags, highway) -> String:
 	var surface = tags.get("surface", "")
@@ -343,7 +373,7 @@ static func _make_piece(road, refs, nodes, offset) -> Dictionary:
 	piece.merge({
 		refs = refs, points = points, distances = distances, length = distances[-1], elevation_offset = offset, base_bounds = road.bounds,
 		roadway = roadway_range(road.lanes), start_bounds = null, end_bounds = null, start_tangent = null, end_tangent = null,
-		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], curb_gaps = [ [ ], [ ] ], covered_curbs = [ [ ], [ ] ], covered_lines = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_inner = false,
+		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], halts = [ ], nodes = [ ], curb_gaps = [ [ ], [ ] ], covered_curbs = [ [ ], [ ] ], covered_lines = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_inner = false,
 	}, true)
 	return piece
 
@@ -553,6 +583,7 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, ends, clai
 								continue
 							var position = s-(half+1.3*scale)*(1 if forward else -1)
 							piece.stops.append({ position = position, forward = forward, dashed = false })
+							piece.halts.append({ position = position, forward = forward, kind = "traffic_signals" })
 							piece.signs.append({ kind = "traffic_signals", position = s+(half+1.3*scale)*(1 if forward else -1), forward = forward })
 						signals = false
 						highway = ""
@@ -572,6 +603,7 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, ends, clai
 						# Keeps clear of the driveway that joins here
 						position = clamp(s-DRIVEWAY_SIZE*scale*(1 if forward else -1), 0.0, piece.length)
 					piece.stops.append({ position = position, forward = forward, dashed = highway == "give_way" })
+					piece.halts.append({ position = position, forward = forward, kind = "traffic_signals" if signals else highway })
 					if highway != "give_way":
 						if signals:
 							position += LIGHT_DISTANCE*scale*(1 if forward else -1)
@@ -589,6 +621,8 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, ends, clai
 		var position = piece.mark_end-0.3*scale if forward else piece.mark_start+0.3*scale
 		if !is_short:
 			piece.stops.append({ position = position, forward = forward, dashed = control == "give_way" })
+		if !piece.is_inner:
+			piece.halts.append({ position = position, forward = forward, kind = control })
 		if control == "traffic_signals" and !piece.is_inner:
 			piece.signs.append({ kind = control, position = position, forward = forward, junction = piece.refs[-1 if forward else 0] })
 		elif control == "stop" and !piece.is_inner:

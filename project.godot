@@ -70,6 +70,7 @@ jump={
 [openstreetmap]
 
 literal_buildings=true
+traffic=true
 
 [physics]
 

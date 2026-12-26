@@ -56,7 +56,7 @@ light_energy = 0.4
 
 [node name="UserInterface" parent="." instance=ExtResource("12")]
 
-[node name="Player" parent="." instance=ExtResource("13")]
+[node name="Player" parent="." groups=["traffic_obstacles"] instance=ExtResource("13")]
 run_speed = 10.0
 
 [node name="Camera" parent="." instance=ExtResource("14")]

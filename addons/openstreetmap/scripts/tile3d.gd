@@ -8,6 +8,7 @@ var osm_y
 var data = {}
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+const TrafficLanes = preload("res://addons/openstreetmap/traffic_lanes.gd")
 
 var render_to_texture
 
@@ -102,6 +103,8 @@ static func run_job(job):
 	job.data = read_twm(job.twm_file_name)
 	if !is_complete:
 		DirAccess.remove_absolute(job.twm_file_name)
+	if osm.traffic:
+		job.data.traffic = TrafficLanes.build(job.data.road_network)
 	job.built = { }
 	for builder in job.builders:
 		if job.is_canceled:

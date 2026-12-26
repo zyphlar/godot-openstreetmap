@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 34
+const TWM_VERSION = 35
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -75,6 +75,8 @@ const MATERIAL_KEYS = {
 # Turn this off in the project settings to guess heights and roofs instead of using one level and a flat roof
 var map_server : String = EnvFile.map_server()
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
+# Turn this on in the project settings to get cars, cyclists and pedestrians
+var traffic : bool = ProjectSettings.get_setting("openstreetmap/traffic", false)
 
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const Artworks = preload("res://addons/openstreetmap/artworks.gd")

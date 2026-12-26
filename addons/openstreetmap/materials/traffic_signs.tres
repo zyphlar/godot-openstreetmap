@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://addons/openstreetmap/materials/traffic_signs.gdshader" id="1"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/cycle_seconds = 40.0
+shader_parameter/brightness = 3.0
+shader_parameter/full_size_distance = 45.0
