@@ -1,0 +1,14 @@
+services:
+  maps:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    mem_limit: 1g
+    # Only the reverse proxy on this computer can reach it
+    ports: ["127.0.0.1:8016:8016"]
+    volumes: ["maps:/cache"]
+    environment:
+      MAP_TRUST_PROXY: 1
+      MAP_CACHE_MB: 2000
+volumes:
+  maps:

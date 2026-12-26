@@ -1,0 +1,20 @@
+[Unit]
+Description=Map server for godot-openstreetmap
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/godot-osm-maps/map_server.py
+Environment=MAP_CACHE=/var/cache/godot-osm-maps MAP_CACHE_MB=2000 MAP_TRUST_PROXY=1 PYTHONUNBUFFERED=1
+DynamicUser=yes
+CacheDirectory=godot-osm-maps
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=1G
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
