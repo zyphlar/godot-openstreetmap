@@ -23,6 +23,12 @@ text = "Vehicle demo"
 layout_mode = 2
 text = "Third person demo"
 
+[node name="FullScreen" type="Button" parent="VBoxContainer"]
+visible = false
+layout_mode = 2
+text = "Full screen"
+
 [connection signal="pressed" from="VBoxContainer/Simple" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/simple/test.tscn"]]
 [connection signal="pressed" from="VBoxContainer/Vehicle" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/car/test.tscn"]]
 [connection signal="pressed" from="VBoxContainer/ThirdPerson" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/third_person/test.tscn"]]
+[connection signal="pressed" from="VBoxContainer/FullScreen" to="." method="_on_FullScreen_pressed"]

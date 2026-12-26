@@ -5,8 +5,9 @@ extends Control
 const COMPASS_SIZE = Vector2(360, 40)
 const VISIBLE_DEGREES = 120.0
 const DIRECTIONS = [ "N", "NE", "E", "SE", "S", "SW", "W", "NW" ]
-# The compass moves below the location boxes when the window is narrower than this
+# The compass moves below the other controls when the window is narrower than this
 const WIDE_WINDOW = 1020
+const WIDE_PHONE = 680
 const BACKGROUND = Color(0.08, 0.12, 0.15, 0.55)
 
 func _process(_delta):
@@ -48,7 +49,8 @@ func draw_compass(font: Font):
 	var heading = get_heading()
 	var left = 0.5*(size.x-COMPASS_SIZE.x)
 	var center = 0.5*size.x
-	draw_set_transform(Vector2(0, 0 if size.x >= WIDE_WINDOW else 112))
+	var is_phone = owner.is_phone_layout
+	draw_set_transform(Vector2(0, 0 if size.x >= (WIDE_PHONE if is_phone else WIDE_WINDOW) else 112))
 	draw_rect(Rect2(Vector2(left, 4), COMPASS_SIZE), BACKGROUND)
 	for degrees in range(0, 360, 15):
 		var offset = wrapf(degrees-heading, -180.0, 180.0)
@@ -65,7 +67,7 @@ func draw_compass(font: Font):
 
 func draw_speed(font: Font, speed: float):
 	# The buttons of the touch controls need the corner
-	var corner = Vector2(0.5*size.x-75 if $"../TouchControls".visible else 8.0, size.y-(68 if size.x >= 700 else 96))
+	var corner = Vector2(0.5*size.x-75 if owner.is_phone_layout else 8.0, size.y-(68 if size.x >= 700 else 96))
 	draw_rect(Rect2(corner, Vector2(150, 60)), BACKGROUND)
 	draw_string(font, corner+Vector2(8, 34), str(roundi(speed*2.23694)), HORIZONTAL_ALIGNMENT_RIGHT, 70, 32)
 	draw_string(font, corner+Vector2(86, 34), "mph", HORIZONTAL_ALIGNMENT_LEFT, -1, 16)

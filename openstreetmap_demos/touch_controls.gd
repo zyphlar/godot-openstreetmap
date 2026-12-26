@@ -5,8 +5,11 @@ extends Control
 const BUTTON_RADIUS = 46.0
 const STICK_RADIUS = 70.0
 const DEAD_ZONE = 0.3
-# The short side of a phone screen fits this many units
-const SCREEN_SIZE = 480
+# Raise this to make the whole interface larger on phones
+const INTERFACE_SCALE = 0.86
+# Browser bars can leave a very low window, and the controls need this many units
+const MIN_SCREEN_SIZE = 340
+const FONT_SIZE = 24
 const FILL = Color(0.08, 0.12, 0.15, 0.55)
 const PRESSED_FILL = Color(0.25, 0.45, 0.6, 0.7)
 
@@ -32,11 +35,33 @@ var pressed = { }
 static func is_phone() -> bool:
 	return OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")
 
-# Makes the interface large enough for fingers
+# Gives the interface the same physical size on all phones, also after they turn
 static func scale_interface(window: Window):
-	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
-	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
-	window.content_scale_size = Vector2i(SCREEN_SIZE, SCREEN_SIZE)
+	var rescale = func():
+		var density = DisplayServer.screen_get_scale(window.current_screen)
+		var factor = min(INTERFACE_SCALE*max(density, 1.0), float(min(window.size.x, window.size.y))/MIN_SCREEN_SIZE)
+		if factor > 0 and !is_equal_approx(window.content_scale_factor, factor):
+			window.content_scale_factor = factor
+	rescale.call()
+	if !window.has_meta("is_phone"):
+		window.set_meta("is_phone", true)
+		window.size_changed.connect(rescale)
+
+# Use this theme for buttons and text boxes that fingers have to hit
+static func get_phone_theme() -> Theme:
+	var theme = Theme.new()
+	theme.default_font_size = FONT_SIZE
+	theme.set_constant("v_separation", "PopupMenu", 26)
+	for type in [ "Button", "OptionButton", "LineEdit" ]:
+		for state in ThemeDB.get_default_theme().get_stylebox_list(type):
+			var box = ThemeDB.get_default_theme().get_stylebox(state, type).duplicate()
+			box.content_margin_top = 13
+			box.content_margin_bottom = 13
+			box.content_margin_left = 16
+			if type != "OptionButton":
+				box.content_margin_right = 16
+			theme.set_stylebox(state, type, box)
+	return theme
 
 func _ready():
 	var scene = owner.get_parent()
@@ -53,6 +78,13 @@ func _ready():
 func start():
 	visible = true
 	scale_interface(get_window())
+	# The scene around the interface has to be ready first
+	owner.use_phone_layout.call_deferred()
+
+# The location form needs the space of the controls
+func set_enabled(is_enabled: bool):
+	release_all()
+	visible = is_enabled
 
 func release_all():
 	touches.clear()
@@ -70,7 +102,8 @@ func _notification(what):
 func _input(event):
 	if event is InputEventScreenTouch:
 		if !visible:
-			start()
+			if !owner.is_phone_layout:
+				start()
 			return
 		if event.pressed and is_on_control(event.position):
 			touches[event.index] = event.position

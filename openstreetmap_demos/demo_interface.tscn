@@ -26,6 +26,38 @@ offset_right = 112.0
 offset_bottom = 31.0
 text = "Back to menu"
 
+[node name="FullScreen" type="Button" parent="."]
+visible = false
+offset_top = 34.0
+offset_right = 112.0
+offset_bottom = 65.0
+focus_mode = 0
+text = "Full screen"
+
+[node name="Location" type="Button" parent="."]
+visible = false
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -142.0
+offset_bottom = 60.0
+grow_horizontal = 0
+focus_mode = 0
+text = "Location"
+
+[node name="Loading" type="Label" parent="."]
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -200.0
+offset_top = 178.0
+offset_right = 200.0
+offset_bottom = 206.0
+grow_horizontal = 2
+horizontal_alignment = 1
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
+theme_override_constants/outline_size = 6
+
 [node name="FPS" type="Label" parent="."]
 offset_left = 4.0
 offset_top = 34.0
@@ -49,4 +81,6 @@ focus_mode = 0
 text = "© OpenStreetMap contributors"
 uri = "https://www.openstreetmap.org/copyright"
 
+[connection signal="pressed" from="FullScreen" to="." method="fill_screen"]
+[connection signal="pressed" from="Location" to="." method="_on_Location_pressed"]
 [connection signal="pressed" from="BackToMenu" to="." method="_on_BackToMenu_pressed"]
