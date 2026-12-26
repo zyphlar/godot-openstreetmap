@@ -49,11 +49,15 @@ Roads show their real lanes, with center lines, lane lines, turn arrows, bike la
 Bridges rise to their mapped `height`, or to 5.8 meters for every `layer`. They always leave room above the roads, railways and paths below, which is the mapped `maxheight` or 5 meters for vehicles and 3 meters for people. Short bridges over water stay low. Ramps climb at 6%, continue on the connected roads when a bridge is too short, and get up to 15% steep where there's no room.
 
 - `elevation.gd` works out the heights when a tile is converted. A tile with bridges also downloads the neighbors that they lead to, because all of them have to agree about the height at their borders.
-- `bridges.tscn` draws decks, railings and piers. Add it to the `map_objects` next to `roads.tscn`.
+- `road_surface.gd` joins the decks of roads that split or merge into one surface without steps.
+- `bridges.tscn` draws decks, railings and piers. Piers stay off the roads and paths below. Add it to the `map_objects` next to `roads.tscn`.
 - `collider.tscn` makes the decks solid. Turn off `bridges` if you don't need that.
 - `height_at` on a map returns the height of the road at a position, and that's how the demos put you on top of a bridge.
 
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
+
+## Car sounds
+`car_sounds.tscn` plays the engine, tires and wind of the car, and they rise with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project.
 
 ## Grass and water
 `areas.gd` collects mapped parks, gardens, lawns, woods, cemeteries, school grounds and residential land as grass, plus rivers, lakes and pools as water. Meadows, heath and woods get tall grass in the vehicle demo, and everything else is a mowed lawn. Change its `GREEN` and `WILD` lists to pick other kinds of land. A river's outline often continues for miles outside a tile, so the complete outline is downloaded once and shared by every tile along it.
