@@ -4,7 +4,36 @@ const ZOOM = 16
 const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
-const TWM_VERSION = 4
+# Increase this whenever the tile layout changes and cached tiles will be rebuilt
+const TWM_VERSION = 5
+
+# White with zero alpha marks a building part that has no color in OSM
+const UNKNOWN_COLOR = Color(1, 1, 1, 0)
+
+# CSS values for names that Godot maps to different X11 shades
+const CSS_COLORS = {
+	"gray": Color.WEB_GRAY,
+	"green": Color.WEB_GREEN,
+	"maroon": Color.WEB_MAROON,
+	"purple": Color.WEB_PURPLE,
+}
+
+# Typical colors for OSM materials, used when a building has no color tag
+const MATERIAL_COLORS = {
+	"brick": Color("a8553a"),
+	"concrete": Color("b0aca4"),
+	"copper": Color("6fa58d"),
+	"eternit": Color("9a9a96"),
+	"glass": Color("9fc0d0"),
+	"metal": Color("a5a9ad"),
+	"plaster": Color("e8dfcc"),
+	"roof_tiles": Color("b5523b"),
+	"sandstone": Color("d3b683"),
+	"slate": Color("5a6068"),
+	"stone": Color("a59c8c"),
+	"tar_paper": Color("4a4a4a"),
+	"wood": Color("946b45"),
+}
 
 func _ready():
 	print(TILE_SIZE)
@@ -23,6 +52,21 @@ func tile2pos(x, y):
 	var lat_rad = atan(sinh(PI * (1.0 - 2.0 * y / n)))
 	var lat_deg = lat_rad * 180.0 / PI
 	return Vector2(lon_deg, lat_deg)
+
+# Accepts the hex codes and CSS names used by OSM color tags, and returns UNKNOWN_COLOR for anything else
+func parse_color(value: String) -> Color:
+	var color_name = value.get_slice(";", 0).strip_edges().to_lower().replace("grey", "gray")
+	if CSS_COLORS.has(color_name):
+		return CSS_COLORS[color_name]
+	var color = Color.from_string(color_name, UNKNOWN_COLOR)
+	return UNKNOWN_COLOR if color.a == 0 else Color(color, 1)
+
+# Pass "building" or "roof" as the part to get its color from the tags of a way
+func part_color(tags, part: String) -> Color:
+	var color = parse_color(tags.get(part+":colour", ""))
+	if color == UNKNOWN_COLOR:
+		return MATERIAL_COLORS.get(tags.get(part+":material", ""), UNKNOWN_COLOR)
+	return color
 
 func is_valid(f):
 	if !FileAccess.file_exists(f):
@@ -82,6 +126,7 @@ func gen_twm(in_file, out_file, x, y):
 				stack.back().id = parser.get_named_attribute_value("id")
 				stack.back().nodes = [ ]
 				stack.back().type = "none"
+				stack.back().tags = { }
 				last_node = null
 				last_node2 = null
 			elif name == "nd":
@@ -109,6 +154,8 @@ func gen_twm(in_file, out_file, x, y):
 								add_item(post_boxes, pos, 0.5)
 							elif v == "fountain" || v == "drinking_water":
 								add_item(fountains, pos, 0.5)
+				if stack[stack_size-2].has("tags"):
+					stack[stack_size-2].tags[k] = v
 				if k == "building":
 					stack[stack.size()-2].type = "building"
 				elif k == "landuse" && v == "grass" || k == "natural" && v == "grassland":
@@ -153,7 +200,8 @@ func gen_twm(in_file, out_file, x, y):
 										retry = true
 								if !retry:
 									break
-							buildings.append({ height = height, polygon = fixed_nodes})
+							var tags = stack.back().tags
+							buildings.append({ height = height, polygon = fixed_nodes, wall_color = part_color(tags, "building"), roof_color = part_color(tags, "roof") })
 				elif stack.back().type == "grassland":
 					var grassland_nodes = geometry.fix_polygon(way_nodes)
 					if true || rect.has_point(way_center(grassland_nodes)):
@@ -186,6 +234,8 @@ func gen_twm(in_file, out_file, x, y):
 	out.store_16(buildings.size())
 	for b in buildings:
 		out.store_8(b.height)
+		out.store_32(b.wall_color.to_rgba32())
+		out.store_32(b.roof_color.to_rgba32())
 		out.store_16(b.polygon.size())
 		for v in b.polygon:
 			out.store_float(v.x)

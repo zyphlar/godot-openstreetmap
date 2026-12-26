@@ -26,19 +26,21 @@ class BaseMesh:
 class Polygons:
 	extends BaseMesh
 
-	func _init():
+	func _init(has_colors = false):
 		primitive = ArrayMesh.PRIMITIVE_TRIANGLES
 		vertices = PackedVector3Array()
+		colors = PackedColorArray() if has_colors else null
 		normals = PackedVector3Array()
 		uvs = PackedVector2Array()
 
-	func add(polygon, height):
+	func add(polygon, height, color = Color(1, 1, 1)):
 		var indexes = Geometry2D.triangulate_polygon(polygon)
 		for i in range(indexes.size()):
 			var a = polygon[indexes[i]]
 			vertices.append(Vector3(a.x, height, a.y))
 			normals.append(Vector3(0.0, 1.0, 0.0))
 			uvs.append(Vector2(a.x, a.y))
+			if colors != null: colors.append(color)
 
 class Walls:
 	extends BaseMesh

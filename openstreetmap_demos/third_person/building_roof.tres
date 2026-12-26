@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://addons/openstreetmap/materials/building_roof.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/third_person/paper_albedo.png" id="2"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/albedo = Color(0.8, 0.8, 0.8, 1)
+shader_parameter/texture_albedo = ExtResource("2")
+shader_parameter/texture_brightness = 0.912
+shader_parameter/metallic = 0.0
+shader_parameter/roughness = 0.9
+shader_parameter/uv_scale = 0.5

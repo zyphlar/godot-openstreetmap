@@ -85,6 +85,8 @@ func load_twm(twm_file_name, osm_file_name):
 	var building_count = file.get_16()
 	for i in range(building_count):
 		var height = file.get_8()
+		var wall_color = Color.hex(file.get_32())
+		var roof_color = Color.hex(file.get_32())
 		var point_count = file.get_16()
 		var polygon = PackedVector2Array()
 		var c = Vector2(0, 0)
@@ -93,7 +95,7 @@ func load_twm(twm_file_name, osm_file_name):
 			var y = file.get_float()
 			var p = Vector2(x, y)
 			polygon.append(p)
-		data.buildings.append({ height=height, points=polygon })
+		data.buildings.append({ height=height, points=polygon, wall_color=wall_color, roof_color=roof_color })
 	#
 	# Read and create grasslands and water
 	#

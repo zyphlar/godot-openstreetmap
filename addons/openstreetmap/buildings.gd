@@ -12,9 +12,9 @@ func update_data(data):
 	var generated_mesh = ArrayMesh.new()
 	var house_model = null #preload("res://addons/openstreetmap/house.tscn")
 	var house_walls = meshes.Walls.new()
-	var flat_roofs = meshes.Polygons.new()
-	var house_roofs = meshes.Roofs.new()
-	var house_convex_roofs = meshes.ConvexRoofs.new()
+	var flat_roofs = meshes.Polygons.new(true)
+	var house_roofs = meshes.Roofs.new(true)
+	var house_convex_roofs = meshes.ConvexRoofs.new(true)
 	var building_walls = meshes.Walls.new()
 	var static_bodies = []
 	#
@@ -28,9 +28,6 @@ func update_data(data):
 		for p in polygon:
 			c += p
 		c /= point_count
-		var hue = 10*(polygon[0].x+polygon[0].y)/osm.TILE_SIZE
-		hue = 6*(hue - floor(hue))
-		var color = hsv2rgb(hue, 0.1, 1)
 		var roofs = null
 		var flat_roof = true
 		var is_convex = geometry.polygon_is_convex(polygon)
@@ -50,14 +47,14 @@ func update_data(data):
 				var roof_type = house_roofs
 				if is_convex:
 					roof_type = house_convex_roofs
-				if roof_type.add(polygon, house_level_height*height, house_roof_angle, color):
-					house_walls.add(polygon, color, house_level_height*height, 0.5, height, 0.25)
+				if roof_type.add(polygon, house_level_height*height, house_roof_angle, b.roof_color):
+					house_walls.add(polygon, b.wall_color, house_level_height*height, 0.5, height, 0.25)
 					flat_roof = false
 				else:
 					height = max(1, int(height * 0.7))
 		if flat_roof:
-			flat_roofs.add(polygon, building_level_height*height)
-			building_walls.add(polygon, color, building_level_height*height, 0.5, height, 0.25)
+			flat_roofs.add(polygon, building_level_height*height, b.roof_color)
+			building_walls.add(polygon, b.wall_color, building_level_height*height, 0.5, height, 0.25)
 	building_walls.add_to_mesh(generated_mesh, building_wall_material)
 	flat_roofs.add_to_mesh(generated_mesh, building_roof_material)
 	house_walls.add_to_mesh(generated_mesh, house_wall_material)
@@ -67,13 +64,6 @@ func update_data(data):
 
 func on_updated(generated_mesh):
 	mesh = generated_mesh
-
-func hsv2rgb(h, s, v):
-	var c = Color()
-	c.h = h
-	c.s = s
-	c.v = v
-	return c
 
 func add_horizontal_triangles(mesh, vertices, colors, material):
 	if vertices.size() > 0:

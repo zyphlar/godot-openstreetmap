@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode blend_mix,depth_draw_opaque,cull_back,diffuse_lambert_wrap,specular_schlick_ggx;
 
+#include "res://addons/openstreetmap/materials/building_tint.gdshaderinc"
+
 uniform vec4 albedo : source_color;
 uniform sampler2D texture_albedo : source_color;
 uniform float specular;
@@ -15,6 +17,8 @@ uniform sampler2D texture_normal : hint_normal;
 uniform float normal_scale : hint_range(-16,16);
 uniform sampler2D texture_detail_albedo : source_color;
 uniform sampler2D texture_detail_normal : hint_normal;
+// Set this to the average linear brightness of the detail texture so that OSM colors keep their brightness
+uniform float detail_brightness : hint_range(0.05, 1.0) = 1.0;
 uniform vec3 uv1_scale;
 uniform vec3 uv1_offset;
 uniform vec3 uv2_scale;
@@ -86,6 +90,7 @@ void fragment() {
 	ROUGHNESS = roughness_tex * roughness;
 	SPECULAR = specular;
 	vec4 detail_tex = texture(texture_detail_albedo,base_uv2);
+	detail_tex.rgb = building_tint(detail_tex.rgb, COLOR, detail_brightness);
 	vec4 detail_norm_tex = texture(texture_detail_normal,base_uv2);
 	vec3 detail = mix(ALBEDO.rgb,detail_tex.rgb,detail_tex.a);
 	NORMAL_MAP = mix(texture(texture_normal,base_uv).rgb,detail_norm_tex.rgb,1.0-albedo_tex.a);
