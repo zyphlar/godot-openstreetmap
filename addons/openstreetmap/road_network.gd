@@ -25,6 +25,10 @@ const CURBLESS = [ "motorway", "trunk", "track", "raceway" ]
 const CIRCLE_RADIUS = 6.0
 const SIGN_DISTANCE = 0.6
 const NAME_SIGN_DISTANCE = 2.4
+# Free space around one-way signs, and signs without it move or stay away
+const SIGN_SPACE = 1.5
+# Parallel one-way signs that are closer than this share a post
+const POST_SPACE = 3.5
 const MAX_ARM = 16.0
 # Lights without an intersection stand this far behind the place where cars stop
 const LIGHT_DISTANCE = 12.0
@@ -114,6 +118,9 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 					street = road
 			network.junctions.append(_circle_shape(nodes[ref], street, scale))
 	_add_name_signs(network, junctions, pieces, nodes, rect, scale)
+	for ref in junctions:
+		if rect.has_point(nodes[ref]):
+			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
 	_add_decks(network, pieces, raised, scale)
 	for piece in pieces:
 		if piece.visible.has(1):
@@ -205,6 +212,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		is_foreign = way.get("is_foreign", false),
 		tiles = tiles,
 		level = level,
+		is_roundabout = tags.get("junction", "") in [ "roundabout", "circular" ],
 		is_cycleway = highway == "cycleway" or (level == PATH and tags.get("bicycle", "") == "designated"),
 		name = tags.get("name", ""),
 		layer = clampi(int(tags.get("layer", "0")), 0, 5) if elevation == null else 0,
@@ -792,6 +800,73 @@ static func _add_name_signs(network, junctions, pieces, nodes, rect, scale):
 				network.signs.append(corner)
 				from = corner.position
 				sign_count -= 1
+
+# Tells drivers at every arm of a junction which way one-way roads run, and where they must not enter
+static func _add_one_way_signs(network, ends, center, pieces, scale, drive_on_left):
+	var side = -1.0 if drive_on_left else 1.0
+	for road in ends:
+		var is_wide = road.piece.lanes.filter(func(lane): return lane.type in [ Lanes.DRIVING, Lanes.BUS ]).size() > 1
+		if !road.at_start and !road.piece.is_roundabout and _is_one_way(road.piece) and _arrivals(ends, road).any(func(end): return road.outward.dot(-end.outward) > -0.6):
+			for sides in [ [ side ], [ -side ] ] if is_wide else [ [ side, -side ] ]:
+				_add_free_sign(network, "no_entry", sides.map(func(at): return _beside_end(road, at, 2.5, scale)), road.outward, road, pieces, scale)
+	for road in ends:
+		var travel = road.outward if road.at_start else -road.outward
+		# One sign is enough for a road that goes on behind the junction
+		if !_is_one_way(road.piece) or (!road.at_start and ends.any(func(other): return other.at_start and _is_one_way(other.piece) and other.outward.dot(travel) > 0.7)):
+			continue
+		for end in _arrivals(ends, road):
+			var heading = -end.outward
+			# Roads that merge or run on don't need a sign
+			if abs(heading.dot(travel)) > 0.7:
+				continue
+			var right = _normal(heading)
+			var turn = 1.0 if right.dot(travel) > 0 else -1.0
+			var ahead = center+heading*(max(road.left, road.right)/max(abs(right.dot(travel)), 0.5)+SIGN_DISTANCE*scale)
+			var places = [ ahead-turn*right*(end.right+SIGN_DISTANCE*scale), ahead+turn*right*(end.left+SIGN_DISTANCE*scale), _beside_end(end, -side, 0.5, scale) ]
+			if !ends.any(func(other): return other.outward.dot(heading) > 0.7):
+				places.push_front(ahead)
+			_add_free_sign(network, "one_way", places, heading, road, pieces, scale, turn)
+
+# Lists the other arms that bring cars to a junction
+static func _arrivals(ends, road) -> Array:
+	return ends.filter(func(end): return !is_same(end, road) and _has_lane(end.piece, !end.at_start) and (end.piece.level == ROAD or road.piece.level == ROAD))
+
+static func _is_one_way(piece) -> bool:
+	return piece.level != PATH and _has_lane(piece, true) and !_has_lane(piece, false)
+
+# Returns a place beside the road, where 1 is on the right when looking away from the junction
+static func _beside_end(end, side, distance, scale) -> Vector2:
+	var piece = end.piece
+	var edge = end.right if side > 0 else end.left
+	var s = min((piece.start_cut if end.at_start else piece.end_cut)+distance*scale, piece.length)
+	var offset = side*(edge+SIGN_DISTANCE*scale)
+	return point_at(piece, s, offset) if end.at_start else point_at(piece, piece.length-s, -offset)
+
+# Uses the first place that's clear of roads, moves outward up to two steps to find it, and shares the post of a parallel sign
+static func _add_free_sign(network, kind, places, direction, road, pieces, scale, turn = 0.0):
+	if height_at(road.piece, 0.0 if road.at_start else road.piece.length) > 0.5*scale:
+		return
+	var result = _sign(kind, places[0], direction, [ ])
+	result.turn = turn
+	result.stack = 0
+	for place in places:
+		for step in range(3):
+			var position = place+step*SIGN_SPACE*scale*direction
+			var near = network.signs.filter(func(other): return other.position.distance_to(position) < POST_SPACE*scale)
+			var parallel = near.filter(func(other): return other.has("stack") and abs(other.direction.dot(direction)) > 0.9)
+			if !parallel.is_empty():
+				# Two signs per side are all that a post can hold
+				var below = network.signs.filter(func(other): return other.position == parallel[0].position and other.direction.dot(direction) > 0)
+				if below.size() > 1 or below.any(func(other): return other.kind == kind):
+					continue
+				result.position = parallel[0].position
+				result.stack = below.size()
+			elif near.any(func(other): return other.position.distance_to(position) < SIGN_SPACE*scale) or _is_on_road(position, pieces, network.junctions):
+				continue
+			else:
+				result.position = position
+			network.signs.append(result)
+			return
 
 static func _is_on_road(position, pieces, junctions) -> bool:
 	if junctions.any(func(junction): return Geometry2D.is_point_in_polygon(position, junction.outline)):

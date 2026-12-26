@@ -1,6 +1,6 @@
 extends MeshInstance3D
 
-# Draws the traffic lights, stop signs and street names of a tile from the signs of its road network
+# Draws the traffic lights, stop signs, one-way signs and street names of a tile from the signs of its road network
 
 @export var material : Material
 @export var text_material : Material
@@ -9,6 +9,8 @@ const POLE = Color(0.42, 0.44, 0.45)
 const HOUSING = Color(0.09, 0.09, 0.08)
 const SIGN_RED = Color(0.72, 0.06, 0.08)
 const SIGN_WHITE = Color(0.94, 0.94, 0.92)
+const SIGN_BLACK = Color(0.03, 0.03, 0.03)
+const SIGN_BLUE = Color(0.02, 0.2, 0.6)
 const NAME_GREEN = Color(0.0, 0.36, 0.22)
 const NAME_BLUE = Color(0.05, 0.17, 0.42)
 const LAMPS = [ Color(1.0, 0.12, 0.08), Color(1.0, 0.7, 0.05), Color(0.1, 0.95, 0.45) ]
@@ -16,6 +18,8 @@ const LAMPS = [ Color(1.0, 0.12, 0.08), Color(1.0, 0.7, 0.05), Color(0.1, 0.95, 
 # These are in meters
 const SIGN_HEIGHT = 2.4
 const SIGN_RADIUS = 0.42
+const PLATE_SIZE = Vector2(1.3, 0.46)
+const NO_ENTRY_SIZE = 0.9
 const MAST_HEIGHT = 5.9
 const HEAD_SIZE = Vector3(0.38, 1.1, 0.24)
 const NAME_HEIGHT = 2.6
@@ -27,12 +31,19 @@ const STREET_TYPES = {
 const DIRECTIONS = { "North": "N", "South": "S", "East": "E", "West": "W", "Northeast": "NE", "Northwest": "NW", "Southeast": "SE", "Southwest": "SW" }
 const LETTER_SIZE = Vector2(0.12, 0.26)
 # Strokes from the top left corner of a letter, with one as its full width and height
-const LETTERS = [
-	[ 1, 0.15, 0.8, 0, 0.2, 0, 0, 0.15, 0, 0.35, 1, 0.65, 1, 0.85, 0.8, 1, 0.2, 1, 0, 0.85 ],
-	[ 0, 0, 1, 0, 0.5, 0, 0.5, 1 ],
-	[ 0, 0.15, 0.2, 0, 0.8, 0, 1, 0.15, 1, 0.85, 0.8, 1, 0.2, 1, 0, 0.85, 0, 0.15 ],
-	[ 0, 1, 0, 0, 0.8, 0, 1, 0.12, 1, 0.42, 0.8, 0.54, 0, 0.54 ],
-]
+const LETTERS = {
+	"A": [ 0, 1, 0, 0.3, 0.5, 0, 1, 0.3, 1, 1, 1, 0.62, 0, 0.62 ],
+	"D": [ 0, 0, 0, 1, 0.7, 1, 1, 0.8, 1, 0.2, 0.7, 0, 0, 0 ],
+	"E": [ 1, 0, 0, 0, 0, 0.5, 0.8, 0.5, 0, 0.5, 0, 1, 1, 1 ],
+	"N": [ 0, 1, 0, 0, 1, 1, 1, 0 ],
+	"O": [ 0, 0.15, 0.2, 0, 0.8, 0, 1, 0.15, 1, 0.85, 0.8, 1, 0.2, 1, 0, 0.85, 0, 0.15 ],
+	"P": [ 0, 1, 0, 0, 0.8, 0, 1, 0.12, 1, 0.42, 0.8, 0.54, 0, 0.54 ],
+	"R": [ 0, 1, 0, 0, 0.8, 0, 1, 0.12, 1, 0.42, 0.8, 0.54, 0, 0.54, 0.5, 0.54, 1, 1 ],
+	"S": [ 1, 0.15, 0.8, 0, 0.2, 0, 0, 0.15, 0, 0.35, 1, 0.65, 1, 0.85, 0.8, 1, 0.2, 1, 0, 0.85 ],
+	"T": [ 0, 0, 1, 0, 0.5, 0, 0.5, 1 ],
+	"W": [ 0, 0, 0.25, 1, 0.5, 0.3, 0.75, 1, 1, 0 ],
+	"Y": [ 0, 0, 0.5, 0.5, 1, 0, 0.5, 0.5, 0.5, 1 ],
+}
 
 # Many signs share a name, and all tiles share these meshes
 static var text_meshes = { }
@@ -62,6 +73,10 @@ func update_data(data):
 		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, traffic_sign.height, traffic_sign.position.y))
 		if traffic_sign.kind == "stop":
 			add_stop_sign()
+		elif traffic_sign.kind == "one_way":
+			add_one_way_sign(traffic_sign.turn, traffic_sign.stack, network.yellow_center)
+		elif traffic_sign.kind == "no_entry":
+			add_no_entry_sign(traffic_sign.stack, network.yellow_center)
 		else:
 			add_traffic_light(traffic_sign.reaches.map(func(reach): return reach/network.scale), traffic_sign.has_pole, traffic_sign.phase)
 	mesh = null
@@ -115,15 +130,59 @@ func add_stop_sign():
 	add_disc(center, SIGN_RADIUS, 8, POLE, Vector3.FORWARD)
 	add_disc(center, SIGN_RADIUS, 8, SIGN_WHITE)
 	add_disc(center+Vector3(0, 0, 0.006), 0.93*SIGN_RADIUS, 8, SIGN_RED)
-	for i in range(LETTERS.size()):
-		var letter = LETTERS[i]
-		var corner = center+Vector3((i-1.5)*1.45*LETTER_SIZE.x-0.5*LETTER_SIZE.x, 0.5*LETTER_SIZE.y, 0.012)
+	add_words("STOP", center+Vector3(0, 0, 0.012), LETTER_SIZE, SIGN_WHITE)
+
+# Only knows the characters in LETTERS
+func add_words(words: String, center: Vector3, size: Vector2, color: Color):
+	for i in range(words.length()):
+		var letter = LETTERS.get(words[i], [ ])
+		var corner = center+Vector3((i-0.5*(words.length()-1))*1.45*size.x-0.5*size.x, 0.5*size.y, 0)
 		for j in range(0, letter.size()-2, 2):
-			var a = corner+Vector3(letter[j]*LETTER_SIZE.x, -letter[j+1]*LETTER_SIZE.y, 0)
-			var b = corner+Vector3(letter[j+2]*LETTER_SIZE.x, -letter[j+3]*LETTER_SIZE.y, 0)
-			var along = 0.018*(b-a).normalized()
+			var a = corner+Vector3(letter[j]*size.x, -letter[j+1]*size.y, 0)
+			var b = corner+Vector3(letter[j+2]*size.x, -letter[j+3]*size.y, 0)
+			var along = 0.07*size.y*(b-a).normalized()
 			var side = Vector3(-along.y, along.x, 0)
-			add_face([ a-along-side, b+along-side, b+along+side, a-along+side ], Vector3.BACK, SIGN_WHITE)
+			add_face([ a-along-side, b+along-side, b+along+side, a-along+side ], Vector3.BACK, color)
+
+# Returns where the center of a sign goes when this many others hang below it
+func add_post(stack: int) -> Vector3:
+	var height = SIGN_HEIGHT+stack*(0.5*(NO_ENTRY_SIZE+PLATE_SIZE.y)+0.04)
+	add_box(Vector3(0, 0.5*height, 0), Vector3(0.07, height, 0.07), POLE)
+	return Vector3(0, height, 0.05)
+
+func add_plate(center: Vector3, size: Vector2, color: Color):
+	add_box(center, Vector3(size.x, size.y, 0.02), POLE)
+	var corner = Vector3(0.5*size.x, 0.5*size.y, 0)
+	add_face([ center-corner+Vector3(0, 0, 0.013), center+Vector3(corner.x, -corner.y, 0.013), center+corner+Vector3(0, 0, 0.013), center+Vector3(-corner.x, corner.y, 0.013) ], Vector3.BACK, color)
+
+# The arrow points right for a turn of 1 and left for -1
+func add_one_way_sign(turn: float, stack: int, is_american: bool):
+	var center = add_post(stack)
+	add_plate(center, PLATE_SIZE, SIGN_BLACK if is_american else SIGN_BLUE)
+	var front = center+Vector3(0, 0, 0.02)
+	var tip = 0.46*PLATE_SIZE.x*turn
+	var neck = 0.26*PLATE_SIZE.x*turn
+	var half = 0.25*PLATE_SIZE.y if is_american else 0.1*PLATE_SIZE.y
+	add_face([ front+Vector3(-tip, -half, 0), front+Vector3(neck, -half, 0), front+Vector3(neck, half, 0), front+Vector3(-tip, half, 0) ], Vector3.BACK, SIGN_WHITE)
+	add_face([ front+Vector3(neck, -0.42*PLATE_SIZE.y, 0), front+Vector3(tip, 0, 0), front+Vector3(neck, 0.42*PLATE_SIZE.y, 0) ], Vector3.BACK, SIGN_WHITE)
+	if is_american:
+		add_words("ONE WAY", front+Vector3(-0.07*PLATE_SIZE.x*turn, 0, 0.006), Vector2(0.085, 0.14), SIGN_BLACK)
+
+func add_no_entry_sign(stack: int, is_american: bool):
+	var center = add_post(stack)
+	var radius = 0.46*NO_ENTRY_SIZE
+	if is_american:
+		add_plate(center, NO_ENTRY_SIZE*Vector2.ONE, SIGN_WHITE)
+	else:
+		add_disc(center, 1.06*radius, 24, POLE, Vector3.FORWARD)
+		add_disc(center+Vector3(0, 0, 0.01), 1.06*radius, 24, SIGN_WHITE)
+	var front = center+Vector3(0, 0, 0.02)
+	add_disc(front, radius, 24, SIGN_RED)
+	var bar = Vector2(0.78*radius, 0.13*radius)
+	add_face([ front+Vector3(-bar.x, -bar.y, 0.006), front+Vector3(bar.x, -bar.y, 0.006), front+Vector3(bar.x, bar.y, 0.006), front+Vector3(-bar.x, bar.y, 0.006) ], Vector3.BACK, SIGN_WHITE)
+	if is_american:
+		add_words("DO NOT", front+Vector3(0, 0.45*radius, 0.006), Vector2(0.065, 0.12), SIGN_WHITE)
+		add_words("ENTER", front+Vector3(0, -0.45*radius, 0.006), Vector2(0.065, 0.12), SIGN_WHITE)
 
 static func get_text_mesh(text: String) -> TextMesh:
 	if !text_meshes.has(text):
