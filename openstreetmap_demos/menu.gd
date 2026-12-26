@@ -2,17 +2,50 @@ extends CenterContainer
 
 const TouchControls = preload("res://openstreetmap_demos/touch_controls.gd")
 const DemoInterface = preload("res://openstreetmap_demos/demo_interface.gd")
+const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
+
+# Firefox and browsers based on it read this setting, with the domain of the page filled in
+const PROTECTION_SETTING = '[{"firstPartyDomain":"%s","overrides":"-WebGLRenderCapability,-CanvasRandomization,-CanvasImageExtractionPrompt,-CanvasExtractionBeforeUserInputIsBlocked"}]'
+const PROTECTION_HELP = """Firefox, IronFox and similar browsers
+1. Open about:config in a new tab and search for
+    privacy.fingerprintingProtection.granularOverrides
+2. Copy the setting below, paste it there and save it.
+3. Close this page and open it again.
+
+Other browsers
+Turn off the protection against fingerprinting for this site and reload the page."""
+
+@onready var notice = $VBoxContainer/Protection/Text.text
 
 func _ready():
 	if TouchControls.is_phone():
 		TouchControls.scale_interface(get_window())
 		theme = TouchControls.get_phone_theme()
+	$VBoxContainer/Protection.visible = Browser.hides_graphics()
+	resized.connect(fit_notice)
+	fit_notice()
+
+# Narrow phones wrap the text of the notice earlier, and low ones need the buttons side by side
+func fit_notice():
+	$VBoxContainer/Protection.custom_minimum_size.x = min(size.x-24, 560)
+	$VBoxContainer/Buttons.columns = 2 if $VBoxContainer/Protection.visible and size.y < 420 else 1
 
 func _process(_delta):
-	$VBoxContainer/FullScreen.visible = DemoInterface.can_fill_screen()
+	$VBoxContainer/Buttons/FullScreen.visible = DemoInterface.can_fill_screen()
 
 func _on_FullScreen_pressed():
 	DemoInterface.fill_screen()
 
 func _on_Button_pressed(path):
 	get_tree().change_scene_to_file(path)
+
+func show_help(is_open: bool):
+	$VBoxContainer/Buttons.visible = !is_open
+	$VBoxContainer/Protection/Text.text = PROTECTION_HELP if is_open else notice
+	$VBoxContainer/Protection/Help.visible = !is_open
+	$VBoxContainer/Protection/Copy.visible = is_open
+	$VBoxContainer/Protection/Back.visible = is_open
+
+func _on_Copy_pressed():
+	DisplayServer.clipboard_set(PROTECTION_SETTING % Browser.get_site_domain())
+	$VBoxContainer/Protection/Copy.text = "Copied"
