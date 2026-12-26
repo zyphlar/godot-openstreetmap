@@ -319,7 +319,7 @@ func is_outdated(file: String) -> bool:
 
 # Swaps a stored map for its newer copy, and tiles that show it have to be converted again when it changed
 func replace_map(renewed: Dictionary):
-	DirAccess.rename_absolute(renewed.file+http.NEW, renewed.file)
+	http.put(renewed)
 	if !renewed.is_changed:
 		return
 	recent_maps = recent_maps.filter(func(map): return map.file != renewed.file)

@@ -135,9 +135,9 @@ func finish_save():
 	if save_result.is_valid:
 		bridge_files[request.file] = save_result.has_bridges
 		if FileAccess.file_exists(request.file):
-			renewed.append({ file = request.file, is_changed = save_result.is_changed, has_bridges = save_result.has_bridges })
+			renewed.append(save_result)
 		else:
-			DirAccess.rename_absolute(request.file+NEW, request.file)
+			put(save_result)
 	# Canceled requests keep their file and nobody waits for them
 	if !queue.is_empty() and is_same(queue.front(), request):
 		finish_request(request, save_result.is_valid, PackedStringArray(), NOT_A_MAP)
@@ -177,6 +177,17 @@ func finish_request(request, is_downloaded: bool, headers: PackedStringArray, pr
 const NEW = ".new"
 const NOT_A_MAP = "not a map"
 
+# Moves an unpacked map to its place, and browsers get it from memory because their storage fails when a file disappears while it saves
+func put(answer: Dictionary):
+	if answer.has("data"):
+		write(answer.file, answer.data)
+	else:
+		DirAccess.rename_absolute(answer.file+NEW, answer.file)
+
+static func write(file: String, data: PackedByteArray) -> bool:
+	var output = FileAccess.open(file, FileAccess.WRITE)
+	return output != null and output.store_buffer(data)
+
 # Unpacks a finished download next to its file, and pages or incomplete answers that aren't map data stay invalid
 func save(file: String, answer: Dictionary):
 	var data = FileAccess.get_file_as_bytes("user://http_download")
@@ -187,11 +198,11 @@ func save(file: String, answer: Dictionary):
 	if !start.contains("<osm") or !end.contains("</osm>"):
 		return
 	var old_data = FileAccess.get_file_as_bytes(file) if FileAccess.file_exists(file) else PackedByteArray()
-	var output = FileAccess.open(file+NEW, FileAccess.WRITE)
-	if output == null:
+	answer.file = file
+	if OS.has_feature("web"):
+		answer.data = data
+	elif !write(file+NEW, data):
 		return
-	output.store_buffer(data)
-	output.close()
 	answer.is_changed = data != old_data
 	answer.has_bridges = [ data, old_data ].any(func(bytes): return bytes.get_string_from_ascii().contains('k="bridge"'))
 	answer.is_valid = true
