@@ -15,6 +15,7 @@
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/third_person/camera.tscn" id="14"]
 [ext_resource type="PackedScene" uid="uid://lecy11mwj2sp" path="res://openstreetmap_demos/locations.tscn" id="15"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/traffic_signs.tscn" id="20"]
+[ext_resource type="PackedScene" path="res://openstreetmap_demos/third_person/water.tscn" id="21"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_material"]
 sky_top_color = Color(0.0470588, 0.454902, 0.976471, 1)
@@ -45,7 +46,7 @@ environment = SubResource("2")
 
 [node name="Map" parent="." instance=ExtResource("2")]
 size = 1
-map_objects = [ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("9"), ExtResource("11"), ExtResource("20")]
+map_objects = [ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("9"), ExtResource("11"), ExtResource("21"), ExtResource("20")]
 
 [node name="DirectionalLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.325859, 0.945418, 0, -0.945418, 0.325859, 0, 39.6899, 0.910561)

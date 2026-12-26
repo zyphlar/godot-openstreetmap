@@ -45,7 +45,11 @@ Roads show their real lanes, with center lines, lane lines, turn arrows, bike la
 
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
 
+## Grass and water
+`areas.gd` collects mapped parks, gardens, lawns, woods, cemeteries, school grounds and residential land as grass, plus rivers, lakes and pools as water. Change its `GREEN` list to pick other kinds of land. A river's outline often continues for miles outside a tile, so the complete outline is downloaded once and shared by every tile along it.
+
 ## Known limits
+- Seas aren't drawn, and neither is a tile in the middle of a lake that no shoreline passes through. Streams mapped as a single line aren't drawn either.
 - Roads are flat, so bridges are drawn just above the road they cross and tunnels aren't drawn.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and get a single level.

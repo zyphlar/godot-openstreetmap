@@ -17,12 +17,12 @@ func _draw():
 	draw_rect(Rect2(0, 0, osm.TILE_SIZE, osm.TILE_SIZE), Color(0, 0, 0))
 	if data == null:
 		return
-	if data.has("water"):
-		for w in data.water:
-			draw_colored_polygon(w, Color(0, 0, 1), empty_vec2_array, null) # Careful: antialiasing 
 	if data.has("grass"):
 		for g in data.grass:
 			draw_colored_polygon(g, Color(0, 1, 0), empty_vec2_array, null) # Careful: antialiasing 
+	if data.has("water"):
+		for w in data.water:
+			draw_colored_polygon(w, Color(0, 0, 1), empty_vec2_array, null) # Careful: antialiasing 
 	if data.has("buildings"):
 		for g in data.buildings:
 			if g.bottom > 1.0:

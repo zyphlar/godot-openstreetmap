@@ -56,15 +56,20 @@ func resume_loading():
 	var osm_file_name = "user://tiles3d/osm/"+"tile_"+str(osm.ZOOM)+"_"+str(osm_x)+"_"+str(osm_y)+".osm"
 	update_tile(twm_file_name, osm_file_name)
 
+# Called again after every download until nothing is missing
 func update_tile(twm_file_name, osm_file_name):
-	var pos1x = osm.tile2pos(osm_x, osm_y)
-	var pos2x = osm.tile2pos(osm_x+OSM_SIZE, osm_y+OSM_SIZE)
-	if !FileAccess.file_exists(twm_file_name) && !osm.is_valid(osm_file_name):
-		var pos1 = osm.tile2pos(osm_x, osm_y)
-		var pos2 = osm.tile2pos(osm_x+OSM_SIZE, osm_y+OSM_SIZE)
-		set_state("Downloading")
-		http.download("https://api.openstreetmap.org/api/0.6/map?bbox="+str(pos1.x)+","+str(pos2.y)+","+str(pos2.x)+","+str(pos1.y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
-		return
+	if !osm.is_twm_current(twm_file_name):
+		if !osm.is_valid(osm_file_name):
+			var pos1 = osm.tile2pos(osm_x, osm_y)
+			var pos2 = osm.tile2pos(osm_x+OSM_SIZE, osm_y+OSM_SIZE)
+			set_state("Downloading")
+			http.download("https://api.openstreetmap.org/api/0.6/map?bbox="+str(pos1.x)+","+str(pos2.y)+","+str(pos2.x)+","+str(pos1.y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
+			return
+		var downloads = osm.missing_downloads(osm_file_name, osm_x, osm_y)
+		if !downloads.is_empty():
+			set_state("Downloading")
+			http.download(downloads[0].url, downloads[0].file, self, "update_tile", [twm_file_name, osm_file_name], true)
+			return
 	set_state("Waiting")
 	#background.run(self, "do_update_tile", {twm_file_name = twm_file_name, osm_file_name = osm_file_name})
 	do_update_tile( {twm_file_name = twm_file_name, osm_file_name = osm_file_name} )
@@ -74,39 +79,22 @@ func do_update_tile(data):
 
 func load_twm(twm_file_name, osm_file_name):
 	data = {}
-	var ground_painter
-	var file
-	var ok = false
-	while true:
-		file = FileAccess.open(twm_file_name, FileAccess.READ)
-		if file != null:
-			var id = file.get_16()
-			var version = file.get_8()
-			if id == osm.TWM_ID && version == osm.TWM_VERSION && file.get_8() == int(osm.literal_buildings):
-				break
-			file.close()
+	var is_complete = true
+	if !osm.is_twm_current(twm_file_name):
 		set_state("Converting")
-		osm.gen_twm(osm_file_name, twm_file_name, x, y)
+		is_complete = osm.gen_twm(osm_file_name, twm_file_name, x, y)
+	var file = FileAccess.open(twm_file_name, FileAccess.READ)
+	# Skips the id, the version and the building setting
+	file.seek(4)
 	set_state("Loading")
 	#
 	# Read buildings
 	#
 	data.buildings = file.get_var()
 	#
-	# Read and create grasslands and water
+	# Read grass and water
 	#
-	for area in [ "grass", "water" ]:
-		data[area] = []
-		var count = file.get_16()
-		for i in range(count):
-			var polygon = PackedVector2Array()
-			var point_count = file.get_16()
-			for j in range(point_count):
-				var x = file.get_float()
-				var y = file.get_float()
-				polygon.append(Vector2(x, y))
-			if polygon.size() > 2:
-				data[area].append(polygon)
+	data.merge(file.get_var())
 	#
 	# Read and create roads
 	#
@@ -123,6 +111,9 @@ func load_twm(twm_file_name, osm_file_name):
 			var oy = file.get_float()
 			positions_list.append(Vector2(ox, oy))
 		data[object_type] = positions_list
+	file.close()
+	if !is_complete:
+		DirAccess.remove_absolute(twm_file_name)
 	for c in get_children():
 		if c.has_method("update_data"):
 			c.update_data(data)

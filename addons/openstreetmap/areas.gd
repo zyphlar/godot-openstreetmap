@@ -1,0 +1,91 @@
+extends RefCounted
+
+# Collects the grass and water of a tile, cut at its borders and without the islands inside
+
+const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
+const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
+
+# Add a value here to draw more kinds of land as grass
+const GREEN = {
+	"landuse": [ "grass", "meadow", "village_green", "recreation_ground", "cemetery", "forest", "orchard", "residential" ],
+	"leisure": [ "park", "garden", "golf_course", "nature_reserve", "common", "dog_park", "playground" ],
+	"natural": [ "grassland", "wood", "scrub", "heath" ],
+	"amenity": [ "school", "university", "college", "kindergarten", "grave_yard" ],
+	"golf": [ "fairway", "green", "rough", "tee" ],
+}
+const GRASS_SPORTS = [ "soccer", "american_football", "football", "rugby", "rugby_union", "baseball", "softball", "cricket", "lacrosse", "field_hockey" ]
+
+# Returns "grass", "water" or an empty string for areas that aren't drawn
+static func kind_of(tags: Dictionary) -> String:
+	if tags.get("natural", "") == "water" or tags.has("water") or tags.has("waterway") or tags.get("leisure", "") == "swimming_pool":
+		var is_hidden = tags.get("tunnel", "no") != "no" or tags.get("covered", "no") == "yes" or tags.get("indoor", "no") == "yes" or tags.get("location", "") == "underground"
+		return "" if is_hidden else "water"
+	if tags.get("building", "no") != "no" or tags.has("building:part") or tags.get("indoor", "no") == "yes":
+		return ""
+	var surface = tags.get("surface", "")
+	if surface != "" and !(surface in [ "grass", "ground", "unpaved" ]):
+		return ""
+	if tags.get("leisure", "") == "pitch":
+		return "grass" if surface == "grass" or tags.get("sport", "").get_slice(";", 0) in GRASS_SPORTS else ""
+	for key in GREEN:
+		if tags.get(key, "") in GREEN[key]:
+			return "grass"
+	return ""
+
+# Tiles only contain the outer ways that touch them, and this lists the relations that need a download of their own
+static func incomplete_relations(relations: Array, ways: Dictionary) -> Array:
+	return relations.filter(func(relation): return kind_of(relation.tags) != "" and relation.members.any(func(member): return !ways.has(member.id))).map(func(relation): return relation.id)
+
+# Pass the outer and inner rings of downloaded relations by their id as rings
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, rings: Dictionary) -> Dictionary:
+	var result = { grass = [ ], water = [ ] }
+	for relation in relations:
+		var kind = kind_of(relation.tags)
+		if kind == "":
+			continue
+		if rings.has(relation.id):
+			_add(result[kind], rings[relation.id].outer, rings[relation.id].inner, rect)
+			continue
+		var members = relation.members.filter(func(member): return ways.has(member.id))
+		var parts = [ ]
+		for is_inner in [ false, true ]:
+			var refs = members.filter(func(member): return (member.role == "inner") == is_inner).map(func(member): return ways[member.id].refs)
+			parts.append(BuildingParts.assemble_rings(refs).map(func(ring): return _points(ring, nodes)))
+		_add(result[kind], parts[0], parts[1], rect)
+	for id in ways:
+		var way = ways[id]
+		if way.refs.size() > 3 and way.refs[0] == way.refs[-1]:
+			var kind = kind_of(way.tags)
+			if kind != "":
+				_add(result[kind], [ _points(way.refs, nodes) ], [ ], rect)
+	return result
+
+static func _points(refs, nodes) -> PackedVector2Array:
+	var points = PackedVector2Array()
+	for i in range(refs.size()-1):
+		points.append(nodes[refs[i]])
+	return points
+
+static func _bounds(points) -> Rect2:
+	var bounds = Rect2(points[0], Vector2.ZERO)
+	for p in points:
+		bounds = bounds.expand(p)
+	return bounds
+
+static func _add(list, outer: Array, inner: Array, rect: Rect2):
+	var square = PackedVector2Array([ rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y) ])
+	var holes = [ ]
+	for ring in inner:
+		if ring.size() > 2 and _bounds(ring).intersects(rect):
+			holes.append_array(Geometry2D.intersect_polygons(ring, square))
+	for ring in outer:
+		if ring.size() < 3 or !_bounds(ring).intersects(rect):
+			continue
+		for part in Geometry2D.intersect_polygons(ring, square):
+			var bounds = _bounds(part)
+			for piece in Geometry.polygon_pieces(part, holes.filter(func(hole): return _bounds(hole).intersects(bounds))):
+				if !Geometry2D.triangulate_polygon(piece).is_empty():
+					list.append(piece)
+				else:
+					# Outlines that touch themselves only triangulate after they shrink a bit
+					list.append_array(Geometry2D.offset_polygon(piece, -0.05).filter(func(small): return !Geometry2D.triangulate_polygon(small).is_empty()))

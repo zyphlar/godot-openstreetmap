@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 17
+const TWM_VERSION = 18
 
 # White with zero alpha marks a building part that has no color in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -41,9 +41,14 @@ const MATERIAL_COLORS = {
 # Turn this off in the project settings to guess heights and roofs instead of using one level and a flat roof
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
 
+const Areas = preload("res://addons/openstreetmap/areas.gd")
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
+
+# The map that was read last, because checking for missing downloads and converting both need it
+var last_map = { }
+var area_cache = { }
 
 # Rough boxes of the regions that drive on the left, as west, south, east and north
 const LEFT_DRIVING_REGIONS = [
@@ -107,7 +112,8 @@ func is_valid(f):
 	if !FileAccess.file_exists(f):
 		return false
 	var parser = XMLParser.new()
-	parser.open(f)
+	if parser.open(f) != OK:
+		return false
 	while parser.read() == 0:
 		var type = parser.get_node_type()
 		if type == XMLParser.NODE_ELEMENT:
@@ -120,146 +126,134 @@ func is_valid(f):
 	DirAccess.remove_absolute(f)
 	return false
 
-func gen_twm(in_file, out_file, x, y):
+func is_twm_current(twm_file: String) -> bool:
+	var file = FileAccess.open(twm_file, FileAccess.READ)
+	return file != null and file.get_16() == TWM_ID and file.get_8() == TWM_VERSION and file.get_8() == int(literal_buildings)
+
+# Reads everything the converters need from an OSM file, with nodes in units from the corner of a tile
+func read_map(in_file: String, x: int, y: int) -> Dictionary:
+	if last_map.get("file", "") == in_file and last_map.x == x and last_map.y == y:
+		return last_map
+	var map = { file = in_file, x = x, y = y, nodes = { }, node_tags = { }, ways = { }, relations = [ ] }
 	var parser = XMLParser.new()
 	parser.open(in_file)
-	var nodes = { }
-	var node_tags = { }
-	var ways = { }
-	var relations = [ ]
-	var houses = [ ]
-	var grasslands = [ ]
-	var water = [ ]
-	var roads = [ ]
+	var id = ""
+	var tags = { }
+	var refs = [ ]
+	var members = [ ]
+	while parser.read() == 0:
+		if parser.get_node_type() != XMLParser.NODE_ELEMENT:
+			continue
+		match parser.get_node_name():
+			"node":
+				id = parser.get_named_attribute_value("id")
+				map.nodes[id] = pos_in_tile(float(parser.get_named_attribute_value("lon")), float(parser.get_named_attribute_value("lat")), x, y)
+				tags = { }
+				if !parser.is_empty():
+					map.node_tags[id] = tags
+			"way":
+				tags = { }
+				refs = [ ]
+				map.ways[parser.get_named_attribute_value("id")] = { refs = refs, tags = tags }
+			"relation":
+				tags = { }
+				members = [ ]
+				map.relations.append({ id = parser.get_named_attribute_value("id"), tags = tags, members = members })
+			"nd":
+				refs.append(parser.get_named_attribute_value("ref"))
+			"member":
+				if parser.get_named_attribute_value("type") == "way":
+					members.append({ id = parser.get_named_attribute_value("ref"), role = parser.get_named_attribute_value("role") })
+			"tag":
+				tags[parser.get_named_attribute_value("k")] = parser.get_named_attribute_value("v")
+	map.relations = map.relations.filter(func(relation): return relation.tags.get("type", "") == "multipolygon")
+	last_map = map
+	return map
+
+func area_file(id: String) -> String:
+	return "user://tiles3d/osm/area_"+id+".osm"
+
+# Lists what else has to be downloaded before a tile can be converted, without the downloads that failed
+func missing_downloads(in_file: String, x: int, y: int) -> Array:
+	var map = read_map(in_file, x, y)
+	var downloads = [ ]
+	for id in Areas.incomplete_relations(map.relations, map.ways):
+		downloads.append({ url = "https://api.openstreetmap.org/api/0.6/relation/"+id+"/full", file = area_file(id) })
+	return downloads.filter(func(download): return !http.failed.has(download.url) and !is_valid(download.file))
+
+# Returns the outer and inner rings of a downloaded relation in units from the corner of a tile
+func area_rings(id: String, x: int, y: int) -> Dictionary:
+	if !area_cache.has(id):
+		# Rivers span many tiles, and geographic coordinates serve all of them
+		var parser = XMLParser.new()
+		parser.open(area_file(id))
+		var nodes = { }
+		var ways = { }
+		var refs = [ ]
+		var members = { inner = [ ], outer = [ ] }
+		while parser.read() == 0:
+			if parser.get_node_type() != XMLParser.NODE_ELEMENT:
+				continue
+			match parser.get_node_name():
+				"node":
+					nodes[parser.get_named_attribute_value("id")] = [ float(parser.get_named_attribute_value("lon")), float(parser.get_named_attribute_value("lat")) ]
+				"way":
+					refs = [ ]
+					ways[parser.get_named_attribute_value("id")] = refs
+				"nd":
+					refs.append(parser.get_named_attribute_value("ref"))
+				"member":
+					if ways.has(parser.get_named_attribute_value("ref")):
+						members["inner" if parser.get_named_attribute_value("role") == "inner" else "outer"].append(ways[parser.get_named_attribute_value("ref")])
+		area_cache[id] = { }
+		for role in members:
+			area_cache[id][role] = BuildingParts.assemble_rings(members[role]).map(func(ring): return ring.slice(1).map(func(ref): return nodes[ref]))
+	var rings = { }
+	for role in area_cache[id]:
+		rings[role] = area_cache[id][role].map(func(ring): return PackedVector2Array(ring.map(func(p): return pos_in_tile(p[0], p[1], x, y))))
+	return rings
+
+# Returns false when a download is missing and the tile should be converted again another time
+func gen_twm(in_file, out_file, x, y) -> bool:
+	var map = read_map(in_file, x, y)
+	var nodes = map.nodes
+	var rect = Rect2(Vector2(0, 0), Vector2(osm.TILE_SIZE, osm.TILE_SIZE))
 	var trees = [ ]
 	var rocks = [ ]
 	var post_boxes = [ ]
 	var fountains = [ ]
-	var stack = [ ]
-	var count = 0
-	var last_node
-	var last_node2
-	var rect = Rect2(Vector2(0, 0), Vector2(osm.TILE_SIZE, osm.TILE_SIZE))
-	while parser.read() == 0:
-		var pop_item = false
-		var type = parser.get_node_type()
-		if type == XMLParser.NODE_ELEMENT:
-			if parser.is_empty():
-				pop_item = true
-			var name = parser.get_node_name()
-			stack.append( { name = name } )
-			# Operations that must be executed when entering an XML node
-			if name == "node":
-				var pos = pos_in_tile(float(parser.get_named_attribute_value("lon")), float(parser.get_named_attribute_value("lat")), x, y)
-				var id = parser.get_named_attribute_value("id")
-				if nodes.has(id):
-					print("Duplicate node "+id)
-				nodes[id] = pos
-				stack.back().pos = pos
-				stack.back().id = id
-			elif name == "way":
-				stack.back().id = parser.get_named_attribute_value("id")
-				stack.back().nodes = [ ]
-				stack.back().type = "none"
-				stack.back().tags = { }
-				stack.back().refs = [ ]
-				last_node = null
-				last_node2 = null
-			elif name == "relation":
-				stack.back().tags = { }
-				stack.back().members = [ ]
-			elif name == "member":
-				if parser.get_named_attribute_value("type") == "way":
-					stack[stack.size()-2].members.append({ id = parser.get_named_attribute_value("ref"), role = parser.get_named_attribute_value("role") })
-			elif name == "nd":
-				var node = nodes[parser.get_named_attribute_value("ref")]
-				stack[stack.size()-2].refs.append(parser.get_named_attribute_value("ref"))
-				if last_node == null || (node-last_node).length() > 2:
-					if last_node2 != null && abs((last_node - last_node2).angle_to(node-last_node)) < 0.1:
-						stack[stack.size()-2].nodes.pop_back()
-					else:
-						last_node2 = last_node
-					last_node = node
-					stack[stack.size()-2].nodes.append(node)
-			elif name == "tag":
-				var stack_size = stack.size()
-				var k = parser.get_named_attribute_value("k")
-				var v = parser.get_named_attribute_value("v")
-				if stack[stack_size-2].has("pos"):
-					var id = stack[stack_size-2].id
-					if !node_tags.has(id):
-						node_tags[id] = { }
-					node_tags[id][k] = v
-					var pos = stack[stack_size-2].pos
-					if rect.has_point(pos):
-						if k == "natural" && v == "tree":
-							add_item(trees, pos, 0.05)
-						elif k == "crossing" && v == "traffic_signals":
-							add_item(rocks, pos, 0.05)
-						elif k == "amenity":
-							if v == "post_box":
-								add_item(post_boxes, pos, 0.5)
-							elif v == "fountain":
-								add_item(fountains, pos, 0.5)
-				if stack[stack_size-2].has("tags"):
-					stack[stack_size-2].tags[k] = v
-				if k == "building" && v != "no":
-					stack[stack.size()-2].type = "building"
-				elif k == "landuse" && v == "grass" || k == "natural" && v == "grassland":
-					stack[stack.size()-2].type = "grassland"
-				elif k == "natural" && v == "water" || k == "waterway" || k == "water":
-					stack[stack.size()-2].type = "water"
-				elif k == "highway":
-					stack[stack.size()-2].type = "road"
-		elif type == XMLParser.NODE_ELEMENT_END:
-			pop_item = true
-		if pop_item:
-			# Operations that must be executed when exiting an XML node
-			if stack.back().name == "relation":
-				if stack.back().tags.get("type") == "multipolygon":
-					relations.append(stack.back())
-			elif stack.back().name == "way":
-				var way_nodes = stack.back().nodes
-				ways[stack.back().id] = { refs = stack.back().refs, tags = stack.back().tags }
-				if stack.back().type == "grassland":
-					var grassland_nodes = geometry.fix_polygon(way_nodes)
-					if true || rect.has_point(way_center(grassland_nodes)):
-						if geometry.polygon_has_problems(grassland_nodes) == 0:
-							grasslands.append(grassland_nodes)
-						else:
-							print("grassland polygon has problems")
-				elif stack.back().type == "water":
-					var water_nodes = stack.back().nodes
-					if water_nodes.front() == water_nodes.back():
-						water_nodes = geometry.clamp_polygon(water_nodes, rect)
-						if water_nodes.size() > 0:
-							water.append(water_nodes)
-				elif stack.back().type == "road":
-					roads.append(ways[stack.back().id])
-			stack.pop_back()
+	for id in map.node_tags:
+		var tags = map.node_tags[id]
+		var pos = nodes[id]
+		if !rect.has_point(pos):
+			continue
+		if tags.get("natural", "") == "tree":
+			add_item(trees, pos, 0.05)
+		if tags.get("crossing", "") == "traffic_signals":
+			add_item(rocks, pos, 0.05)
+		if tags.get("amenity", "") == "post_box":
+			add_item(post_boxes, pos, 0.5)
+		elif tags.get("amenity", "") == "fountain":
+			add_item(fountains, pos, 0.5)
 	var position = tile2pos(x+0.5, y+0.5)
 	# Tiles have the same size everywhere, and that makes a meter grow with latitude
 	var units_per_meter = 1.0/cos(deg_to_rad(position.y))
-	var buildings = BuildingParts.build(ways, relations, nodes, rect, units_per_meter, literal_buildings, part_color)
+	var is_complete = true
+	var rings = { }
+	for id in Areas.incomplete_relations(map.relations, map.ways):
+		if is_valid(area_file(id)):
+			rings[id] = area_rings(id, x, y)
+		else:
+			is_complete = false
 	var out = FileAccess.open(out_file,FileAccess.WRITE)
 	out.store_16(TWM_ID)
 	out.store_8(TWM_VERSION)
 	out.store_8(int(literal_buildings))
-	out.store_var(buildings)
-	out.store_16(grasslands.size())
-	for g in grasslands:
-		out.store_16(g.size())
-		for v in g:
-			out.store_float(v.x)
-			out.store_float(v.y)
-	out.store_16(water.size())
-	for w in water:
-		out.store_16(w.size())
-		for v in w:
-			out.store_float(v.x)
-			out.store_float(v.y)
-	var network = RoadNetwork.build(roads, nodes, node_tags, rect, units_per_meter, drives_on_left(position.x, position.y))
-	network.merge(Parking.build(ways, relations, nodes, rect, units_per_meter))
+	out.store_var(BuildingParts.build(map.ways, map.relations, nodes, rect, units_per_meter, literal_buildings, part_color))
+	out.store_var(Areas.build(map.ways, map.relations, nodes, rect, rings))
+	var roads = map.ways.values().filter(func(way): return way.tags.has("highway"))
+	var network = RoadNetwork.build(roads, nodes, map.node_tags, rect, units_per_meter, drives_on_left(position.x, position.y))
+	network.merge(Parking.build(map.ways, map.relations, nodes, rect, units_per_meter))
 	# Center lines are yellow in the Americas and white almost everywhere else
 	network.yellow_center = position.x < -30
 	out.store_var(network)
@@ -268,12 +262,7 @@ func gen_twm(in_file, out_file, x, y):
 	store_list(out, post_boxes)
 	store_list(out, fountains)
 	out.close()
-
-func way_center(points):
-	var c = Vector2(0, 0)
-	for p in points:
-		c += p
-	return c / points.size()
+	return is_complete
 
 func add_item(list, item, min_dist):
 	for i in list:
