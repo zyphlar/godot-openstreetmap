@@ -23,7 +23,9 @@ func _ready():
 		theme = TouchControls.get_phone_theme()
 	Browser.update_app()
 	if OS.has_feature("web"):
-		JavaScriptBridge.pwa_update_available.connect(Browser.update_app)
+		if !JavaScriptBridge.pwa_update_available.is_connected(Browser.update_app):
+			JavaScriptBridge.pwa_update_available.connect(Browser.update_app)
+		Browser.check_for_update()
 	$VBoxContainer/Protection.visible = Browser.hides_graphics()
 	$VBoxContainer/Sound.visible = !Browser.has_sound()
 	$VBoxContainer/Version.text = "Version "+ProjectSettings.get_setting("application/config/version")

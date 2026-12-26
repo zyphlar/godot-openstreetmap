@@ -33,6 +33,11 @@ static func update_app():
 	if OS.has_feature("web") and JavaScriptBridge.pwa_needs_update():
 		JavaScriptBridge.pwa_update()
 
+# Pages that stay open for days only look for a new version when they're asked to
+static func check_for_update():
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});", true)
+
 # Returns the part of the address that browsers use for settings of a whole site, such as example.com
 static func get_site_domain() -> String:
 	var labels = str(JavaScriptBridge.eval("location.hostname", true)).split(".")
