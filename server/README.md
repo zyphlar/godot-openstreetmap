@@ -33,6 +33,13 @@ location /game/maps/ {
     proxy_read_timeout 120s;
 }
 ```
+The web version loads maps without freezing when the browser may use threads, which takes two headers on the pages of the game. Without them it still works.
+```nginx
+location /game/ {
+    add_header Cross-Origin-Opener-Policy same-origin;
+    add_header Cross-Origin-Embedder-Policy require-corp;
+}
+```
 Leave `MAP_TRUST_PROXY` at 0 when the server is reachable without a proxy, because visitors could make up their address otherwise.
 
 To move to new hardware, install it there and change the proxy. The cache can stay behind, as it fills itself again.

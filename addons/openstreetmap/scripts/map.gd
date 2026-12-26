@@ -60,8 +60,8 @@ func _process(_delta):
 	if next != -1:
 		running_job = jobs.pop_at(next)
 		var run = running_job.tile.run_job.bind(running_job)
-		# Browsers have no threads here
-		if OS.has_feature("web"):
+		# Some browsers have no threads
+		if OS.has_feature("nothreads"):
 			run.call()
 		else:
 			task = WorkerThreadPool.add_task(run)
