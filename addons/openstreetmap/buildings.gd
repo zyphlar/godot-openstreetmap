@@ -9,7 +9,10 @@ const BAYS = { Kinds.PLAIN: 4.0, Kinds.HOUSE: 4.6, Kinds.CHURCH: 5.6, Kinds.RETA
 @export var house_roof_material : Material
 
 func update_data(data):
-	mesh = build(data)
+	show_built(build(data))
+
+func show_built(built):
+	mesh = built
 
 # Tiles call this outside the main thread, so it only returns the mesh
 func build(data) -> Mesh:

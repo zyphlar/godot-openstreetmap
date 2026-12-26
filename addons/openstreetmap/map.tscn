@@ -9,7 +9,7 @@ script = ExtResource("1")
 [node name="GroundTextureGenerator" type="SubViewport" parent="."]
 disable_3d = true
 size = Vector2i(1024, 1024)
-render_target_update_mode = 3
+render_target_update_mode = 0
 
 [node name="DrawGround" type="Node2D" parent="GroundTextureGenerator"]
 scale = Vector2(1.67598, 1.67598)

@@ -18,33 +18,40 @@ func clear():
 		$Bridges.shape = null
 
 func update_data(data):
+	show_built(build(data))
+
+# Tiles call this outside the main thread, so it only returns the faces
+func build(data) -> Dictionary:
+	return { bridges = Bridges.collision_faces(data.road_network) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings) if walls else PackedVector3Array() }
+
+func show_built(built):
 	if bridges:
 		if !has_node("Bridges"):
 			var node = CollisionShape3D.new()
 			node.name = "Bridges"
 			add_child(node)
-		var deck_faces = Bridges.collision_faces(data.road_network)
-		$Bridges.shape = null
-		if !deck_faces.is_empty():
-			$Bridges.shape = ConcavePolygonShape3D.new()
-			$Bridges.shape.set_faces(deck_faces)
+		$Bridges.shape = get_shape(built.bridges)
 	if walls:
-		var faces = PackedVector3Array()
-		for b in data.buildings:
-			# Vehicles and people pass below raised parts and over bare footprints
-			if b.bottom > 3.0 or b.eave < 0.5:
-				continue
-			for polygon in [ b.points ]+b.holes:
-				var point_count = polygon.size()
-				for j in range(point_count):
-					var p1 = polygon[point_count-1 if j == 0 else j-1]
-					var p2 = polygon[j]
-					faces.append(Vector3(p1.x, 0, p1.y))
-					faces.append(Vector3(p1.x, 10, p1.y))
-					faces.append(Vector3(p2.x, 0, p2.y))
-					faces.append(Vector3(p1.x, 10, p1.y))
-					faces.append(Vector3(p2.x, 10, p2.y))
-					faces.append(Vector3(p2.x, 0, p2.y))
-		var shape = ConcavePolygonShape3D.new()
-		shape.set_faces(faces)
-		$Walls.shape = shape
+		$Walls.shape = get_shape(built.walls)
+
+static func get_shape(faces: PackedVector3Array) -> Shape3D:
+	if faces.is_empty():
+		return null
+	var shape = ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	return shape
+
+static func wall_faces(buildings: Array) -> PackedVector3Array:
+	var faces = PackedVector3Array()
+	for b in buildings:
+		# Vehicles and people pass below raised parts and over bare footprints
+		if b.bottom > 3.0 or b.eave < 0.5:
+			continue
+		for polygon in [ b.points ]+b.holes:
+			var p1 = polygon[-1]
+			for p2 in polygon:
+				var corners = [ Vector3(p1.x, 0, p1.y), Vector3(p1.x, 10, p1.y), Vector3(p2.x, 0, p2.y), Vector3(p2.x, 10, p2.y) ]
+				for i in [ 0, 1, 2, 1, 3, 2 ]:
+					faces.append(corners[i])
+				p1 = p2
+	return faces

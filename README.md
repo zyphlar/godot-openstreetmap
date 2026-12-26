@@ -25,6 +25,8 @@ Type a latitude and longitude at the top right and press Enter to go anywhere. I
 ## Map server
 The game never downloads from OpenStreetMap itself. A map server does it once for everyone, with limits for disk space and requests, and [server](server/README.md) has it with instructions. Projects that only use the addon can set `openstreetmap/map_server` in the project settings instead of `.env`.
 
+Maps stay on the device. Those older than a day get downloaded again while their area is open, and the stored ones stay in use until then and without internet. Set `osm.max_map_age_hours` to change that, and 0 keeps them forever.
+
 ## Building colors
 Buildings use the `building:colour` and `roof:colour` tags from OSM, and fall back to a typical color for `building:material` and `roof:material`. Those materials also have a look of their own, with bricks, stone blocks, wood siding, metal ribs, glass panes, concrete panels, plaster, tiles or plants. Add more to `MATERIALS` in `global/osm.gd`. Buildings without any of those tags get neutral walls and roofs. Change `default_color` on a roof material to pick another roof color.
 

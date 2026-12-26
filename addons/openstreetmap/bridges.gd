@@ -19,7 +19,10 @@ const OPEN_HEIGHT = 0.5
 const SINK = 0.02
 
 func update_data(data):
-	mesh = build(data)
+	show_built(build(data))
+
+func show_built(built):
+	mesh = built
 
 # Tiles call this outside the main thread, so it only returns the mesh
 func build(data) -> Mesh:
@@ -57,6 +60,24 @@ static func all_decks(network) -> Array:
 							heights.append(corner[0].heights[edge][corner[1]])
 					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_grounded = junction.is_grounded, ends = [ false, false ], mouth = is_mouth and ring == rings-1 and junction.is_grounded })
 	return decks
+
+# Decks are sorted into squares of this many tile units
+const CELL = 20.0
+
+# Lists the decks that touch every square, which makes it quick to find those at a position
+static func deck_grid(network) -> Dictionary:
+	var grid = { }
+	for deck in all_decks(network):
+		var area = Rect2(deck.points[0], Vector2.ZERO)
+		for point in deck.points:
+			area = area.expand(point)
+		for x in range(floori(area.position.x/CELL), floori(area.end.x/CELL)+1):
+			for y in range(floori(area.position.y/CELL), floori(area.end.y/CELL)+1):
+				var cell = Vector2i(x, y)
+				if !grid.has(cell):
+					grid[cell] = [ ]
+				grid[cell].append(deck)
+	return grid
 
 # Returns the corners of a deck in the order start left, start right, end left and end right
 static func corners(deck, offset: float) -> Array:

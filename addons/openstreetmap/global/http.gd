@@ -10,6 +10,19 @@ const HEADERS = [ "User-Agent: godot-openstreetmap" ]
 const FIRST_WAIT = 4.0
 const MAX_WAIT = 60.0
 var resume_time = 0
+# Quiet downloads fetch maps before anyone needs them, and stop for a while after one fails
+const QUIET_PAUSE = 600.0
+var quiet_time = 0
+# Newer copies of stored maps that wait next to the old ones until no tile gets converted
+var renewed = [ ]
+# Tells which files that arrived in this session contain bridges
+var bridge_files = { }
+# Maps get unpacked outside the main thread
+var save_task = -1
+var saved_request = null
+var save_result = { }
+
+signal downloaded(file)
 var wait_timer = Timer.new()
 
 func _ready():
@@ -22,14 +35,36 @@ func _ready():
 func is_waiting() -> bool:
 	return !queue.is_empty() and Time.get_ticks_msec() < resume_time
 
-# True when nothing arrives soon
+# True when nothing arrives soon that anyone waits for
 func is_idle() -> bool:
-	return queue.is_empty() or is_waiting()
+	return is_waiting() or queue.all(func(request): return request.is_quiet)
+
+func is_downloading_quietly() -> bool:
+	return !queue.is_empty() or save_task != -1
+
+func can_download_quietly() -> bool:
+	return queue.is_empty() and save_task == -1 and Time.get_ticks_msec() >= quiet_time
+
+func _process(_delta):
+	if save_task != -1 and WorkerThreadPool.is_task_completed(save_task):
+		finish_saving()
+
+# Call this before deleting files
+func finish_saving():
+	if save_task == -1:
+		return
+	WorkerThreadPool.wait_for_task_completion(save_task)
+	save_task = -1
+	finish_save()
+
+func _exit_tree():
+	if save_task != -1:
+		WorkerThreadPool.wait_for_task_completion(save_task)
 
 func process_queue():
 	if is_waiting():
 		wait_timer.start(0.001*(resume_time-Time.get_ticks_msec())+0.05)
-	elif !downloading:
+	elif !downloading and save_task == -1:
 		while !queue.is_empty():
 			var request = queue.front()
 			set_download_file("user://http_download")
@@ -44,13 +79,22 @@ func process_queue():
 
 # The method also gets called when an optional download fails
 func download(url: String, file, object, method, args, is_optional = false):
+	add_request(url, file, [ { object=object, method = method, args = args } ], is_optional, false)
+
+# Maps that are already stored get compared, and the map node replaces them when they changed
+func download_quietly(url: String, file: String):
+	add_request(url, file, [ ], true, true)
+
+func add_request(url: String, file: String, actions: Array, is_optional: bool, is_quiet: bool):
 	var found = false
 	for e in queue:
 		if e.file == file:
-			e.actions.append( { object=object, method = method, args = args } )
+			e.actions.append_array(actions)
+			e.is_optional = e.is_optional and is_optional
+			e.is_quiet = e.is_quiet and is_quiet
 			found = true
 	if !found:
-		queue.append({url=url, file=file, object=object, is_optional = is_optional, tries = 0, actions = [ { object=object, method = method, args = args } ] })
+		queue.append({ url = url, file = file, is_optional = is_optional, is_quiet = is_quiet, tries = 0, actions = actions })
 	process_queue()
 
 func cancel():
@@ -73,12 +117,46 @@ func _on_HTTPRequest_completed(result, response_code, headers, body):
 	if queue.is_empty():
 		return
 	var request = queue.front()
-	var is_downloaded = result == RESULT_SUCCESS and response_code == 200 and save(request.file)
+	if result == RESULT_SUCCESS and response_code == 200:
+		saved_request = request
+		save_result = { is_valid = false }
+		if OS.has_feature("nothreads"):
+			save(request.file, save_result)
+			finish_save()
+		else:
+			save_task = WorkerThreadPool.add_task(save.bind(request.file, save_result))
+	else:
+		finish_request(request, false, headers, NOT_A_MAP if response_code == 404 else "result "+str(result)+", HTTP status "+str(response_code))
+
+# Files that a tile may be reading right now only get replaced by the map node
+func finish_save():
+	var request = saved_request
+	saved_request = null
+	if save_result.is_valid:
+		bridge_files[request.file] = save_result.has_bridges
+		if FileAccess.file_exists(request.file):
+			renewed.append({ file = request.file, is_changed = save_result.is_changed, has_bridges = save_result.has_bridges })
+		else:
+			DirAccess.rename_absolute(request.file+NEW, request.file)
+	# Canceled requests keep their file and nobody waits for them
+	if !queue.is_empty() and is_same(queue.front(), request):
+		finish_request(request, save_result.is_valid, PackedStringArray(), NOT_A_MAP)
+	else:
+		process_queue()
+
+func finish_request(request, is_downloaded: bool, headers: PackedStringArray, problem: String):
 	request.tries += 1
+	if !is_downloaded and request.is_quiet:
+		# A single broken map doesn't say anything about the others
+		if problem != NOT_A_MAP:
+			quiet_time = Time.get_ticks_msec()+int(1000*QUIET_PAUSE)
+		queue.pop_front()
+		process_queue()
+		return
 	if !is_downloaded and (request.tries < MAX_TRIES or !request.is_optional):
 		# Maps that are needed stay in the queue, and the others get their turn first
 		var wait = get_wait(headers, request.tries)
-		print("Trying "+request.file+" again in "+str(wait)+" s (result "+str(result)+", HTTP status "+str(response_code)+")")
+		print("Trying "+request.file+" again in "+str(wait)+" s ("+problem+")")
 		if request.tries >= MAX_TRIES:
 			queue.push_back(queue.pop_front())
 		resume_time = Time.get_ticks_msec()+int(1000*wait)
@@ -88,23 +166,32 @@ func _on_HTTPRequest_completed(result, response_code, headers, body):
 		print("Downloaded "+request.file)
 	else:
 		failed[request.file] = true
-		print("HTTP request for "+request.file+" failed (result "+str(result)+", HTTP status "+str(response_code)+")")
+		print("HTTP request for "+request.file+" failed ("+problem+")")
 	queue.pop_front()
 	for a in request.actions:
 		a.object.callv(a.method, a.args)
+	if is_downloaded:
+		downloaded.emit(request.file)
 	process_queue()
 
-# Unpacks a finished download, and returns false for pages and incomplete answers that aren't map data
-func save(file: String) -> bool:
+const NEW = ".new"
+const NOT_A_MAP = "not a map"
+
+# Unpacks a finished download next to its file, and pages or incomplete answers that aren't map data stay invalid
+func save(file: String, answer: Dictionary):
 	var data = FileAccess.get_file_as_bytes("user://http_download")
 	if data.size() > 2 and data[0] == 0x1f and data[1] == 0x8b:
 		data = data.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
 	var start = data.slice(0, 300).get_string_from_utf8()
 	var end = data.slice(max(0, data.size()-600)).get_string_from_utf8()
 	if !start.contains("<osm") or !end.contains("</osm>"):
-		return false
-	var output = FileAccess.open(file, FileAccess.WRITE)
+		return
+	var old_data = FileAccess.get_file_as_bytes(file) if FileAccess.file_exists(file) else PackedByteArray()
+	var output = FileAccess.open(file+NEW, FileAccess.WRITE)
 	if output == null:
-		return false
+		return
 	output.store_buffer(data)
-	return true
+	output.close()
+	answer.is_changed = data != old_data
+	answer.has_bridges = [ data, old_data ].any(func(bytes): return bytes.get_string_from_ascii().contains('k="bridge"'))
+	answer.is_valid = true

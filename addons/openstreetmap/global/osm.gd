@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 32
+const TWM_VERSION = 33
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -235,8 +235,9 @@ func has_bridges(file: String) -> bool:
 		bridge_files[file] = FileAccess.get_file_as_string(file).contains('k="bridge"')
 	return bridge_files[file]
 
+# Only knows the maps that arrived in this session
 func is_near_bridges(x: int, y: int) -> bool:
-	return ([ Vector2i.ZERO ]+NEIGHBORS).any(func(tile): return FileAccess.file_exists(map_file(x+tile.x, y+tile.y)) and has_bridges(map_file(x+tile.x, y+tile.y)))
+	return ([ Vector2i.ZERO ]+NEIGHBORS).any(func(tile): return http.bridge_files.get(map_file(x+tile.x, y+tile.y), false))
 
 # Returns a bit for each of the NEIGHBORS that shares a bridge or its ramps with the map
 func bridge_neighbors(map: Dictionary) -> int:
@@ -307,6 +308,32 @@ func parse_map(in_file: String, x: int, y: int) -> Dictionary:
 	map.relations = map.relations.filter(func(relation): return relation.tags.get("type", "") == "multipolygon")
 	return map
 
+func twm_file(x: int, y: int) -> String:
+	return "user://tiles3d/twm/tile_"+str(ZOOM)+"_"+str(x)+"_"+str(y)+".twm"
+
+# Stored maps older than this get downloaded again while their tiles are open, and 0 keeps them forever
+var max_map_age_hours = 24.0
+
+func is_outdated(file: String) -> bool:
+	return max_map_age_hours > 0 and FileAccess.file_exists(file) and Time.get_unix_time_from_system()-FileAccess.get_modified_time(file) > 3600*max_map_age_hours
+
+# Swaps a stored map for its newer copy, and tiles that show it have to be converted again when it changed
+func replace_map(renewed: Dictionary):
+	DirAccess.rename_absolute(renewed.file+http.NEW, renewed.file)
+	if !renewed.is_changed:
+		return
+	recent_maps = recent_maps.filter(func(map): return map.file != renewed.file)
+	bridge_files.erase(renewed.file)
+	area_cache.clear()
+	if renewed.file.get_file().begins_with("area_"):
+		# Any tile along a river may show its outline
+		for name in DirAccess.get_files_at(STORAGE[0]):
+			DirAccess.remove_absolute(STORAGE[0].path_join(name))
+		return
+	var place = renewed.file.get_basename().get_file().split("_")
+	for tile in [ Vector2i.ZERO ]+(NEIGHBORS if renewed.has_bridges else [ ]):
+		DirAccess.remove_absolute(twm_file(int(place[2])+tile.x, int(place[3])+tile.y))
+
 func map_file(x: int, y: int) -> String:
 	return "user://tiles3d/osm/tile_"+str(ZOOM)+"_"+str(x)+"_"+str(y)+".osm"
 
@@ -330,6 +357,8 @@ func storage_size() -> int:
 # Only call this while no map is open, and everything is downloaded again when it's needed
 func clear_storage():
 	finish_job()
+	http.finish_saving()
+	http.renewed.clear()
 	for name in stored_files():
 		DirAccess.remove_absolute(name)
 	recent_maps.clear()
@@ -462,6 +491,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	store_list(out, rocks)
 	store_list(out, post_boxes)
 	store_list(out, fountains)
+	out.store_var(Areas.incomplete_relations(map.relations, map.ways))
 	out.close()
 	return is_complete
 

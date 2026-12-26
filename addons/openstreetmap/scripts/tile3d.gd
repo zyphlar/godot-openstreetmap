@@ -7,6 +7,8 @@ var osm_y
 
 var data = {}
 
+const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+
 var render_to_texture
 
 var trees_positions = []
@@ -63,13 +65,13 @@ func update_position():
 func resume_loading():
 	if !data.is_empty():
 		return
-	var twm_file_name = "user://tiles3d/twm/"+"tile_"+str(osm.ZOOM)+"_"+str(x)+"_"+str(y)+".twm"
+	var twm_file_name = osm.twm_file(x, y)
 	var osm_file_name = osm.map_file(osm_x, osm_y)
 	update_tile(twm_file_name, osm_file_name)
 
 # Called again after every download until nothing is missing
 func update_tile(twm_file_name, osm_file_name):
-	if !osm.is_valid(osm_file_name):
+	if !FileAccess.file_exists(osm_file_name):
 		set_state("Downloading")
 		http.download(osm.map_url(osm_x, osm_y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
 		return
@@ -78,7 +80,7 @@ func update_tile(twm_file_name, osm_file_name):
 
 # Call this when maps of neighbors arrived after the tile was drawn, because bridges reach across the border
 func refresh():
-	var twm_file_name = "user://tiles3d/twm/"+"tile_"+str(osm.ZOOM)+"_"+str(x)+"_"+str(y)+".twm"
+	var twm_file_name = osm.twm_file(x, y)
 	get_parent().queue_job({ tile = self, x = x, y = y, osm_x = osm_x, osm_y = osm_y, twm_file_name = twm_file_name, osm_file_name = osm.map_file(osm_x, osm_y), old_data = data })
 
 # Runs outside the main thread, and only one at a time because the converter remembers the last maps
@@ -91,6 +93,8 @@ static func run_job(job):
 			return
 		is_complete = osm.gen_twm(job.osm_file_name, job.twm_file_name, job.x, job.y)
 	elif !is_current:
+		if !osm.is_valid(job.osm_file_name):
+			return
 		job.downloads = osm.missing_downloads(job.osm_file_name, job.osm_x, job.osm_y).filter(func(download): return !job.failed.has(download.file))
 		if !job.downloads.is_empty():
 			return
@@ -98,11 +102,11 @@ static func run_job(job):
 	job.data = read_twm(job.twm_file_name)
 	if !is_complete:
 		DirAccess.remove_absolute(job.twm_file_name)
-	job.meshes = { }
+	job.built = { }
 	for builder in job.builders:
 		if job.is_canceled:
 			return
-		job.meshes[builder.scene_file_path] = builder.build(job.data)
+		job.built[builder.scene_file_path] = builder.build(job.data)
 
 # Tiles that moved on to another place ignore the job
 func finish_job(job):
@@ -113,12 +117,15 @@ func finish_job(job):
 			data.neighbors = job.neighbors
 			if job.has("data"):
 				get_parent().redraw_started.emit()
-				show_data(job.data, job.meshes)
+				show_data(job.data, job.built)
 				get_parent().redraw_finished.emit()
 	elif !data.is_empty():
 		return
 	elif job.has("data"):
-		show_data(job.data, job.meshes)
+		show_data(job.data, job.built)
+	elif !job.has("downloads"):
+		# The stored map was damaged, and the check deleted it
+		update_tile(job.twm_file_name, job.osm_file_name)
 	else:
 		set_state("Downloading")
 		http.download(job.downloads[0].url, job.downloads[0].file, self, "update_tile", [job.twm_file_name, job.osm_file_name], true)
@@ -134,6 +141,7 @@ static func read_twm(twm_file_name) -> Dictionary:
 	result.merge(file.get_var())
 	result.road_network = file.get_var()
 	result.roads = result.road_network.outlines
+	result.deck_grid = Bridges.deck_grid(result.road_network)
 	for object_type in [ "trees", "traffic_lights", "postboxes", "fountains" ]:
 		var object_count = file.get_16()
 		var positions_list = PackedVector2Array()
@@ -142,19 +150,21 @@ static func read_twm(twm_file_name) -> Dictionary:
 			var oy = file.get_float()
 			positions_list.append(Vector2(ox, oy))
 		result[object_type] = positions_list
+	# Outlines of rivers and lakes that have a file of their own
+	result.areas = file.get_var()
 	file.close()
 	return result
 
 # Draws one map object per frame, and starts with those that cars and people stand on
-func show_data(new_data, built_meshes = { }):
+func show_data(new_data, built_objects = { }):
 	data = new_data
 	set_state("Loading")
 	var objects = get_children().filter(func(c): return c.has_method("update_data"))
 	objects.sort_custom(func(a, b): return a is CollisionObject3D and !(b is CollisionObject3D))
 	for c in objects:
 		c.show()
-		if built_meshes.has(c.scene_file_path):
-			c.mesh = built_meshes[c.scene_file_path]
+		if built_objects.has(c.scene_file_path):
+			c.show_built(built_objects[c.scene_file_path])
 		else:
 			c.update_data(data)
 		if !(c is CollisionObject3D):
@@ -162,6 +172,7 @@ func show_data(new_data, built_meshes = { }):
 			if !is_same(data, new_data) or !is_inside_tree():
 				return
 	get_parent().generate_ground_texture(self)
+	get_parent().renew_areas(data.areas)
 	set_state("Ready")
 
 func set_ground_texture(t):

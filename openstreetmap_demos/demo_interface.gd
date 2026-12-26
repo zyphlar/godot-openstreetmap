@@ -20,9 +20,10 @@ func _process(_delta):
 		place_buttons()
 
 func get_loading_text() -> String:
-	var missing = 0 if map == null else map.count_missing_tiles()
-	if missing == 0:
+	# Tiles in the distance load without a message
+	if map == null or !map.is_center_missing():
 		return ""
+	var missing = map.count_missing_tiles()
 	if osm.map_server == "":
 		return "No map server is set, see README.md"
 	if http.is_waiting():

@@ -83,7 +83,10 @@ class Letters:
 		result.surface_set_material(result.get_surface_count()-1, letter_material)
 
 func update_data(data):
-	mesh = build(data)
+	show_built(build(data))
+
+func show_built(built):
+	mesh = built
 
 # Tiles call this outside the main thread, so it only returns the mesh
 func build(data) -> Mesh:
