@@ -32,9 +32,10 @@ const BLUE = Color(0.12, 0.35, 0.8, PAINT)
 # Higher parts hide lower ones, and that's how streets cut through sidewalks
 const PARKING_LAYER = -0.005
 const PATH_LAYER = 0.0
-const PATH_MARKING_LAYER = 0.003
-# Footways cover the bike paths they cross, with their markings
-const FOOTWAY_LAYER = 0.0045
+const PATH_MARKING_LAYER = 0.001
+# Plazas and footways cover the bike paths they cross, and every surface has a height of its own because equal heights flicker
+const PLAZA_LAYERS = { "unpaved": 0.002, "paving": 0.0024, "asphalt": 0.0028, "concrete": 0.0032 }
+const FOOTWAY_LAYERS = { "unpaved": 0.0036, "paving": 0.004, "asphalt": 0.0044, "concrete": 0.0048 }
 const SIDEWALK_LAYER = 0.006
 const CURB_LAYER = 0.012
 const SERVICE_LAYER = 0.018
@@ -93,7 +94,7 @@ func build(data) -> Mesh:
 		for i in range(0, network.space_lines.size(), 2):
 			add_line(network.space_lines[i], network.space_lines[i+1], 0.1*scale_factor, WHITE)
 	for area in network.areas:
-		height = base_height+PATH_LAYER
+		height = base_height+PLAZA_LAYERS[area.surface]
 		var indexes = Geometry2D.triangulate_polygon(area.points)
 		for i in range(0, indexes.size(), 3):
 			add_triangle(area.points[indexes[i]], area.points[indexes[i+1]], area.points[indexes[i+2]], SURFACES[area.surface])
@@ -247,7 +248,7 @@ func add_piece(piece):
 					from = to
 		height = bridge+(ROAD_LAYER if piece.level == Network.ROAD else SERVICE_LAYER)
 	else:
-		height = bridge+(PATH_LAYER if is_bike_path(piece) else FOOTWAY_LAYER)
+		height = bridge+(PATH_LAYER if is_bike_path(piece) else FOOTWAY_LAYERS[piece.surface])
 	var color = SURFACES[piece.surface]
 	if is_bike_path(piece):
 		color = BIKE_PATH
