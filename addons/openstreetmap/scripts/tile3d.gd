@@ -53,17 +53,15 @@ func resume_loading():
 	if !data.is_empty():
 		return
 	var twm_file_name = "user://tiles3d/twm/"+"tile_"+str(osm.ZOOM)+"_"+str(x)+"_"+str(y)+".twm"
-	var osm_file_name = "user://tiles3d/osm/"+"tile_"+str(osm.ZOOM)+"_"+str(osm_x)+"_"+str(osm_y)+".osm"
+	var osm_file_name = osm.map_file(osm_x, osm_y)
 	update_tile(twm_file_name, osm_file_name)
 
 # Called again after every download until nothing is missing
 func update_tile(twm_file_name, osm_file_name):
 	if !osm.is_twm_current(twm_file_name):
 		if !osm.is_valid(osm_file_name):
-			var pos1 = osm.tile2pos(osm_x, osm_y)
-			var pos2 = osm.tile2pos(osm_x+OSM_SIZE, osm_y+OSM_SIZE)
 			set_state("Downloading")
-			http.download("https://api.openstreetmap.org/api/0.6/map?bbox="+str(pos1.x)+","+str(pos2.y)+","+str(pos2.x)+","+str(pos1.y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
+			http.download(osm.map_url(osm_x, osm_y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
 			return
 		var downloads = osm.missing_downloads(osm_file_name, osm_x, osm_y)
 		if !downloads.is_empty():

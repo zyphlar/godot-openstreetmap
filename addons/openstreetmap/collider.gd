@@ -2,6 +2,9 @@ extends StaticBody3D
 
 @export var ground : bool = true
 @export var walls : bool = true
+@export var bridges : bool = true
+
+const Bridges = preload("res://addons/openstreetmap/bridges.gd")
 
 func _ready():
 	if ground:
@@ -9,6 +12,16 @@ func _ready():
 		$Ground.shape = WorldBoundaryShape3D.new()
 
 func update_data(data):
+	if bridges:
+		if !has_node("Bridges"):
+			var node = CollisionShape3D.new()
+			node.name = "Bridges"
+			add_child(node)
+		var deck_faces = Bridges.collision_faces(data.road_network)
+		$Bridges.shape = null
+		if !deck_faces.is_empty():
+			$Bridges.shape = ConcavePolygonShape3D.new()
+			$Bridges.shape.set_faces(deck_faces)
 	if walls:
 		var faces = PackedVector3Array()
 		for b in data.buildings:

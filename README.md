@@ -43,6 +43,14 @@ Roads show their real lanes, with center lines, lane lines, turn arrows, bike la
 - `parking.gd` collects open parking lots, and single spaces where OSM has `amenity=parking_space`. Lots without mapped spaces get assumed ones along their aisles. `roads.tscn` draws all of it.
 - `roads_poly.tscn` is a simpler choice that draws one flat strip per way in a material of your own.
 
+### Bridges
+Bridges rise to their mapped `height`, or to 5.8 meters for every `layer`. They always leave room above the roads, railways and paths below, which is the mapped `maxheight` or 5 meters for vehicles and 3 meters for people. Short bridges over water stay low. Ramps climb at 6%, continue on the connected roads when a bridge is too short, and get up to 15% steep where there's no room.
+
+- `elevation.gd` works out the heights when a tile is converted. A tile with bridges also downloads the neighbors that they lead to, because all of them have to agree about the height at their borders.
+- `bridges.tscn` draws decks, railings and piers. Add it to the `map_objects` next to `roads.tscn`.
+- `collider.tscn` makes the decks solid. Turn off `bridges` if you don't need that.
+- `height_at` on a map returns the height of the road at a position, and that's how the demos put you on top of a bridge.
+
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
 
 ## Grass and water
@@ -50,7 +58,8 @@ Lanes use typical widths, scaled like the rest of the map. Traffic drives on the
 
 ## Known limits
 - Seas aren't drawn, and neither is a tile in the middle of a lake that no shoreline passes through. Streams mapped as a single line aren't drawn either.
-- Roads are flat, so bridges are drawn just above the road they cross and tunnels aren't drawn.
+- The ground is flat, and tunnels and railways aren't drawn.
+- Ramps on roads next to a bridge end at the border of their tile, so some of them are steeper than usual or leave less space below.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and get a single level.
 - Traffic light poles and signs stand where the curb is estimated to be, and nothing collides with them.

@@ -9,6 +9,8 @@ var reference_position = Vector2(0, 0)
 var x = null
 var y = null
 var event_timestamp = 0
+# The car or person moves up when a new location turns out to be on a bridge
+var is_landing = false
 
 const START_LATITUDE = 48.74034
 const START_LONGITUDE = 9.101
@@ -36,3 +38,16 @@ func teleport(lat : float, lon : float):
 		y = default_pos.y
 		map.reference_position = Vector2(x, y) # reference_position?
 		map.set_center(Vector2(0, 0))
+		is_landing = true
+
+func _physics_process(_delta):
+	if !is_landing or map == null:
+		return
+	for body in [ get_node_or_null("Car"), get_node_or_null("Player") ]:
+		if body != null:
+			var height = map.height_at(Vector2(body.position.x, body.position.z))
+			if height == null:
+				return
+			if height > 0:
+				body.position.y = height+0.3
+	is_landing = false

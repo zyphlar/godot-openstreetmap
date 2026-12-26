@@ -1,0 +1,132 @@
+extends MeshInstance3D
+
+# Draws the decks, walls, railings and piers below raised roads, and also builds their collision faces
+
+const Network = preload("res://addons/openstreetmap/road_network.gd")
+
+@export var material : Material
+
+# The zero alpha tells the road shader to draw plain concrete
+const DECK_COLOR = Color(0.58, 0.57, 0.54, 0.0)
+const RAILING_COLOR = Color(0.7, 0.69, 0.66, 0.0)
+
+# These are in meters
+const RAILING_HEIGHT = 0.95
+const RAILING_WIDTH = 0.22
+# Lower edges stay open so that people can step off
+const OPEN_HEIGHT = 0.5
+# Keeps the top of the deck below the road surface
+const SINK = 0.02
+
+func update_data(data):
+	var surface = SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var network = data.road_network
+	for deck in all_decks(network):
+		add_deck(surface, deck, network.scale)
+	for pier in network.piers:
+		add_pier(surface, pier, network.scale)
+	mesh = surface.commit()
+	if mesh != null and mesh.get_surface_count() > 0:
+		mesh.surface_set_material(0, material)
+
+# Junctions become fans of triangles around their center, with a wall along every corner
+static func all_decks(network) -> Array:
+	var decks = network.decks.duplicate()
+	for junction in network.junctions:
+		if !junction.is_raised:
+			continue
+		for i in range(junction.sides.size()):
+			var side = junction.sides[i]
+			for j in range(side.points.size()):
+				var is_mouth = j == side.points.size()-1
+				var next = junction.sides[(i+1)%junction.sides.size()] if is_mouth else side
+				var k = 0 if is_mouth else j+1
+				decks.append({
+					points = PackedVector2Array([ junction.center, side.points[j], junction.center, next.points[k] ]), center_height = junction.center_height,
+					heights = PackedFloat32Array([ side.heights[j], next.heights[k] ]), walls = [ false, !is_mouth and side.walls[j] ], is_bridge = junction.is_bridge,
+				})
+	return decks
+
+# Returns the corners of a deck in the order start left, start right, end left and end right
+static func corners(deck, offset: float) -> Array:
+	var result = [ ]
+	for i in range(4):
+		var height = deck.center_height if deck.has("center_height") and i%2 == 0 else deck.heights[i/2]
+		result.append(Vector3(deck.points[i].x, height+offset, deck.points[i].y))
+	return result
+
+static func add_quad(surface, a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, normal: Vector3):
+	var is_flipped = (b-a).cross(c-a).dot(normal) > 0
+	surface.set_color(color)
+	surface.set_normal(normal)
+	for p in [ a, c, b, a, d, c ] if is_flipped else [ a, b, c, a, c, d ]:
+		surface.add_vertex(p)
+
+# Returns how far down a wall reaches from a deck, which is to the ground near its ends
+static func wall_bottom(height: float, is_bridge: bool, scale: float) -> float:
+	return 0.0 if !is_bridge or height < Network.WALL_HEIGHT*scale else height-Network.DECK_THICKNESS*scale
+
+static func add_deck(surface, deck, scale: float):
+	var top = corners(deck, -SINK*scale)
+	add_quad(surface, top[0], top[1], top[3], top[2], DECK_COLOR, Vector3.UP)
+	if deck.is_bridge and max(deck.heights[0], deck.heights[1]) > Network.WALL_HEIGHT*scale:
+		var below = corners(deck, -Network.DECK_THICKNESS*scale)
+		add_quad(surface, below[0], below[1], below[3], below[2], DECK_COLOR, Vector3.DOWN)
+	for side in range(2):
+		if !deck.walls[side]:
+			continue
+		var from = top[side]
+		var to = top[side+2]
+		var outside = Vector3(to.z-from.z, 0, from.x-to.x).normalized()
+		if outside.dot(top[side]-top[1-side]) < 0:
+			outside = -outside
+		var foot = min(wall_bottom(deck.heights[0], deck.is_bridge, scale), wall_bottom(deck.heights[1], deck.is_bridge, scale))
+		var from_foot = Vector3(from.x, wall_bottom(deck.heights[0], deck.is_bridge, scale) if foot > 0 else 0.0, from.z)
+		var to_foot = Vector3(to.x, wall_bottom(deck.heights[1], deck.is_bridge, scale) if foot > 0 else 0.0, to.z)
+		add_quad(surface, from, to, to_foot, from_foot, DECK_COLOR, outside)
+		if min(deck.heights[0], deck.heights[1]) > OPEN_HEIGHT*scale:
+			var up = Vector3(0, (RAILING_HEIGHT+SINK)*scale, 0)
+			var inside = -RAILING_WIDTH*scale*outside
+			add_quad(surface, from, to, to+up, from+up, RAILING_COLOR, outside)
+			add_quad(surface, from+inside, to+inside, to+inside+up, from+inside+up, RAILING_COLOR, -outside)
+			add_quad(surface, from+up, to+up, to+inside+up, from+inside+up, RAILING_COLOR, Vector3.UP)
+
+static func add_pier(surface, pier, scale: float):
+	var along = 0.5*Network.PIER_SIZE*scale*Vector3(pier.direction.x, 0, pier.direction.y)
+	var across = 0.5*pier.width*Vector3(-pier.direction.y, 0, pier.direction.x)
+	var center = Vector3(pier.position.x, 0, pier.position.y)
+	var up = Vector3(0, pier.height, 0)
+	for axes in [ [ along, across ], [ across, along ] ]:
+		for side in [ -1, 1 ]:
+			var a = center+side*axes[0]-axes[1]
+			var b = center+side*axes[0]+axes[1]
+			add_quad(surface, a, b, b+up, a+up, DECK_COLOR, side*axes[0].normalized())
+
+# Returns triangles that vehicles and people drive on and bump into
+static func collision_faces(network) -> PackedVector3Array:
+	var faces = PackedVector3Array()
+	var scale = network.scale
+	for deck in all_decks(network):
+		var top = corners(deck, 0.0)
+		_add_faces(faces, [ top[0], top[1], top[3], top[2] ])
+		for side in range(2):
+			if deck.walls[side] and min(deck.heights[0], deck.heights[1]) > OPEN_HEIGHT*scale:
+				var foot = Vector3(0, -0.5*scale if deck.is_bridge and min(deck.heights[0], deck.heights[1]) > Network.WALL_HEIGHT*scale else -INF, 0)
+				var up = Vector3(0, RAILING_HEIGHT*scale, 0)
+				var a = top[side]
+				var b = top[side+2]
+				var a_foot = Vector3(a.x, max(0.0, a.y+foot.y), a.z)
+				var b_foot = Vector3(b.x, max(0.0, b.y+foot.y), b.z)
+				_add_faces(faces, [ a_foot, b_foot, b+up, a+up ])
+	for pier in network.piers:
+		var across = 0.5*pier.width*Vector3(-pier.direction.y, 0, pier.direction.x)
+		var center = Vector3(pier.position.x, 0, pier.position.y)
+		var up = Vector3(0, pier.height, 0)
+		_add_faces(faces, [ center-across, center+across, center+across+up, center-across+up ])
+	return faces
+
+# Both directions are solid
+static func _add_faces(faces, quad):
+	for i in [ 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 ]:
+		faces.append(quad[i])

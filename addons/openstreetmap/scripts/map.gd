@@ -1,5 +1,7 @@
 extends Node3D
 
+const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+
 @export var tile_model: String = "res://addons/openstreetmap/tile3d.tscn"
 @export_range(0,4) var size : int = 1
 @export var map_objects: Array = []
@@ -71,6 +73,24 @@ func set_center(p):
 			tile.show()
 	for t in tiles:
 		t.set_center(p-Vector2(t.position.x, t.position.z))
+
+# Returns the height of the top road at a position in the scene, or null while its tile still loads
+func height_at(p: Vector2):
+	var place = (reference_position+p/osm.TILE_SIZE).floor()
+	var height = 0.0
+	var is_loaded = false
+	for t in tiles:
+		if !t.is_visible() or !t.data.has("road_network"):
+			continue
+		is_loaded = is_loaded or (t.x == int(place.x) and t.y == int(place.y))
+		var local = p-Vector2(t.position.x, t.position.z)
+		for deck in Bridges.all_decks(t.data.road_network):
+			var corners = Bridges.corners(deck, 0.0)
+			for triangle in [ [ 0, 1, 3 ], [ 0, 3, 2 ] ]:
+				var hit = Geometry3D.ray_intersects_triangle(Vector3(local.x, 1000, local.y), Vector3.DOWN, corners[triangle[0]], corners[triangle[1]], corners[triangle[2]])
+				if hit != null:
+					height = max(height, hit.y)
+	return height if is_loaded else null
 
 var ground_texture_queue = []
 

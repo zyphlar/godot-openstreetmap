@@ -52,6 +52,8 @@ var colors : PackedColorArray
 var uvs : PackedVector2Array
 var scale_factor = 1.0
 var height = 0.0
+# Set this to a raised piece, and everything that gets added follows its slope
+var slope_piece = null
 
 func update_data(data):
 	var network = data.road_network
@@ -79,6 +81,7 @@ func update_data(data):
 		for i in range(0, indexes.size(), 3):
 			add_triangle(area.points[indexes[i]], area.points[indexes[i+1]], area.points[indexes[i+2]], SURFACES[area.surface])
 	for piece in network.pieces:
+		slope_piece = piece if piece.is_raised else null
 		add_piece(piece)
 		if draw_markings and piece.level != Network.PATH:
 			height = base_height+MARKING_LAYER+piece.layer*BRIDGE_LAYER
@@ -86,6 +89,7 @@ func update_data(data):
 		elif draw_markings and is_bike_path(piece):
 			height = base_height+PATH_MARKING_LAYER+piece.layer*BRIDGE_LAYER
 			add_bike_path_markings(piece, YELLOW if network.yellow_center else WHITE)
+	slope_piece = null
 	for junction in network.junctions:
 		add_junction(junction)
 	mesh = null
@@ -104,21 +108,37 @@ func update_data(data):
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
 	mesh.surface_set_material(0, material)
 
-func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vector2.ZERO, uv_b = Vector2.ZERO, uv_c = Vector2.ZERO):
-	vertices.append(Vector3(a.x, height, a.y))
+# Pass raises for the height of every corner above the ground when it isn't that of the slope piece
+func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vector2.ZERO, uv_b = Vector2.ZERO, uv_c = Vector2.ZERO, raises = Vector3.ZERO):
+	if slope_piece != null and raises == Vector3.ZERO:
+		raises = Vector3(slope_height(a), slope_height(b), slope_height(c))
+	vertices.append(Vector3(a.x, height+raises.x, a.y))
 	uvs.append(uv_a)
 	if (b-a).cross(c-a) > 0:
-		vertices.append(Vector3(b.x, height, b.y))
-		vertices.append(Vector3(c.x, height, c.y))
+		vertices.append(Vector3(b.x, height+raises.y, b.y))
+		vertices.append(Vector3(c.x, height+raises.z, c.y))
 		uvs.append(uv_b)
 		uvs.append(uv_c)
 	else:
-		vertices.append(Vector3(c.x, height, c.y))
-		vertices.append(Vector3(b.x, height, b.y))
+		vertices.append(Vector3(c.x, height+raises.z, c.y))
+		vertices.append(Vector3(b.x, height+raises.y, b.y))
 		uvs.append(uv_c)
 		uvs.append(uv_b)
 	for i in range(3):
 		colors.append(color)
+
+func slope_height(p: Vector2) -> float:
+	var nearest = INF
+	var result = 0.0
+	for i in range(slope_piece.positions.size()-1):
+		var a = slope_piece.positions[i]
+		var along = slope_piece.positions[i+1]-a
+		var t = clamp((p-a).dot(along)/along.length_squared(), 0.0, 1.0)
+		var distance = p.distance_squared_to(a+t*along)
+		if distance < nearest:
+			nearest = distance
+			result = lerp(slope_piece.heights[i], slope_piece.heights[i+1], t)
+	return result
 
 func add_line(a: Vector2, b: Vector2, width: float, color: Color):
 	var side = 0.5*width*(b-a).normalized().orthogonal()
@@ -151,8 +171,10 @@ func add_strip(piece, from: float, to: float, left: int, left_extra: float, righ
 		var u0 = lerp(s[i], s[i+1], t0)/scale_factor
 		var u1 = lerp(s[i], s[i+1], t1)/scale_factor
 		var v = (r0-l0)/scale_factor
-		add_triangle(p0+n0*l0, p0+n0*r0, p1+n1*r1, color, Vector2(u0, 0), Vector2(u0, v), Vector2(u1, v))
-		add_triangle(p0+n0*l0, p1+n1*r1, p1+n1*l1, color, Vector2(u0, 0), Vector2(u1, v), Vector2(u1, 0))
+		var h0 = lerp(piece.heights[i], piece.heights[i+1], t0)
+		var h1 = lerp(piece.heights[i], piece.heights[i+1], t1)
+		add_triangle(p0+n0*l0, p0+n0*r0, p1+n1*r1, color, Vector2(u0, 0), Vector2(u0, v), Vector2(u1, v), Vector3(h0, h0, h1))
+		add_triangle(p0+n0*l0, p1+n1*r1, p1+n1*l1, color, Vector2(u0, 0), Vector2(u1, v), Vector2(u1, 0), Vector3(h0, h1, h1))
 
 func add_piece(piece):
 	# Tucks both ends under the junctions so that no ground shows through the seams
@@ -210,12 +232,15 @@ func add_junction(junction):
 		height = bridge+(CURB_LAYER if corner.curb else SIDEWALK_LAYER)
 		for i in range(corner.inner.size()-1):
 			var color = CURB if corner.curb else SIDEWALK
-			add_triangle(corner.inner[i], corner.outer[i], corner.outer[i+1], color, Vector2(i, 0), Vector2(i, 1.8), Vector2(i+1, 1.8))
-			add_triangle(corner.inner[i], corner.outer[i+1], corner.inner[i+1], color, Vector2(i, 0), Vector2(i+1, 1.8), Vector2(i+1, 0))
+			var h0 = corner.heights[i] if junction.is_raised else 0.0
+			var h1 = corner.heights[i+1] if junction.is_raised else 0.0
+			add_triangle(corner.inner[i], corner.outer[i], corner.outer[i+1], color, Vector2(i, 0), Vector2(i, 1.8), Vector2(i+1, 1.8), Vector3(h0, h0, h1))
+			add_triangle(corner.inner[i], corner.outer[i+1], corner.inner[i+1], color, Vector2(i, 0), Vector2(i+1, 1.8), Vector2(i+1, 0), Vector3(h0, h1, h1))
 	height = bridge+JUNCTION_LAYER
 	var count = junction.outline.size()
 	for i in range(count):
-		add_triangle(junction.center, junction.outline[i], junction.outline[(i+1)%count], SURFACES[junction.surface])
+		var raises = Vector3(junction.center_height, junction.heights[i], junction.heights[(i+1)%count]) if junction.is_raised else Vector3.ZERO
+		add_triangle(junction.center, junction.outline[i], junction.outline[(i+1)%count], SURFACES[junction.surface], Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, raises)
 
 # Returns the stretches of a piece where lane markings aren't interrupted by crossings
 func marked_ranges(piece, from: float, to: float) -> Array:

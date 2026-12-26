@@ -13,6 +13,7 @@
 [ext_resource type="PackedScene" uid="uid://bwn11q77t1244" path="res://openstreetmap_demos/demo_interface.tscn" id="12"]
 [ext_resource type="PackedScene" uid="uid://lecy11mwj2sp" path="res://openstreetmap_demos/locations.tscn" id="13"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/traffic_signs.tscn" id="20"]
+[ext_resource type="PackedScene" path="res://addons/openstreetmap/bridges.tscn" id="22"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_material"]
 sky_top_color = Color(0.0470588, 0.454902, 0.976471, 1)
@@ -46,7 +47,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
 environment = SubResource("2")
 
 [node name="Map" parent="." instance=ExtResource("3")]
-map_objects = [ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("10"), ExtResource("11"), ExtResource("20")]
+map_objects = [ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("10"), ExtResource("11"), ExtResource("20"), ExtResource("22")]
 
 [node name="Ground" type="Area3D" parent="."]
 

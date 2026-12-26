@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 21
+const TWM_VERSION = 22
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -77,6 +77,7 @@ var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/litera
 
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
+const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 
@@ -174,6 +175,10 @@ func is_twm_current(twm_file: String) -> bool:
 func read_map(in_file: String, x: int, y: int) -> Dictionary:
 	if last_map.get("file", "") == in_file and last_map.x == x and last_map.y == y:
 		return last_map
+	last_map = parse_map(in_file, x, y)
+	return last_map
+
+func parse_map(in_file: String, x: int, y: int) -> Dictionary:
 	var map = { file = in_file, x = x, y = y, nodes = { }, node_tags = { }, ways = { }, relations = [ ] }
 	var parser = XMLParser.new()
 	parser.open(in_file)
@@ -194,7 +199,8 @@ func read_map(in_file: String, x: int, y: int) -> Dictionary:
 			"way":
 				tags = { }
 				refs = [ ]
-				map.ways[parser.get_named_attribute_value("id")] = { refs = refs, tags = tags }
+				id = parser.get_named_attribute_value("id")
+				map.ways[id] = { id = id, refs = refs, tags = tags }
 			"relation":
 				tags = { }
 				members = [ ]
@@ -207,8 +213,15 @@ func read_map(in_file: String, x: int, y: int) -> Dictionary:
 			"tag":
 				tags[parser.get_named_attribute_value("k")] = parser.get_named_attribute_value("v")
 	map.relations = map.relations.filter(func(relation): return relation.tags.get("type", "") == "multipolygon")
-	last_map = map
 	return map
+
+func map_file(x: int, y: int) -> String:
+	return "user://tiles3d/osm/tile_"+str(ZOOM)+"_"+str(x)+"_"+str(y)+".osm"
+
+func map_url(x: int, y: int) -> String:
+	var corner = tile2pos(x, y)
+	var opposite = tile2pos(x+1, y+1)
+	return "https://api.openstreetmap.org/api/0.6/map?bbox="+str(corner.x)+","+str(opposite.y)+","+str(opposite.x)+","+str(corner.y)
 
 func area_file(id: String) -> String:
 	return "user://tiles3d/osm/area_"+id+".osm"
@@ -219,7 +232,42 @@ func missing_downloads(in_file: String, x: int, y: int) -> Array:
 	var downloads = [ ]
 	for id in Areas.incomplete_relations(map.relations, map.ways):
 		downloads.append({ url = "https://api.openstreetmap.org/api/0.6/relation/"+id+"/full", file = area_file(id) })
+	for tile in add_bridge_maps(map).missing:
+		downloads.append({ url = map_url(x+tile.x, y+tile.y), file = map_file(x+tile.x, y+tile.y) })
 	return downloads.filter(func(download): return !http.failed.has(download.url) and !is_valid(download.file))
+
+# Collects the ways and nodes of a tile and of the neighbors that its bridges need, and lists missing neighbors
+func add_bridge_maps(map: Dictionary) -> Dictionary:
+	if map.has("bridge_map") and map.bridge_map.missing.all(func(tile): return !FileAccess.file_exists(map_file(map.x+tile.x, map.y+tile.y))):
+		return map.bridge_map
+	var rect = Rect2(0, 0, TILE_SIZE, TILE_SIZE)
+	var scale = units_per_meter(map.y)
+	var result = { ways = map.ways.duplicate(), nodes = map.nodes.duplicate(), missing = [ ] }
+	var done = { }
+	var is_growing = true
+	while is_growing:
+		is_growing = false
+		for tile in Elevation.neighbors_with_bridges(result.ways, result.nodes, rect, scale):
+			if done.has(tile):
+				continue
+			done[tile] = true
+			var file = map_file(map.x+tile.x, map.y+tile.y)
+			if !is_valid(file):
+				result.missing.append(tile)
+				continue
+			var neighbor = parse_map(file, map.x, map.y)
+			for way in neighbor.ways.values():
+				# Only helps to get junctions right, and the neighbor draws it
+				way.is_foreign = true
+			result.ways.merge(neighbor.ways)
+			result.nodes.merge(neighbor.nodes)
+			is_growing = true
+	map.bridge_map = result
+	return result
+
+# Tiles have the same size everywhere, and that makes a meter grow with latitude
+func units_per_meter(y: int) -> float:
+	return 1.0/cos(deg_to_rad(tile2pos(0, y+0.5).y))
 
 # Returns the outer and inner rings of a downloaded relation in units from the corner of a tile
 func area_rings(id: String, x: int, y: int) -> Dictionary:
@@ -276,9 +324,9 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 		elif tags.get("amenity", "") == "fountain":
 			add_item(fountains, pos, 0.5)
 	var position = tile2pos(x+0.5, y+0.5)
-	# Tiles have the same size everywhere, and that makes a meter grow with latitude
-	var units_per_meter = 1.0/cos(deg_to_rad(position.y))
-	var is_complete = true
+	var scale = units_per_meter(y)
+	var bridge_map = add_bridge_maps(map)
+	var is_complete = bridge_map.missing.is_empty()
 	var rings = { }
 	for id in Areas.incomplete_relations(map.relations, map.ways):
 		if is_valid(area_file(id)):
@@ -289,11 +337,11 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	out.store_16(TWM_ID)
 	out.store_8(TWM_VERSION)
 	out.store_8(int(literal_buildings))
-	out.store_var(BuildingParts.build(map.ways, map.relations, nodes, rect, units_per_meter, literal_buildings, part_color))
+	out.store_var(BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, part_color))
 	out.store_var(Areas.build(map.ways, map.relations, nodes, rect, rings))
-	var roads = map.ways.values().filter(func(way): return way.tags.has("highway"))
-	var network = RoadNetwork.build(roads, nodes, map.node_tags, rect, units_per_meter, drives_on_left(position.x, position.y))
-	network.merge(Parking.build(map.ways, map.relations, nodes, rect, units_per_meter))
+	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
+	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), Elevation.build(bridge_map.ways, bridge_map.nodes, TILE_SIZE, scale))
+	network.merge(Parking.build(map.ways, map.relations, nodes, rect, scale))
 	# Center lines are yellow in the Americas and white almost everywhere else
 	network.yellow_center = position.x < -30
 	out.store_var(network)
