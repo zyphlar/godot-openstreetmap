@@ -73,6 +73,7 @@ const MATERIAL_KEYS = {
 }
 
 # Turn this off in the project settings to guess heights and roofs instead of using one level and a flat roof
+var map_server : String = ProjectSettings.get_setting("openstreetmap/map_server", "")
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
 
 const Areas = preload("res://addons/openstreetmap/areas.gd")
@@ -100,10 +101,6 @@ const LEFT_DRIVING_REGIONS = [
 	[ 11.5, -35, 41, -17.5 ], [ 22, -17.5, 41, -13 ], [ 30.8, -13, 41, -1 ], [ 34, -5, 42, 4.5 ], [ 29.8, -1, 35, 4 ],
 	[ -78.5, 17.6, -76, 18.6 ], [ -79.5, 23.5, -72.7, 27.3 ], [ -62, 10, -60.5, 11.4 ], [ -61, 1, -54, 8.6 ],
 ]
-
-func _ready():
-	print(TILE_SIZE)
-	pass
 
 func pos2tile(lon, lat):
 	var n = 1 << ZOOM
@@ -306,10 +303,12 @@ func clear_storage():
 	if OS.has_feature("web"):
 		JavaScriptBridge.force_fs_sync()
 
+# The project setting names a map server, and the server folder of this repository has one to run yourself
 func map_url(x: int, y: int) -> String:
-	var corner = tile2pos(x, y)
-	var opposite = tile2pos(x+1, y+1)
-	return "https://api.openstreetmap.org/api/0.6/map?bbox="+str(corner.x)+","+str(opposite.y)+","+str(opposite.x)+","+str(corner.y)
+	return map_server.path_join("%d/%d/%d.osm.gz" % [ ZOOM, x, y ])
+
+func area_url(id: String) -> String:
+	return map_server.path_join("area/%s.osm.gz" % id)
 
 func area_file(id: String) -> String:
 	return "user://tiles3d/osm/area_"+id+".osm"
@@ -319,7 +318,7 @@ func missing_downloads(in_file: String, x: int, y: int) -> Array:
 	var map = read_map(in_file, x, y)
 	var downloads = [ ]
 	for id in Areas.incomplete_relations(map.relations, map.ways):
-		downloads.append({ url = "https://api.openstreetmap.org/api/0.6/relation/"+id+"/full", file = area_file(id) })
+		downloads.append({ url = area_url(id), file = area_file(id) })
 	return downloads.filter(func(download): return !is_valid(download.file))
 
 # Collects the ways and nodes of a tile and of the neighbors that share its bridges

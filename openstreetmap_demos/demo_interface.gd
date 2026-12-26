@@ -23,10 +23,8 @@ func get_loading_text() -> String:
 	var missing = 0 if map == null else map.count_missing_tiles()
 	if missing == 0:
 		return ""
-	if http.queue.is_empty():
-		return "Part of the map couldn't be downloaded"
 	if http.is_waiting():
-		return "OpenStreetMap is busy, trying again soon"
+		return "The map server is busy, trying again soon"
 	return "Loading map, %d of %d" % [ (2*map.size+1)*(2*map.size+1)-missing, (2*map.size+1)*(2*map.size+1) ]
 
 # Only browser pages need the button, and iPhones don't let pages fill the screen

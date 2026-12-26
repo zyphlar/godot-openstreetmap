@@ -6,6 +6,7 @@ var downloading = false
 var failed = { }
 # The server limits how much one address may download, and this many tries get past that
 const MAX_TRIES = 5
+const HEADERS = [ "User-Agent: godot-openstreetmap" ]
 const FIRST_WAIT = 4.0
 const MAX_WAIT = 60.0
 var resume_time = 0
@@ -32,7 +33,8 @@ func process_queue():
 		while !queue.is_empty():
 			var request = queue.front()
 			set_download_file("user://http_download")
-			if request(request.url) == RESULT_SUCCESS:
+			# Browsers set their own name
+			if request(request.url, [ ] if OS.has_feature("web") else HEADERS) == OK:
 				downloading = true
 				print("Downloading "+request.file+" from "+request.url)
 				break
@@ -41,10 +43,10 @@ func process_queue():
 				queue.pop_front()
 
 # The method also gets called when an optional download fails
-func download(url, file, object, method, args, is_optional = false):
+func download(url: String, file, object, method, args, is_optional = false):
 	var found = false
 	for e in queue:
-		if e.url == url && e.file == file:
+		if e.file == file:
 			e.actions.append( { object=object, method = method, args = args } )
 			found = true
 	if !found:
@@ -71,21 +73,38 @@ func _on_HTTPRequest_completed(result, response_code, headers, body):
 	if queue.is_empty():
 		return
 	var request = queue.front()
+	var is_downloaded = result == RESULT_SUCCESS and response_code == 200 and save(request.file)
 	request.tries += 1
-	if (result != RESULT_SUCCESS or response_code == 429 or response_code >= 500) and request.tries < MAX_TRIES:
+	if !is_downloaded and (request.tries < MAX_TRIES or !request.is_optional):
+		# Maps that are needed stay in the queue, and the others get their turn first
 		var wait = get_wait(headers, request.tries)
-		print("Trying "+request.url+" again in "+str(wait)+" s (result "+str(result)+", HTTP status "+str(response_code)+")")
+		print("Trying "+request.file+" again in "+str(wait)+" s (result "+str(result)+", HTTP status "+str(response_code)+")")
+		if request.tries >= MAX_TRIES:
+			queue.push_back(queue.pop_front())
 		resume_time = Time.get_ticks_msec()+int(1000*wait)
 		process_queue()
 		return
-	if result == RESULT_SUCCESS and response_code == 200:
-		DirAccess.rename_absolute("user://http_download", request.file)
-		print("Downloaded "+request.url)
+	if is_downloaded:
+		print("Downloaded "+request.file)
 	else:
-		failed[request.url] = true
-		print("HTTP request for "+request.url+" failed (result "+str(result)+", HTTP status "+str(response_code)+")")
+		failed[request.file] = true
+		print("HTTP request for "+request.file+" failed (result "+str(result)+", HTTP status "+str(response_code)+")")
 	queue.pop_front()
-	if (result == RESULT_SUCCESS and response_code == 200) or request.is_optional:
-		for a in request.actions:
-			a.object.callv(a.method, a.args)
+	for a in request.actions:
+		a.object.callv(a.method, a.args)
 	process_queue()
+
+# Unpacks a finished download, and returns false for pages and incomplete answers that aren't map data
+func save(file: String) -> bool:
+	var data = FileAccess.get_file_as_bytes("user://http_download")
+	if data.size() > 2 and data[0] == 0x1f and data[1] == 0x8b:
+		data = data.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	var start = data.slice(0, 300).get_string_from_utf8()
+	var end = data.slice(max(0, data.size()-600)).get_string_from_utf8()
+	if !start.contains("<osm") or !end.contains("</osm>"):
+		return false
+	var output = FileAccess.open(file, FileAccess.WRITE)
+	if output == null:
+		return false
+	output.store_buffer(data)
+	return true

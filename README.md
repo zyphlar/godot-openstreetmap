@@ -4,7 +4,7 @@
 Rendering 3d scenes from openstreetmap data...
 
 ## Running
-Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles are downloaded from the OpenStreetMap API and cached under `user://tiles3d`. OpenStreetMap limits how much one address may download, and the demos wait and try again when that happens. The menu shows how much space that takes and can clear it. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
+Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles come from a map server and are cached under `user://tiles3d`. The demos wait and try again when the server is busy. The menu shows how much space that takes and can clear it. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
 
 - **Simple demo**: map view, arrow keys to move, drag to rotate, wheel to zoom
 - **Vehicle demo**: arrow keys to drive, space to brake
@@ -15,6 +15,13 @@ Phones get a stick and buttons on the screen, a Location button that opens the c
 A compass at the top shows where the camera looks, and the vehicle and third person demos show your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both.
 
 Type a latitude and longitude at the top right and press Enter to go anywhere. In the vehicle demo this also puts a flipped car back on its wheels. Central Moscow (55.75, 37.6) has plenty of colored buildings.
+
+## Map server
+The game never downloads from OpenStreetMap itself. The `openstreetmap/map_server` project setting names a server that does it once for everyone, and [server](server/README.md) has the one that the demos use, with limits for disk space and requests. Run your own for anything that many people play, or to work on the plugin without the internet:
+
+```sh
+python3 server/map_server.py
+```
 
 ## Building colors
 Buildings use the `building:colour` and `roof:colour` tags from OSM, and fall back to a typical color for `building:material` and `roof:material`. Those materials also have a look of their own, with bricks, stone blocks, wood siding, metal ribs, glass panes, concrete panels, plaster, tiles or plants. Add more to `MATERIALS` in `global/osm.gd`. Buildings without any of those tags get neutral walls and roofs. Change `default_color` on a roof material to pick another roof color.

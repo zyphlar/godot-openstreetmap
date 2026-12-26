@@ -91,7 +91,7 @@ static func run_job(job):
 			return
 		is_complete = osm.gen_twm(job.osm_file_name, job.twm_file_name, job.x, job.y)
 	elif !is_current:
-		job.downloads = osm.missing_downloads(job.osm_file_name, job.osm_x, job.osm_y).filter(func(download): return !job.failed.has(download.url))
+		job.downloads = osm.missing_downloads(job.osm_file_name, job.osm_x, job.osm_y).filter(func(download): return !job.failed.has(download.file))
 		if !job.downloads.is_empty():
 			return
 		is_complete = osm.gen_twm(job.osm_file_name, job.twm_file_name, job.x, job.y)
