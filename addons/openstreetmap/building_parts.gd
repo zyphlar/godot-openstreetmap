@@ -9,11 +9,13 @@ const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd"
 # Untagged small buildings get this roof slope
 const HOUSE_SLOPE = 0.45
 const HOUSE_LEVELS = 4
+# Towers get extended down to the roof below them when the gap is smaller than this many meters
+const MAX_GAP = 6.0
 # These roof materials don't look right with tiles
 const SMOOTH_MATERIALS = [ "metal", "copper", "glass", "concrete", "tar_paper", "plants", "grass", "stone", "marble", "gravel", "plastic", "asphalt" ]
 
-# The color callable takes tags and either building or roof
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, get_color: Callable) -> Array:
+# Literal buildings only use mapped heights and roof shapes, and the color callable takes tags and either building or roof
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, get_color: Callable) -> Array:
 	var outlines = [ ]
 	var parts = [ ]
 	_collect(ways, relations, nodes, scale, outlines, parts)
@@ -29,14 +31,79 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 	for outline in outlines:
 		if outline.parts.is_empty():
 			if tile.has_point(outline.center):
-				_add(result, outline.outer, outline.holes, outline.tags, { }, true, scale, get_color)
-		else:
-			_add_remainder(result, outline, tile, scale, get_color)
+				_add(result, outline.outer, outline.holes, outline.tags, { }, true, scale, literal, get_color)
+		elif _has_ground_parts(outline, literal):
+			_add_remainder(result, outline, tile, scale, literal, get_color)
+		elif tile.has_point(outline.center):
+			_add(result, outline.outer, outline.holes, _tags_below_parts(outline, literal), { }, true, scale, literal, get_color)
 	for part in parts:
 		# Every tile adds the parts that it holds the center of, even when the building spans several tiles
 		if tile.has_point(part.center):
-			_add(result, part.outer, part.holes, part.tags, part.building.tags if part.building != null else { }, false, scale, get_color)
+			_add(result, part.outer, part.holes, part.tags, part.building.tags if part.building != null else { }, false, scale, literal, get_color)
+			if part.building != null and part.tags.has("building:min_level") and !part.tags.has("min_height"):
+				_close_gap(result[-1], part, scale, literal, get_color)
 	return result
+
+# Heights of a part or outline when its roof shape doesn't matter
+static func _plain_heights(tags, building_tags, literal) -> Dictionary:
+	return Heights.resolve(tags, building_tags, "flat", 10.0, 0.0, 0 if literal else 3)
+
+static func _has_ground_parts(outline, literal) -> bool:
+	return outline.parts.any(func(part): return _plain_heights(part.tags, outline.tags, literal).bottom < 0.5)
+
+static func _highest_part(outline, literal) -> float:
+	return outline.parts.map(func(part): return _plain_heights(part.tags, outline.tags, literal).eave).max()
+
+# Mappers may give a building the height of its highest part, and then its own height is where the raised parts start
+static func _tags_below_parts(outline, literal) -> Dictionary:
+	if Heights.has_height(outline.tags, { }) and _plain_heights(outline.tags, { }, literal).eave < _highest_part(outline, literal)-0.1:
+		return outline.tags
+	var tags = outline.tags.duplicate()
+	for key in [ "building:levels", "building:height", "est_height" ]:
+		tags.erase(key)
+	tags.height = str(outline.parts.map(func(part): return _plain_heights(part.tags, outline.tags, literal).bottom).min())
+	return tags
+
+# Extends a tower down to the roof it stands on, because levels only tell roughly where that is
+static func _close_gap(tower, part, scale, literal, get_color):
+	var building = part.building
+	var below = [ ]
+	if _has_ground_parts(building, literal):
+		_add_remainder(below, building, building.bounds.grow(1.0), scale, literal, get_color)
+	else:
+		_add(below, building.outer, building.holes, _tags_below_parts(building, literal), { }, true, scale, literal, get_color)
+	for other in building.parts:
+		if other != part and other.bounds.intersects(part.bounds):
+			_add(below, other.outer, other.holes, other.tags, building.tags, false, scale, literal, get_color)
+	var lowest = tower.bottom
+	for p in tower.points:
+		var support = -1.0
+		for candidate in below:
+			var height = _roof_height(candidate.roof_vertices, p)
+			if height <= tower.bottom:
+				support = max(support, height)
+		if support >= 0:
+			lowest = min(lowest, support)
+	var gap = tower.bottom-lowest
+	if gap > 0 and gap < MAX_GAP*scale:
+		tower.rows += gap/(Heights.LEVEL_HEIGHT*scale)
+		tower.bottom = lowest
+
+# Returns the height of a roof above a point, or a negative number outside of it
+static func _roof_height(vertices: PackedVector3Array, point: Vector2) -> float:
+	var highest = -1.0
+	for i in range(0, vertices.size(), 3):
+		var a = Vector2(vertices[i].x, vertices[i].z)
+		var b = Vector2(vertices[i+1].x, vertices[i+1].z)-a
+		var c = Vector2(vertices[i+2].x, vertices[i+2].z)-a
+		var area = b.cross(c)
+		if abs(area) < 0.0001:
+			continue
+		var u = (point-a).cross(c)/area
+		var v = b.cross(point-a)/area
+		if u > -0.001 and v > -0.001 and u+v < 1.001:
+			highest = max(highest, vertices[i].y+u*(vertices[i+1].y-vertices[i].y)+v*(vertices[i+2].y-vertices[i].y))
+	return highest
 
 static func _is_tagged(tags: Dictionary, key: String) -> bool:
 	return tags.get(key, "no") != "no" and tags.get("location", "") != "underground"
@@ -141,7 +208,7 @@ static func _overlap(part, outline) -> float:
 	return area
 
 # Fills what the parts of a building leave open, as mappers often add parts to only some of it
-static func _add_remainder(result, outline, tile, scale, get_color):
+static func _add_remainder(result, outline, tile, scale, literal, get_color):
 	var corners = PackedVector2Array([ tile.position, Vector2(tile.position.x, tile.end.y), tile.end, Vector2(tile.end.x, tile.position.y) ])
 	var polygons = Geometry2D.intersect_polygons(outline.outer, corners)
 	var total = 0.0
@@ -150,7 +217,7 @@ static func _add_remainder(result, outline, tile, scale, get_color):
 	var lowest = INF
 	var cutters = outline.holes.duplicate()
 	for part in outline.parts:
-		var heights = Heights.resolve(part.tags, outline.tags, "flat", 10.0, 0.0, 3)
+		var heights = _plain_heights(part.tags, outline.tags, literal)
 		if heights.bottom < 0.5:
 			cutters.append_array(Geometry2D.offset_polygon(part.outer, 0.05))
 			lowest = min(lowest, heights.eave)
@@ -178,28 +245,31 @@ static func _add_remainder(result, outline, tile, scale, get_color):
 	var tags = outline.tags.duplicate()
 	for key in [ "roof:shape", "building:roof:shape", "roof:height", "roof:levels", "min_height", "building:min_level" ]:
 		tags.erase(key)
-	if lowest < INF:
-		# The height of a building is that of its highest part
-		tags.erase("building:levels")
-		tags.height = str(lowest)
+	# The height of a building may be that of its highest part, and that says nothing about the rest of it
+	var is_mapped = Heights.has_height(tags, { }) and _plain_heights(tags, { }, literal).eave < _highest_part(outline, literal)-0.1
+	if !(literal and is_mapped):
+		for key in [ "building:levels", "height", "building:height", "est_height" ]:
+			tags.erase(key)
+		if !literal:
+			tags.height = str(lowest)
 	for piece in pieces:
 		if Geometry.polygon_area(piece) > 0:
 			piece.reverse()
-		_add(result, piece, [ ], tags, { }, false, scale, get_color)
+		_add(result, piece, [ ], tags, { }, false, scale, literal, get_color)
 
-static func _add(result, outer, holes, own_tags, building_tags, is_whole, scale, get_color):
+static func _add(result, outer, holes, own_tags, building_tags, is_whole, scale, literal, get_color):
 	var tags = own_tags.merged(building_tags)
 	var area = abs(Geometry.polygon_area(outer))
 	var size = _narrow_size(outer)
-	var default_levels = max(1, int(0.75*sqrt(sqrt(area*scale*scale))))
+	var default_levels = 0 if literal else max(1, int(0.75*sqrt(sqrt(area*scale*scale))))
 	var shape = tags.get("roof:shape", tags.get("building:roof:shape", ""))
 	var slope = 0.0
-	if shape == "" and is_whole and holes.is_empty() and !(Heights.building_type(tags) in Heights.SINGLE_LEVEL):
+	if shape == "" and !literal and is_whole and holes.is_empty() and !(Heights.building_type(tags) in Heights.SINGLE_LEVEL):
 		var levels = tags.get("building:levels", "")
 		if (int(levels) if levels.is_valid_float() else default_levels) < HOUSE_LEVELS and !tags.has("height"):
 			shape = "hipped"
 			slope = HOUSE_SLOPE
-	if !Roofs.is_supported(shape) or (!holes.is_empty() and shape in [ "hipped", "pyramidal", "dome", "onion", "cone" ]):
+	if (literal and !Heights.has_height(own_tags, building_tags)) or !Roofs.is_supported(shape) or (!holes.is_empty() and shape in [ "hipped", "pyramidal", "dome", "onion", "cone" ]):
 		shape = "flat"
 	var ridge = Roofs.find_ridge(shape, outer, tags) if shape in Roofs.RIDGE_SHAPES else null
 	if shape in Roofs.RIDGE_SHAPES and ridge == null:

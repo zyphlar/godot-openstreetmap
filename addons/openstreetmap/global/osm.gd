@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 10
+const TWM_VERSION = 11
 
 # White with zero alpha marks a building part that has no color in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -37,6 +37,9 @@ const MATERIAL_COLORS = {
 	"tar_paper": Color("4a4a4a"),
 	"wood": Color("946b45"),
 }
+
+# Turn this off in the project settings to guess the heights and roofs that OSM doesn't have
+var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
 
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
@@ -122,7 +125,7 @@ func gen_twm(in_file, out_file, x, y):
 	var nodes = { }
 	var node_tags = { }
 	var ways = { }
-	var building_relations = [ ]
+	var relations = [ ]
 	var houses = [ ]
 	var grasslands = [ ]
 	var water = [ ]
@@ -213,7 +216,7 @@ func gen_twm(in_file, out_file, x, y):
 			# Operations that must be executed when exiting an XML node
 			if stack.back().name == "relation":
 				if stack.back().tags.get("type") == "multipolygon":
-					building_relations.append(stack.back())
+					relations.append(stack.back())
 			elif stack.back().name == "way":
 				var way_nodes = stack.back().nodes
 				ways[stack.back().id] = { refs = stack.back().refs, tags = stack.back().tags }
@@ -236,10 +239,11 @@ func gen_twm(in_file, out_file, x, y):
 	var position = tile2pos(x+0.5, y+0.5)
 	# Tiles have the same size everywhere, and that makes a meter grow with latitude
 	var units_per_meter = 1.0/cos(deg_to_rad(position.y))
-	var buildings = BuildingParts.build(ways, building_relations, nodes, rect, units_per_meter, part_color)
+	var buildings = BuildingParts.build(ways, relations, nodes, rect, units_per_meter, literal_buildings, part_color)
 	var out = FileAccess.open(out_file,FileAccess.WRITE)
 	out.store_16(TWM_ID)
 	out.store_8(TWM_VERSION)
+	out.store_8(int(literal_buildings))
 	out.store_var(buildings)
 	out.store_16(grasslands.size())
 	for g in grasslands:

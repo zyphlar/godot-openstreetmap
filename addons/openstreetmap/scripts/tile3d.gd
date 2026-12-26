@@ -82,7 +82,7 @@ func load_twm(twm_file_name, osm_file_name):
 		if file != null:
 			var id = file.get_16()
 			var version = file.get_8()
-			if id == osm.TWM_ID && version == osm.TWM_VERSION:
+			if id == osm.TWM_ID && version == osm.TWM_VERSION && file.get_8() == int(osm.literal_buildings):
 				break
 			file.close()
 		set_state("Converting")
