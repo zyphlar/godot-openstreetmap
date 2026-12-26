@@ -4,6 +4,7 @@ extends RefCounted
 
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
+const Guides = preload("res://addons/openstreetmap/guide_signs.gd")
 const Surface = preload("res://addons/openstreetmap/road_surface.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 
@@ -121,10 +122,11 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	for ref in junctions:
 		if rect.has_point(nodes[ref]):
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
+	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale)
 	_add_decks(network, pieces, raised, scale)
 	for piece in pieces:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide" ]:
 				piece.erase(key)
 			network.pieces.append(piece)
 	return network
@@ -212,6 +214,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		is_foreign = way.get("is_foreign", false),
 		tiles = tiles,
 		level = level,
+		guide = Guides.parse(tags) if level == ROAD else null,
 		is_roundabout = tags.get("junction", "") in [ "roundabout", "circular" ],
 		is_cycleway = highway == "cycleway" or (level == PATH and tags.get("bicycle", "") == "designated"),
 		name = tags.get("name", ""),
@@ -826,6 +829,27 @@ static func _add_one_way_signs(network, ends, center, pieces, scale, drive_on_le
 			if !ends.any(func(other): return other.outward.dot(heading) > 0.7):
 				places.push_front(ahead)
 			_add_free_sign(network, "one_way", places, heading, road, pieces, scale, turn)
+
+# Every tile adds the signs for the splits inside of it, even when they stand in a neighbor
+static func _add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale):
+	var signs = [ ]
+	var is_free = func(position): return !_is_on_road(position, pieces, network.junctions)
+	var is_open = func(position, height, own):
+		return !raised.any(func(piece):
+			if is_same(piece, own) or !piece.area.has_point(position):
+				return false
+			var above = _height_near(piece, position)-height
+			return above > 3.5*scale and above < Guides.CLEARANCE*scale and _distance_to(piece, position) < 0.5*(piece.base_bounds[-1]-piece.base_bounds[0])+6.0*scale)
+	for ref in ends:
+		if rect.has_point(nodes[ref]) and ends[ref].any(func(end): return end.piece.guide != null):
+			signs.append_array(Guides.signs_at(ends[ref].filter(func(end): return end.piece.level == ROAD), node_tags.get(ref, { }), scale, is_free, is_open))
+	network.signs.append_array(Guides.thin_out(signs, scale))
+
+static func _distance_to(piece, point) -> float:
+	var nearest = INF
+	for i in range(piece.points.size()-1):
+		nearest = min(nearest, point.distance_to(Geometry2D.get_closest_point_to_segment(point, piece.points[i], piece.points[i+1])))
+	return nearest
 
 # Lists the other arms that bring cars to a junction
 static func _arrivals(ends, road) -> Array:

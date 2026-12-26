@@ -13,7 +13,12 @@ shader_parameter/full_size_distance = 45.0
 albedo_color = Color(0.94, 0.94, 0.92, 1)
 roughness = 0.6
 
+[sub_resource type="StandardMaterial3D" id="3"]
+albedo_color = Color(0.03, 0.03, 0.03, 1)
+roughness = 0.6
+
 [node name="TrafficSigns" type="MeshInstance3D"]
 script = ExtResource("1")
 material = SubResource("1")
 text_material = SubResource("2")
+dark_text_material = SubResource("3")

@@ -1,9 +1,10 @@
 extends MeshInstance3D
 
-# Draws the traffic lights, stop signs, one-way signs and street names of a tile from the signs of its road network
+# Draws the traffic lights, stop signs, one-way signs, street names and overhead signs of a tile from the signs of its road network
 
 @export var material : Material
 @export var text_material : Material
+@export var dark_text_material : Material
 
 const POLE = Color(0.42, 0.44, 0.45)
 const HOUSING = Color(0.09, 0.09, 0.08)
@@ -23,6 +24,10 @@ const NO_ENTRY_SIZE = 0.9
 const MAST_HEIGHT = 6.3
 const HEAD_SIZE = Vector3(0.56, 1.6, 0.3)
 const LAMP_RADIUS = 0.2
+# Overhead signs keep this much space below, and rows of text are this high
+const GUIDE_HEIGHT = 5.6
+const ROW_HEIGHT = 0.78
+const GUIDE_TEXT_SIZE = 1.25
 const NAME_HEIGHT = 2.6
 const BLADE_HEIGHT = 0.64
 const STREET_TYPES = {
@@ -67,7 +72,10 @@ func update_data(data):
 	lamp_corners = PackedVector2Array()
 	var text = SurfaceTool.new()
 	text.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var dark_text = SurfaceTool.new()
+	dark_text.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var has_text = false
+	var has_dark_text = false
 	for traffic_sign in network.signs:
 		if traffic_sign.kind == "street_name":
 			add_name_sign(text, traffic_sign, network.scale, network.yellow_center)
@@ -77,6 +85,9 @@ func update_data(data):
 		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, traffic_sign.height, traffic_sign.position.y))
 		if traffic_sign.kind == "stop":
 			add_stop_sign()
+		elif traffic_sign.kind == "guide":
+			has_dark_text = add_guide_sign(text, dark_text, traffic_sign, network.yellow_center) or has_dark_text
+			has_text = true
 		elif traffic_sign.kind == "one_way":
 			add_one_way_sign(traffic_sign.turn, traffic_sign.stack, network.yellow_center)
 		elif traffic_sign.kind == "no_entry":
@@ -99,6 +110,9 @@ func update_data(data):
 	if has_text:
 		text.commit(mesh)
 		mesh.surface_set_material(1, text_material)
+	if has_dark_text:
+		dark_text.commit(mesh)
+		mesh.surface_set_material(mesh.get_surface_count()-1, dark_text_material)
 
 # The points have to form a flat convex polygon, and lamp is the uv that tells the shader when it's lit
 func add_face(points: Array, normal: Vector3, color: Color, lamp = Vector2.ZERO):
@@ -249,3 +263,107 @@ func add_head(center: Vector3, phase: int):
 	add_box(center, HEAD_SIZE, HOUSING)
 	for i in range(3):
 		add_disc(center+Vector3(0, 0.5*(1-i), 0.5*HEAD_SIZE.z+0.01), LAMP_RADIUS, 12, LAMPS[i], Vector3.BACK, Vector2(i+1, phase))
+
+# Splits a route such as "OR 99E Business North" into its network, number and the rest
+static func split_route(route: String, is_american: bool) -> Array:
+	var words = route.split(" ", false)
+	if is_american and words.size() > 1 and words[1].left(1).is_valid_int():
+		return [ words[0], words[1], " ".join(words.slice(2)).to_upper() ]
+	return [ "", route, "" ]
+
+# Returns the rows of a panel as lists of shields and words with their widths
+func get_guide_rows(panel, is_american: bool) -> Array:
+	var rows = [ ]
+	for routes in [ panel.refs, panel.to ]:
+		var row = [ ]
+		if is_same(routes, panel.to) and !routes.is_empty():
+			row.append({ text = "TO", shield = "" })
+		for route in routes:
+			var parts = split_route(route, is_american)
+			row.append({ text = parts[1], shield = "interstate" if parts[0] == "I" else "route" })
+			if parts[2] != "":
+				row.append({ text = parts[2], shield = "" })
+		rows.append(row)
+	for place in panel.streets+panel.places:
+		rows.append([ { text = abbreviate(place) if is_american else place, shield = "" } ])
+	rows = rows.filter(func(row): return !row.is_empty())
+	for row in rows:
+		for item in row:
+			item.mesh = get_text_mesh(item.text)
+			item.width = GUIDE_TEXT_SIZE*item.mesh.get_aabb().size.x+(0.4 if item.shield != "" else 0.0)
+	return rows
+
+# Hangs one panel for every destination from a frame across the road, and returns whether it needed dark text
+func add_guide_sign(text: SurfaceTool, dark_text: SurfaceTool, guide, is_american: bool) -> bool:
+	var has_dark_text = false
+	var color = NAME_GREEN if is_american else NAME_BLUE
+	var panels = [ ]
+	for panel in guide.panels:
+		var rows = get_guide_rows(panel, is_american)
+		var width = 1.0*panel.arrows.size()
+		for row in rows:
+			width = max(width, row.reduce(func(sum, item): return sum+item.width+0.25, -0.25))
+		panels.append({ rows = rows, size = Vector2(width+0.7, (rows.size()+1.5)*ROW_HEIGHT+0.3), center = panel.center, exit = panel.exit, arrows = panel.arrows })
+	# Wide panels push the next ones aside
+	var excess = 0.0
+	for i in range(1, panels.size()):
+		var shift = panels[i-1].center+0.5*(panels[i-1].size.x+panels[i].size.x)+0.2-panels[i].center
+		if shift > 0:
+			panels[i].center += shift
+			excess = max(excess, shift)
+	var from = guide.posts.min()
+	var to = guide.posts.max()
+	for panel in panels:
+		panel.center -= 0.5*excess
+		from = min(from, panel.center-0.5*panel.size.x)
+		to = max(to, panel.center+0.5*panel.size.x)
+	for y in [ GUIDE_HEIGHT+0.5, GUIDE_HEIGHT+1.7 ]:
+		add_box(Vector3(0.5*(from+to), y, -0.3), Vector3(to-from, 0.16, 0.16), POLE)
+	for post in guide.posts:
+		add_box(Vector3(post, 0.5*(GUIDE_HEIGHT+1.8), -0.3), Vector3(0.36, GUIDE_HEIGHT+1.8, 0.36), POLE)
+	for panel in panels:
+		var middle = Vector3(panel.center, GUIDE_HEIGHT+0.5*panel.size.y, 0)
+		add_guide_plate(middle, panel.size, color)
+		if panel.exit != "":
+			var exit_mesh = get_text_mesh(("EXIT " if is_american else "")+panel.exit)
+			var size = Vector2(GUIDE_TEXT_SIZE*exit_mesh.get_aabb().size.x+0.4, ROW_HEIGHT+0.15)
+			var side = sign(panel.arrows[0]) if panel.arrows[0] != PI else 1.0
+			var place = middle+Vector3(side*0.5*(panel.size.x-size.x), 0.5*(panel.size.y+size.y), 0)
+			add_guide_plate(place, size, color)
+			add_guide_text(text, exit_mesh, place)
+		var y = GUIDE_HEIGHT+panel.size.y-0.15-0.5*ROW_HEIGHT
+		for row in panel.rows:
+			var x = panel.center-0.5*row.reduce(func(sum, item): return sum+item.width+0.25, -0.25)
+			for item in row:
+				var place = Vector3(x+0.5*item.width, y, 0)
+				if item.shield != "":
+					add_rectangle(place+Vector3(0, 0, 0.09), Vector2(item.width, ROW_HEIGHT-0.06), SIGN_BLUE if item.shield == "interstate" else SIGN_WHITE)
+				if item.shield == "interstate":
+					add_rectangle(place+Vector3(0, 0.5*ROW_HEIGHT-0.07, 0.095), Vector2(item.width, 0.08), SIGN_RED)
+				add_guide_text(dark_text if item.shield == "route" else text, item.mesh, place)
+				has_dark_text = has_dark_text or item.shield == "route"
+				x += item.width+0.25
+			y -= ROW_HEIGHT
+		for i in range(panel.arrows.size()):
+			add_arrow(Vector3(panel.center+(i-0.5*(panel.arrows.size()-1))*min(3.0, panel.size.x/panel.arrows.size()), GUIDE_HEIGHT+0.15+0.75*ROW_HEIGHT, 0.09), panel.arrows[i])
+	return has_dark_text
+
+func add_guide_text(text: SurfaceTool, text_mesh: TextMesh, place: Vector3):
+	text.append_from(text_mesh, 0, frame*Transform3D(Basis().scaled(GUIDE_TEXT_SIZE*Vector3.ONE), place+Vector3(0, 0, 0.11)))
+
+# The back stays gray
+func add_guide_plate(center: Vector3, size: Vector2, color: Color):
+	add_box(center, Vector3(size.x, size.y, 0.1), POLE)
+	add_rectangle(center+Vector3(0, 0, 0.06), size, SIGN_WHITE)
+	add_rectangle(center+Vector3(0, 0, 0.075), size-Vector2(0.12, 0.12), color)
+
+func add_rectangle(center: Vector3, size: Vector2, color: Color):
+	var right = Vector3(0.5*size.x, 0, 0)
+	var up = Vector3(0, 0.5*size.y, 0)
+	add_face([ center-right-up, center+right-up, center+right+up, center-right+up ], Vector3.BACK, color)
+
+# The angle turns to the right from straight up
+func add_arrow(center: Vector3, angle: float):
+	var turn = func(points): return points.map(func(p): return center+Vector3(p.x, p.y, 0).rotated(Vector3.BACK, -angle))
+	add_face(turn.call([ Vector2(-0.1, -0.5), Vector2(0.1, -0.5), Vector2(0.1, 0.08), Vector2(-0.1, 0.08) ]), Vector3.BACK, SIGN_WHITE)
+	add_face(turn.call([ Vector2(-0.36, 0.05), Vector2(0.36, 0.05), Vector2(0, 0.55) ]), Vector3.BACK, SIGN_WHITE)
