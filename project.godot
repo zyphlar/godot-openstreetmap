@@ -12,7 +12,7 @@ config_version=5
 
 config/name="godot-openstreetmap v4.1.2"
 run/main_scene="res://openstreetmap_demos/menu.tscn"
-config/features=PackedStringArray("4.2")
+config/features=PackedStringArray("4.8")
 config/icon="res://icon.png"
 
 [autoload]
@@ -25,8 +25,14 @@ meshes="*res://addons/openstreetmap/global/meshes.gd"
 
 [display]
 
-window/size/width=1280
-window/size/height=720
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[importer_defaults]
+
+texture={
+"mipmaps/generate": true
+}
 
 [input]
 
@@ -36,11 +42,11 @@ jump={
 ]
 }
 
-[network]
+[filesystem]
 
-ssl/certificates="res://ca-certificates.crt"
+import/blender/enabled=false
 
 [rendering]
 
-quality/filters/msaa=1
-environment/default_environment="res://default_env.tres"
+anti_aliasing/quality/msaa_3d=1
+environment/defaults/default_environment="res://default_env.tres"
