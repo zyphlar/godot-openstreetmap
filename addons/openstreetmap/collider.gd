@@ -11,6 +11,12 @@ func _ready():
 		# An endless plane has no seams between tiles for vehicles to fall through
 		$Ground.shape = WorldBoundaryShape3D.new()
 
+# Keeps the ground, because it's the same everywhere
+func clear():
+	$Walls.shape = null
+	if has_node("Bridges"):
+		$Bridges.shape = null
+
 func update_data(data):
 	if bridges:
 		if !has_node("Bridges"):

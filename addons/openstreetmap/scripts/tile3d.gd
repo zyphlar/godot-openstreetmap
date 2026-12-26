@@ -27,7 +27,7 @@ func set_state(s):
 
 func do_set_state(s):
 	for c in get_node("State").get_children():
-		if s == c.get_name():
+		if s == c.get_name() and get_parent().show_tile_states:
 			c.show()
 		else:
 			c.hide()
@@ -40,9 +40,19 @@ func set_tile(_x, _y):
 	osm_x = int(x/OSM_SIZE)*OSM_SIZE
 	osm_y = int(y/OSM_SIZE)*OSM_SIZE
 	data = {}
+	clear_objects()
 	update_position()
 	set_name("tile_3d_"+str(x)+"_"+str(y))
 	resume_loading()
+
+# Reused tiles must not show their previous place while the new one loads
+func clear_objects():
+	for c in get_children():
+		if c.has_method("clear"):
+			c.clear()
+		elif c.has_method("update_data"):
+			c.hide()
+	set_ground_texture(null)
 
 func update_position():
 	var rp = get_parent().reference_position
@@ -114,6 +124,7 @@ func load_twm(twm_file_name, osm_file_name):
 		DirAccess.remove_absolute(twm_file_name)
 	for c in get_children():
 		if c.has_method("update_data"):
+			c.show()
 			c.update_data(data)
 	get_parent().generate_ground_texture(self)
 	set_state("Ready")

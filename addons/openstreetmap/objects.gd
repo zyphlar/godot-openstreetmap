@@ -19,10 +19,13 @@ func _notification(what):
 				if is_instance_valid(object) and object.get_parent() == null:
 					object.free()
 
-func update_data(data):
-	var choice = scenes.size()
+func clear():
 	for c in get_children():
 		remove_child(c)
+
+func update_data(data):
+	var choice = scenes.size()
+	clear()
 	var object_count = PackedInt32Array()
 	for i in range(choice):
 		object_count.append(0)

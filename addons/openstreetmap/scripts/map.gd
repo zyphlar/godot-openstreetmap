@@ -5,6 +5,8 @@ const Bridges = preload("res://addons/openstreetmap/bridges.gd")
 @export var tile_model: String = "res://addons/openstreetmap/tile3d.tscn"
 @export_range(0,4) var size : int = 1
 @export var map_objects: Array = []
+# Hangs a large sign with the loading state above every tile, for debugging
+@export var show_tile_states: bool = false
 
 @onready var tile_class = load(tile_model)
 # Tile coordinates of the scene origin, and loaded tiles follow when it changes
@@ -73,6 +75,10 @@ func set_center(p):
 			tile.show()
 	for t in tiles:
 		t.set_center(p-Vector2(t.position.x, t.position.z))
+
+# Returns how many of the visible tiles still have no data
+func count_missing_tiles() -> int:
+	return tiles.filter(func(t): return t.is_visible() and t.data.is_empty()).size()
 
 # Returns the height of the top road at a position in the scene, or null while its tile still loads
 func height_at(p: Vector2):

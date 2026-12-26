@@ -5,7 +5,8 @@ uniform float rows = 16;
 uniform float spacing = 1.0;
 uniform float random = 1.0;
 uniform float tile_size = 1.0;
-uniform sampler2D splatmap;
+// Nothing grows until the splatmap is ready
+uniform sampler2D splatmap : hint_default_black;
 uniform vec2 start = vec2(0.0, 0.0);
 uniform vec4 condition = vec4(0.0, 1.0, 0.0, 0.0);
 uniform vec4 condition_mask = vec4(1.0, 1.0, 1.0, 0.0);

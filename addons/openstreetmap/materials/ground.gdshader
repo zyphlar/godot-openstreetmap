@@ -1,7 +1,8 @@
 shader_type spatial;
 render_mode cull_disabled;
 
-uniform sampler2D splatmap : repeat_disable;
+// Tiles look like dirt until their splatmap is ready
+uniform sampler2D splatmap : repeat_disable, hint_default_black;
 uniform sampler2D grass_albedo : source_color;
 uniform float grassres = 1.0;
 uniform sampler2D road_albedo : source_color;

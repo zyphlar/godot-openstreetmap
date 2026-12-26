@@ -4,13 +4,13 @@
 Rendering 3d scenes from openstreetmap data...
 
 ## Running
-Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles are downloaded from the OpenStreetMap API and cached under `user://tiles3d`.
+Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles are downloaded from the OpenStreetMap API and cached under `user://tiles3d`. OpenStreetMap limits how much one address may download, and the demos wait and try again when that happens. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
 
 - **Simple demo**: map view, arrow keys to move, drag to rotate, wheel to zoom
 - **Vehicle demo**: arrow keys to drive, space to brake
 - **Third person demo**: arrow keys to run
 
-Phones get a stick and buttons on the screen, and two fingers zoom in the simple demo. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
+Phones get a stick and buttons on the screen, a Location button that opens the city list, and two fingers zoom in the simple demo. Browsers also show a Full screen button where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
 
 A compass at the top shows where the camera looks, and the vehicle and third person demos show your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both.
 

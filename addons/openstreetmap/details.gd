@@ -7,7 +7,12 @@ extends GPUParticles3D
 @export var condition : Color
 @export var condition_mask : Color
 
+# Browsers on phones can't draw as many details
+const WEB_DISTANCE = 40.0
+
 func _ready():
+	if OS.has_feature("web"):
+		distance = min(distance, WEB_DISTANCE)
 	draw_pass_1 = mesh
 	process_material = process_material.duplicate()
 	visibility_aabb.position = Vector3(0, 0, 0)
