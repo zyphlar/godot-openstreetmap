@@ -10,8 +10,8 @@ var x = null
 var y = null
 var event_timestamp = 0
 
-const START_LATITUDE = 48.7419
-const START_LONGITUDE = 9.1008
+const START_LATITUDE = 48.74034
+const START_LONGITUDE = 9.101
 
 func _ready():
 	teleport(START_LATITUDE, START_LONGITUDE)
