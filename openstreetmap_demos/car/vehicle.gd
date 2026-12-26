@@ -9,6 +9,9 @@ const STEER_LIMIT = 0.4
 const WHEEL_BASE = 2.76
 # Raise this for sharper turns at speed, in meters per second squared
 const MAX_TURN_ACCELERATION = 10.0
+# Keeps the car on its wheels when it scrapes along a railing, and lower values make it lean more
+const ROLL_STIFFNESS = 900.0
+const ROLL_DAMPING = 90.0
 
 var steer_angle = 0
 var steer_target = 0
@@ -42,6 +45,7 @@ func _physics_process(delta):
 		if (steer_target < steer_angle):
 			steer_angle=steer_target
 	set_steering(steer_angle)
+	resist_rolling(self)
 	if force < 0 || brake_action:
 		$BackLights.show()
 	else:
@@ -55,9 +59,20 @@ func _physics_process(delta):
 func get_steer_limit():
 	return min(STEER_LIMIT, atan(WHEEL_BASE*MAX_TURN_ACCELERATION/max(linear_velocity.length_squared(), 0.01)))
 
+static func resist_rolling(car: VehicleBody3D):
+	var ground = Vector3.ZERO
+	for wheel in car.get_children():
+		if wheel is VehicleWheel3D and wheel.is_in_contact() and wheel.get_contact_normal().y > 0.7:
+			ground += wheel.get_contact_normal()
+	var up = Vector3.UP if ground == Vector3.ZERO else ground.normalized()
+	var ahead = car.global_basis.z
+	var lean = car.global_basis.y.cross(up).dot(ahead)
+	car.apply_torque(ahead*(ROLL_STIFFNESS*lean-ROLL_DAMPING*car.angular_velocity.dot(ahead)))
+
 # This also puts a flipped car back on its wheels
 func teleport(lat, lon):
 	position = Vector3(0, 0, 0)
 	rotation = Vector3(0, 0, 0)
 	linear_velocity = Vector3(0, 0, 0)
 	angular_velocity = Vector3(0, 0, 0)
+	reset_physics_interpolation()

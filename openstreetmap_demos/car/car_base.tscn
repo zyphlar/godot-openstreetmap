@@ -942,7 +942,7 @@ _sections_unfolded = [ "surface_1", "surface_2", "surface_3", "surface_4" ]
 
 [sub_resource type="BoxShape" id=17]
 
-extents = Vector3( 0.584922, 0.382611, 1.4336 )
+extents = Vector3( 0.82, 0.382611, 1.85 )
 
 [node name="Car" type="VehicleBody"]
 
