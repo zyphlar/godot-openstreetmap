@@ -100,6 +100,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 		if rect.has_point(nodes[ref]):
 			network.junctions.append(_junction_shape(nodes[ref], junctions[ref], raised, scale))
 	Surface.apply(raised)
+	_open_edges(pieces, scale)
 	for piece in pieces:
 		for control in piece.signs:
 			if control.has("junction"):
@@ -253,8 +254,9 @@ static func lane_bounds(lanes: Array, tags: Dictionary, scale: float, drive_on_l
 	var bounds = PackedFloat32Array([ 0.0 ])
 	for lane in lanes:
 		bounds.append(bounds[-1]+lane.width*scale)
-	var roadway = roadway_range(lanes)
-	var center = 0.5*(bounds[roadway.x]+bounds[roadway.y])
+	# Mapped lines follow the middle of the lanes, and shoulders don't move it
+	var travel = _travel_range({ lanes = lanes, roadway = roadway_range(lanes) })
+	var center = 0.5*(bounds[travel.x]+bounds[travel.y])
 	for key in [ "placement", "placement:forward", "placement:backward" ]:
 		var parts = tags.get(key, "").split(":")
 		if parts.size() != 2 or !parts[1].is_valid_int():
@@ -337,7 +339,7 @@ static func _make_piece(road, refs, nodes, offset) -> Dictionary:
 	piece.merge({
 		refs = refs, points = points, distances = distances, length = distances[-1], elevation_offset = offset, base_bounds = road.bounds,
 		roadway = roadway_range(road.lanes), start_bounds = null, end_bounds = null, start_tangent = null, end_tangent = null,
-		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], curb_gaps = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_inner = false,
+		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], curb_gaps = [ [ ], [ ] ], covered_curbs = [ [ ], [ ] ], covered_lines = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_inner = false,
 	}, true)
 	return piece
 
@@ -441,6 +443,8 @@ static func _similarity(a, b) -> int:
 	if Lanes.is_roadway(a) != Lanes.is_roadway(b):
 		return 0
 	if a.type != b.type:
+		if a.type == Lanes.SHOULDER or b.type == Lanes.SHOULDER:
+			return 0
 		return 1 if a.forward == b.forward and Lanes.PARKING != a.type and Lanes.PARKING != b.type else 0
 	if a.forward != b.forward:
 		return 0
@@ -756,6 +760,62 @@ static func _place_far_light(piece, control, ends, uses, junctions, nodes, piece
 static func _sign(kind, position, direction, reaches) -> Dictionary:
 	return { kind = kind, position = position, direction = direction, reaches = reaches, has_pole = true, height = 0.0, phase = 0 if abs(direction.x) > abs(direction.y) else 1 }
 
+# Finds where the curbs and edge lines of roads that split or merge would run across the lanes of the other road
+static func _open_edges(pieces, scale):
+	var roads = pieces.filter(func(piece): return piece.level != PATH)
+	var grid = _segment_grid(roads.filter(func(piece): return piece.is_junction[0] or piece.is_junction[1]), CELL*scale)
+	var step = 1.5*scale
+	for piece in roads:
+		for side in range(2):
+			var outer = piece.roadway.y if side == 1 else piece.roadway.x
+			for is_line in [ false, true ]:
+				var edge = _travel_range(piece)[side] if is_line else outer
+				var ranges = piece["covered_lines" if is_line else "covered_curbs"][side]
+				for at_start in [ true, false ]:
+					if !piece.is_junction[0 if at_start else 1]:
+						continue
+					# Follows the edge away from the junction until it's clear of the other road
+					var from = piece.start_cut if at_start else piece.end_cut
+					var distance = from
+					var last = -1.0
+					while distance < piece.length and distance-max(last, from) < 5.0*scale:
+						var s = distance if at_start else piece.length-distance
+						if _is_on_lane(point_at(piece, s, edge_at(piece, s, edge)), height_at(piece, s), piece, grid, is_line, scale):
+							last = distance
+						distance += step
+					if last >= 0:
+						last += step
+						ranges.append(Vector2(0.0, last) if at_start else Vector2(piece.length-last, piece.length))
+
+# Returns the outer edges of the lanes for traffic, without the shoulders
+static func _travel_range(piece) -> Vector2i:
+	var result = piece.roadway
+	if piece.lanes[result.x].type == Lanes.SHOULDER and result.y > result.x+1:
+		result.x += 1
+	if piece.lanes[result.y-1].type == Lanes.SHOULDER and result.y > result.x+1:
+		result.y -= 1
+	return result
+
+static func edge_at(piece, s: float, edge: int) -> float:
+	var i = clampi(piece.s.bsearch(s)-1, 0, piece.s.size()-2)
+	return lerp(piece.bounds[i][edge], piece.bounds[i+1][edge], clamp((s-piece.s[i])/(piece.s[i+1]-piece.s[i]), 0.0, 1.0))
+
+static func _is_on_lane(point, height, own, grid, is_line, scale) -> bool:
+	for entry in grid.get(Vector2i((point/(CELL*scale)).floor()), [ ]):
+		var piece = entry[0]
+		var i = entry[1]
+		if is_same(piece, own) or piece.level < own.level:
+			continue
+		var along = piece.positions[i+1]-piece.positions[i]
+		var t = (point-piece.positions[i]).dot(along)/along.length_squared()
+		if t < 0 or t > 1 or abs(lerp(piece.heights[i], piece.heights[i+1], t)-height) > 1.5*scale:
+			continue
+		var edges = _travel_range(piece) if is_line else piece.roadway
+		var across = (point-piece.positions[i]).dot(_normal(along.normalized()))
+		if across > lerp(piece.bounds[i][edges.x], piece.bounds[i+1][edges.x], t)+0.15*scale and across < lerp(piece.bounds[i][edges.y], piece.bounds[i+1][edges.y], t)-0.15*scale:
+			return true
+	return false
+
 # Puts street names on the outer corners of an intersection, even when it consists of several junctions
 static func _add_name_signs(network, junctions, pieces, nodes, rect, scale):
 	var groups = [ ]
@@ -1011,6 +1071,7 @@ static func _add_decks(network, pieces, raised, scale):
 		# Decks stop where a junction takes over
 		var start = piece.start_cut-0.4*scale if piece.start_cut > 0 else 0.0
 		var end = piece.length-(piece.end_cut-0.4*scale if piece.end_cut > 0 else 0.0)
+		var last = null
 		for i in range(piece.visible.size()):
 			if !piece.visible[i] or max(piece.heights[i], piece.heights[i+1]) < 0.02*scale or piece.s[i+1] <= start or piece.s[i] >= end:
 				continue
@@ -1027,7 +1088,14 @@ static func _add_decks(network, pieces, raised, scale):
 			for side in range(2):
 				var ends = [ quad[side], 0.5*(quad[side]+quad[side+2]), quad[side+2] ]
 				walls.append(!ends.any(func(point): return _is_on_deck(point, 0.5*(heights[0]+heights[1]), piece, grid, network.junctions, scale)))
-			network.decks.append({ points = PackedVector2Array(quad), heights = quad_heights, walls = walls, is_bridge = piece.is_bridge, is_open = _is_above_road([ quad[0], quad[1], quad[2], quad[3], 0.5*(quad[0]+quad[2]), 0.5*(quad[1]+quad[3]) ], min(heights[0], heights[1]), below, scale) })
+			var is_open = _is_above_road([ quad[0], quad[1], quad[2], quad[3], 0.5*(quad[0]+quad[2]), 0.5*(quad[1]+quad[3]) ], min(heights[0], heights[1]), below, scale)
+			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, ends = [ s[0] == start and piece.start_cut > 0, s[1] == end and piece.end_cut > 0 ], is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
+			# An abutment closes the ground below a ramp where the bridge begins
+			if last != null and last.is_grounded != deck.is_grounded:
+				last.ends[1] = last.is_grounded
+				deck.ends[0] = deck.is_grounded
+			last = deck
+			network.decks.append(deck)
 			if piece.is_bridge and piece.s[i+1] > next_pier and heights[1] > WALL_HEIGHT*scale:
 				var width = piece.base_bounds[-1]-piece.base_bounds[0]
 				var pier = {
@@ -1040,7 +1108,7 @@ static func _add_decks(network, pieces, raised, scale):
 					network.piers.append(pier)
 	for junction in network.junctions:
 		if junction.is_raised:
-			junction.is_open = _is_above_road(junction.outline, junction.center_height, below, scale)
+			junction.is_grounded = !_is_above_road(junction.outline, junction.center_height, below, scale) and (!junction.is_bridge or junction.center_height < WALL_HEIGHT*scale)
 			for side in junction.sides:
 				side.walls = [ ]
 				for i in range(side.points.size()-1):

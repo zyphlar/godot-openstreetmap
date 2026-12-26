@@ -36,6 +36,7 @@ const FLAT = 0.15
 # How far a bridge may change the height of the roads around it
 const APPROACH = 320.0
 const PASSES = 3
+const MAX_ROUNDS = 80
 # Stairs climb this much faster than paths
 const STAIRS = 10.0
 
@@ -229,14 +230,18 @@ static func _link_merging_roads(graph, meetings, scale):
 				var a = roads[i]
 				var b = roads[j]
 				var closest = 0
+				var linked = -1
 				for index in a.indexes.slice(1):
 					var point = graph.points[index]
 					while closest < b.indexes.size()-1 and point.distance_squared_to(graph.points[b.indexes[closest+1]]) < point.distance_squared_to(graph.points[b.indexes[closest]]):
 						closest += 1
 					if closest == 0 or point.distance_to(graph.points[b.indexes[closest]]) > a.half_width+b.half_width+scale:
 						break
-					if b.indexes[closest] != index:
+					# Points that aren't side by side would flatten one part of the slope and make the next one steeper
+					var ahead = (graph.points[b.indexes[closest]]-graph.points[b.indexes[closest-1]]).normalized()
+					if b.indexes[closest] != index and closest != linked and abs(ahead.dot(point-graph.points[b.indexes[closest]])) < 0.5*graph.step*scale:
 						_connect(graph, index, b.indexes[closest], 0.0)
+						linked = closest
 
 # Lists where bridges cross something that lies on a lower layer
 static func _find_crossings(bridges, ways, boxes, nodes) -> Array:
@@ -290,6 +295,8 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 			var below = _sample_at(lower.samples[crossing.other], crossing.other_distance) if lower.samples.has(crossing.other) else -1
 			needs.append({ index = center, below = below, space = crossing.space+FLAT+0.5*FOOT, extra = 0.0 })
 	var passes = PASSES if !graph.for_paths else 2
+	var first = PackedFloat32Array()
+	var second = PackedFloat32Array()
 	for turn in range(passes):
 		var targets = base.duplicate()
 		var known = heights if lower_heights == null else lower_heights
@@ -302,14 +309,16 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 		if !graph.for_paths:
 			_fill_dips(graph, heights)
 		var length = PATH_SMOOTH_LENGTH if graph.for_paths else SMOOTH_LENGTH
-		heights = _smooth(graph, _smooth(graph, heights, fixed, length), fixed, length)
+		first = _smooth(graph, heights, fixed, length, first)
+		second = _smooth(graph, first, fixed, length, second)
+		heights = second
 	if !graph.for_paths:
 		# Side streets still climb too fast to intersections on a ramp
 		var targets = { }
 		for index in range(count):
 			if heights[index] > 0.01:
 				targets[index] = heights[index]
-		heights = _smooth(graph, _spread(graph, targets), fixed, 0.4*SMOOTH_LENGTH)
+		heights = _smooth(graph, _spread(graph, targets), fixed, 0.4*SMOOTH_LENGTH, heights)
 	return heights
 
 # Bridges rise from their ends towards a usual height, and skybridges between buildings have no ends
@@ -384,8 +393,8 @@ static func _fill_dips(graph, heights: PackedFloat32Array):
 	for index in high:
 		heights[index] = max(heights[index], filled[index])
 
-# Rounds off everything that's shorter than the length, and fixed heights stay
-static func _smooth(graph, heights: PackedFloat32Array, fixed: Dictionary, length: float) -> PackedFloat32Array:
+# Rounds off everything that's shorter than the length, and fixed heights stay. Pass an earlier result as a guess to save time
+static func _smooth(graph, heights: PackedFloat32Array, fixed: Dictionary, length: float, guess: PackedFloat32Array) -> PackedFloat32Array:
 	var strength = length*length/(graph.step*graph.step)
 	var active = { }
 	var edge = [ ]
@@ -416,15 +425,23 @@ static func _smooth(graph, heights: PackedFloat32Array, fixed: Dictionary, lengt
 			total += weight
 		weights[index] = row
 		totals[index] = total
-	var result = heights.duplicate()
-	for turn in range(16):
+	# Neighboring tiles only agree at their border when this settles
+	var result = heights.duplicate() if guess.is_empty() else guess.duplicate()
+	for index in fixed:
+		result[index] = heights[index]
+	for turn in range(MAX_ROUNDS):
+		var change = 0.0
 		for index in order:
 			var to = graph.to[index]
 			var row = weights[index]
 			var sum = heights[index]
 			for i in range(to.size()):
 				sum += row[i]*result[to[i]]
-			result[index] += 1.6*(sum/totals[index]-result[index])
+			var step = 1.75*(sum/totals[index]-result[index])
+			result[index] += step
+			change = max(change, abs(step))
+		if change < 0.004:
+			break
 		order.reverse()
 	for index in order:
 		result[index] = max(result[index], 0.0)

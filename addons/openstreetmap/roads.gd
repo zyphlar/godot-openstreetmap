@@ -210,10 +210,14 @@ func add_piece(piece):
 			var edge = last if side == 1 else first
 			var outer = piece.lanes.size() if side == 1 else 0
 			var from = start
-			for gap in curb_gaps(piece.curb_gaps[side], end):
+			var covered = piece.covered_curbs[side]
+			for gap in curb_gaps(piece.curb_gaps[side]+covered, end):
 				for is_raised in [ true, false ]:
 					var to = min(gap.x if is_raised else gap.y, end)
 					if to <= from:
+						continue
+					if !is_raised and covered.any(func(other): return other.x < 0.5*(from+to) and other.y > 0.5*(from+to)):
+						from = to
 						continue
 					var rise = CURB_HEIGHT*scale_factor if is_raised and piece.curbs[side] else 0.0
 					height = bridge+SIDEWALK_LAYER+rise
@@ -374,9 +378,17 @@ func add_markings(piece, drive_on_left: bool, yellow_center: bool):
 	var center_color = YELLOW if yellow_center else WHITE
 	for edge in range(first+1, last):
 		add_lane_divider(piece, edge, lanes[edge-1], lanes[edge], start, end, center_color, yellow_center)
-	if piece.edge_lines:
-		add_edge_line(piece, first, 0.25, center_color if piece.oneway and !drive_on_left else WHITE, start, end)
-		add_edge_line(piece, last, -0.25, center_color if piece.oneway and drive_on_left else WHITE, start, end)
+	var travel = Network._travel_range(piece)
+	for side in range(2):
+		var edge = travel[side]
+		var has_shoulder = edge != piece.roadway[side]
+		if piece.edge_lines or (has_shoulder and piece.marked):
+			var offset = 0.0 if has_shoulder else 0.25 if side == 0 else -0.25
+			var covered = piece.covered_lines[side]
+			var from = ([ start ]+covered.filter(func(other): return other.x <= start).map(func(other): return other.y)).max()
+			var to = ([ end ]+covered.filter(func(other): return other.y >= end).map(func(other): return other.x)).min()
+			if from < to:
+				add_edge_line(piece, edge, offset, center_color if piece.oneway and drive_on_left == (side == 1) else WHITE, from, to, 0.0, 0.0, LINE_WIDTH, !has_shoulder)
 	for i in range(first, last):
 		var lane = lanes[i]
 		if lane.type == Lanes.PARKING:
@@ -401,7 +413,9 @@ func add_markings(piece, drive_on_left: bool, yellow_center: bool):
 func add_lane_divider(piece, edge, a, b, start, end, center_color, yellow_center):
 	var dash = 3.0
 	var gap = 6.0
-	if a.type == Lanes.BUFFER or b.type == Lanes.BUFFER:
+	if a.type == Lanes.SHOULDER or b.type == Lanes.SHOULDER:
+		return
+	elif a.type == Lanes.BUFFER or b.type == Lanes.BUFFER:
 		add_edge_line(piece, edge, 0.0, WHITE, start, end)
 	elif a.type == Lanes.BIKING and b.type == Lanes.BIKING:
 		add_edge_line(piece, edge, 0.0, center_color, start, end, 1.0, 2.0)
