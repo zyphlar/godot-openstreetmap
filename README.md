@@ -3,6 +3,12 @@
 # godot-openstreetmap
 Rendering 3d scenes from openstreetmap data...
 
+## Setup
+1. Copy `env.example` to `.env`. Git ignores `.env`, and it holds what differs between installations.
+2. Set `MAP_SERVER_URL` in it to the address of a map server. Start one on your own computer with `python3 server/map_server.py`, which is what `env.example` expects, or [install one](server/README.md) for everybody who plays your game.
+
+Exported apps contain the address that's in `.env` during the export, and nothing else from that file. The OpenStreetMap plugin does that, so keep it turned on in the project settings. An environment variable with the same name wins over the file.
+
 ## Running
 Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles come from a map server and are cached under `user://tiles3d`. The demos wait and try again when the server is busy. The menu shows how much space that takes and can clear it. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
 
@@ -17,11 +23,7 @@ A compass at the top shows where the camera looks, and the vehicle and third per
 Type a latitude and longitude at the top right and press Enter to go anywhere. In the vehicle demo this also puts a flipped car back on its wheels. Central Moscow (55.75, 37.6) has plenty of colored buildings.
 
 ## Map server
-The game never downloads from OpenStreetMap itself. The `openstreetmap/map_server` project setting names a server that does it once for everyone, and [server](server/README.md) has the one that the demos use, with limits for disk space and requests. Run your own for anything that many people play, or to work on the plugin without the internet:
-
-```sh
-python3 server/map_server.py
-```
+The game never downloads from OpenStreetMap itself. A map server does it once for everyone, with limits for disk space and requests, and [server](server/README.md) has it with instructions. Projects that only use the addon can set `openstreetmap/map_server` in the project settings instead of `.env`.
 
 ## Building colors
 Buildings use the `building:colour` and `roof:colour` tags from OSM, and fall back to a typical color for `building:material` and `roof:material`. Those materials also have a look of their own, with bricks, stone blocks, wood siding, metal ribs, glass panes, concrete panels, plaster, tiles or plants. Add more to `MATERIALS` in `global/osm.gd`. Buildings without any of those tags get neutral walls and roofs. Change `default_color` on a roof material to pick another roof color.

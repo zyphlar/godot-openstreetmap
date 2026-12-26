@@ -73,11 +73,12 @@ const MATERIAL_KEYS = {
 }
 
 # Turn this off in the project settings to guess heights and roofs instead of using one level and a flat roof
-var map_server : String = ProjectSettings.get_setting("openstreetmap/map_server", "")
+var map_server : String = EnvFile.map_server()
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
 
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
+const EnvFile = preload("res://addons/openstreetmap/scripts/env_file.gd")
 const BuildingKinds = preload("res://addons/openstreetmap/building_kinds.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
@@ -303,7 +304,7 @@ func clear_storage():
 	if OS.has_feature("web"):
 		JavaScriptBridge.force_fs_sync()
 
-# The project setting names a map server, and the server folder of this repository has one to run yourself
+# The .env file names a map server, and the server folder of this repository has one to run yourself
 func map_url(x: int, y: int) -> String:
 	return map_server.path_join("%d/%d/%d.osm.gz" % [ ZOOM, x, y ])
 

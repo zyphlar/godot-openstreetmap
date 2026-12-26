@@ -7,14 +7,15 @@ It's a single Python file without dependencies, and needs Python 3.9 or newer.
 ```sh
 python3 server/map_server.py
 ```
-Then set `openstreetmap/map_server` in the project settings (with Advanced Settings on) to `http://127.0.0.1:8016`.
+Then copy `env.example` in the main folder to `.env`, which points the game to this server.
 
 ## Install it
-Pick one of these, then add the reverse proxy below.
+Copy `env.example` in this folder to `.env` and change it first. Git ignores `.env`, and it's the place for everything that belongs to your installation. Behind a reverse proxy, set `MAP_TRUST_PROXY=1`. Then pick one of these and add the reverse proxy below.
 
 **With systemd**
 ```sh
 sudo install -D map_server.py /opt/godot-osm-maps/map_server.py
+sudo install -m 644 .env /opt/godot-osm-maps/.env
 sudo install -m 644 godot-osm-maps.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now godot-osm-maps
@@ -24,15 +25,20 @@ sudo systemctl enable --now godot-osm-maps
 ```sh
 docker compose up -d
 ```
+Set `MAP_PUBLISH` when the reverse proxy runs on another computer, and make sure that only the proxy can reach that address.
 
-**Reverse proxy.** Browsers only load maps over https when the game itself uses https. This serves them below the web version of the game with nginx:
+**Reverse proxy.** Browsers only load maps over https when the game itself uses https. This serves them below the web version of the game with nginx, and `/game/` stands for your path:
 ```nginx
-location /game/maps/ {
+location ^~ /game/maps/ {
     proxy_pass http://127.0.0.1:8016/;
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_read_timeout 120s;
 }
 ```
+The address for `MAP_SERVER_URL` in the `.env` of the game is then `https://your-site/game/maps`.
+
+`$remote_addr` has to be the real visitor. When another proxy sits in front, set up `real_ip` first, as everybody shares one limit otherwise.
+
 The web version loads maps without freezing when the browser may use threads, which takes two headers on the pages of the game. Without them it still works.
 ```nginx
 location /game/ {
@@ -42,10 +48,10 @@ location /game/ {
 ```
 Leave `MAP_TRUST_PROXY` at 0 when the server is reachable without a proxy, because visitors could make up their address otherwise.
 
-To move to new hardware, install it there and change the proxy. The cache can stay behind, as it fills itself again.
+To move to new hardware, copy `.env`, install it there and change the proxy. The cache can stay behind, as it fills itself again.
 
 ## Limits
-Change these with environment variables. `python3 map_server.py --help` lists all of them.
+Change these in `.env` or with environment variables. `python3 map_server.py --help` lists all of them.
 
 | Setting | Default | What it protects |
 | --- | --- | --- |

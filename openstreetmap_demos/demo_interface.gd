@@ -23,6 +23,8 @@ func get_loading_text() -> String:
 	var missing = 0 if map == null else map.count_missing_tiles()
 	if missing == 0:
 		return ""
+	if osm.map_server == "":
+		return "No map server is set, see README.md"
 	if http.is_waiting():
 		return "The map server is busy, trying again soon"
 	return "Loading map, %d of %d" % [ (2*map.size+1)*(2*map.size+1)-missing, (2*map.size+1)*(2*map.size+1) ]

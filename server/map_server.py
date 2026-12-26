@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Serves OpenStreetMap data for the game in small tiles, and keeps what it gets from Overpass on disk.
 
-Needs Python 3.9 or newer and no other packages. See README.md for how to install it, and SETTINGS for what can be changed with environment variables.
+Needs Python 3.9 or newer and no other packages. See README.md for how to install it, and SETTINGS for what can be changed in the .env file or with environment variables.
 """
 
 import collections
@@ -58,6 +58,20 @@ MAX_VISITORS = 20000
 AREA_KEYS = {"natural", "water", "waterway", "landuse", "leisure", "amenity", "golf"}
 MAX_AREAS = 60
 MAX_KNOWN_AREAS = 50000
+
+
+def read_env_file(path):
+    """Returns the values of lines like NAME=value, which may have quotes."""
+    result = {}
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            key, separator, value = line.strip().partition("=")
+            if separator and not key.startswith("#"):
+                value = value.strip()
+                if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                result[key.strip()] = value
+    return result
 
 
 def read_settings(environment):
@@ -468,7 +482,7 @@ def main():
         for key, (default, text) in SETTINGS.items():
             print("%-24s %s (%s)" % (key, text, default))
         return
-    settings = read_settings(os.environ)
+    settings = read_settings({**read_env_file(Path(__file__).resolve().with_name(".env")), **os.environ})
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with Server(settings) as server:
         log("serving maps on http://%s:%d with %d MB stored" % (settings["MAP_HOST"], settings["MAP_PORT"], server.maps.cache.total // 1000000))

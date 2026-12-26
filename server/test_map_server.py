@@ -181,6 +181,14 @@ class MapServerTest(unittest.TestCase):
             self.assertEqual((status, [relation.get("id") for relation in root.iter("relation")]), (200, [id]))
         self.assertEqual(self.overpass.count, 2)
 
+    def test_reads_settings_from_a_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = map_server.Path(folder) / ".env"
+            self.assertEqual(map_server.read_env_file(path), {})
+            path.write_text("# MAP_PORT=1\n\nMAP_PORT = 9000\nMAP_USER_AGENT=\"maps (https://example.org/?a=b)\"\n")
+            settings = map_server.read_settings({**map_server.read_env_file(path), "MAP_CACHE_MB": "5"})
+        self.assertEqual((settings["MAP_PORT"], settings["MAP_CACHE_MB"], settings["MAP_USER_AGENT"]), (9000, 5, "maps (https://example.org/?a=b)"))
+
     def test_serves_whole_areas(self):
         self.start()
         status, data, headers = self.get("/area/20.osm.gz")

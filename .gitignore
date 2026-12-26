@@ -5,3 +5,6 @@
 *.scn
 *~
 *.kra
+
+# Settings of this installation
+.env
