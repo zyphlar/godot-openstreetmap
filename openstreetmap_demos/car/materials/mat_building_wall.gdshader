@@ -3,6 +3,7 @@ shader_type spatial;
 render_mode blend_mix,depth_draw_opaque,cull_back,diffuse_lambert_wrap,specular_schlick_ggx;
 
 #include "res://addons/openstreetmap/materials/building_tint.gdshaderinc"
+#include "res://addons/openstreetmap/materials/building_kinds.gdshaderinc"
 
 uniform vec4 albedo : source_color;
 uniform sampler2D texture_albedo : source_color;
@@ -23,8 +24,11 @@ uniform vec3 uv1_offset;
 uniform vec3 uv2_scale;
 uniform vec3 uv2_offset;
 uniform sampler2D interior_tex : source_color;
+// The widths of the bays from buildings.gd in meters
+const float bay_widths[7] = float[](2.8, 3.2, 3.9, 3.5, 1.55, 3.5, 6.0);
 
 varying vec3 oI;
+varying vec2 kind_levels;
 
 vec3 hsv_to_rgb(vec3 c) {
 	vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
@@ -63,6 +67,7 @@ vec2 interior_uv(vec2 uv, vec3 rand) {
 }
 
 void vertex() {
+	kind_levels = CUSTOM0.xy;
 	UV=UV*uv1_scale.xy+uv1_offset.xy;
 	UV2=UV2*uv2_scale.xy+uv2_offset.xy;
 
@@ -83,7 +88,8 @@ void fragment() {
 	vec2 base_uv2 = UV2;
 	vec4 albedo_tex = texture(texture_albedo,base_uv);
 	int material = building_material(COLOR);
-	if (material == GLASS) {
+	int kind = int(round(abs(kind_levels.x)));
+	if (material == GLASS || kind > 0) {
 		// Glass walls don't need windows
 		albedo_tex.a = 0.0;
 	}
@@ -108,4 +114,21 @@ void fragment() {
 	EMISSION = 0.5*(1.0-ROUGHNESS)*interior.rgb*(material == GLASS ? 0.0 : 1.0);
 	METALLIC = mix(wall_metallic, METALLIC, albedo_tex.a);
 	ROUGHNESS = mix(wall_roughness, ROUGHNESS, albedo_tex.a);
+	if (kind > 0 && material != GLASS) {
+		// Levels are 3 meters high here like in the wall materials
+		float bay = bay_widths[kind] * UV.y;
+		vec2 meters = vec2(fract(UV.x) * bay, (kind_levels.y - UV2.y) * 3.0);
+		vec2 blur = vec2(fwidth(UV.x) * bay, fwidth(UV2.y) * 3.0) + 0.001;
+		vec2 pane;
+		vec3 wall = ALBEDO;
+		float glass = building_kind(kind, meters, bay, kind_levels.y * 3.0, 3.0, kind_levels.x > 0.0, dot(round(COLOR.rgb * 255.0), vec3(0.37, 0.61, 0.13)), blur, wall, pane);
+		// Rooms differ between levels
+		rand = rand3(vec2(floor(UV.x), floor(meters.y / 3.0) + 7.0));
+		vec4 room = texture(interior_tex, interior_uv(fract(pane), rand));
+		vec3 room_color = mix(hsv_to_rgb(vec3(dot(rand, vec3(2.0)), 0.3, 0.95)), room.rgb, room.a);
+		ALBEDO = mix(wall, vec3(0.03, 0.04, 0.05), glass);
+		EMISSION = 0.22 * glass * room_color * step(0.35, rand.y);
+		METALLIC = mix(METALLIC, 0.4, glass);
+		ROUGHNESS = mix(ROUGHNESS, 0.08, glass);
+	}
 }

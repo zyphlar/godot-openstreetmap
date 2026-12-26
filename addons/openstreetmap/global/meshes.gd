@@ -9,6 +9,8 @@ class BaseMesh:
 	var tangents
 	var uvs
 	var uv2s
+	# Two numbers for every vertex that shaders read from CUSTOM0.xy
+	var customs = PackedFloat32Array()
 
 	func add_to_mesh(mesh, material):
 		if vertices.size() > 0:
@@ -20,7 +22,11 @@ class BaseMesh:
 			surface_array[Mesh.ARRAY_COLOR] = colors
 			surface_array[Mesh.ARRAY_TEX_UV] = uvs
 			surface_array[Mesh.ARRAY_TEX_UV2] = uv2s
-			mesh.add_surface_from_arrays(primitive, surface_array)
+			var flags = 0
+			if !customs.is_empty():
+				surface_array[Mesh.ARRAY_CUSTOM0] = customs
+				flags = Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+			mesh.add_surface_from_arrays(primitive, surface_array, [ ], { }, flags)
 			mesh.surface_set_material(mesh.get_surface_count()-1, material)
 
 class Polygons:
@@ -56,6 +62,12 @@ class Walls:
 			uv2s = PackedVector2Array()
 		else:
 			uv2s = null
+
+	# Call this after every wall when any of them needs custom numbers
+	func add_custom(value: Vector2):
+		while customs.size() < 2*vertices.size():
+			customs.append(value.x)
+			customs.append(value.y)
 
 	func add_uv2(x, y):
 		uv2s.append(Vector2(x, y))

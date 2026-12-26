@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 30
+const TWM_VERSION = 31
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -77,6 +77,7 @@ var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/litera
 
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
+const BuildingKinds = preload("res://addons/openstreetmap/building_kinds.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
@@ -135,7 +136,7 @@ func parse_color(value: String) -> Color:
 	return UNKNOWN_COLOR if color.a == 0 else Color(color, 1)
 
 # Pass "building" or "roof" as the part to get its color from the tags of a way, with its material in the alpha
-func part_color(tags, part: String) -> Color:
+func part_color(tags, part: String, kind = 0, seed = 0) -> Color:
 	var color = parse_color(tags.get(part+":colour", ""))
 	for key in MATERIAL_KEYS[part]:
 		var material = tags.get(key, "").get_slice(";", 0).strip_edges().to_lower().replace(" ", "_")
@@ -145,6 +146,8 @@ func part_color(tags, part: String) -> Color:
 			if color == UNKNOWN_COLOR:
 				color = MATERIALS[material][1]
 			return Color(color, 1.0-MATERIAL_KINDS.find(MATERIALS[material][0])/51.0)
+	if part == "building" and color == UNKNOWN_COLOR:
+		return BuildingKinds.default_color(kind, seed, MATERIAL_KINDS)
 	return color
 
 func drives_on_left(lon: float, lat: float) -> bool:

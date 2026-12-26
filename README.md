@@ -25,6 +25,12 @@ This is also an example of how to bring more OSM data into a scene:
 3. `buildings.gd` passes them to the mesh as vertex colors.
 4. `materials/building_tint.gdshaderinc` applies them to the wall and roof textures. A vertex alpha of zero means the color is unknown, and other values tell the material.
 
+## Building types
+The vehicle demo draws houses, churches, shops, offices, government buildings and parking garages in their own style. The type comes from the tags of the building itself, which is the `building` value, or `amenity`, `shop`, `office`, `government` and `parking` when that's just `yes`. Shops and offices that are mapped as points inside a building don't count.
+
+- `building_kinds.gd` lists the tag values for every kind, and the colors for buildings that don't have one in OSM.
+- `materials/building_kinds.gdshaderinc` draws the windows, storefronts, pilasters and open parking decks. Add a kind to both files, and its bay width to `buildings.gd` and `mat_building_wall.gdshader`.
+
 ## 3D buildings
 Buildings follow the [Simple 3D Buildings](https://wiki.openstreetmap.org/wiki/Simple_3D_Buildings) tags. `building:part` areas replace the outline of their building, each with its own `height`, `min_height`, `building:levels`, `building:min_level`, colors and roof. Big Ben (51.5007, -0.1246) and Saint Basil's Cathedral (55.7525, 37.6231) are good places to look at.
 

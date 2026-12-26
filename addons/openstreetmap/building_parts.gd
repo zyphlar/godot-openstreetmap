@@ -5,6 +5,7 @@ extends RefCounted
 const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
 const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
+const Kinds = preload("res://addons/openstreetmap/building_kinds.gd")
 
 # Untagged small buildings get this roof slope
 const HOUSE_SLOPE = 0.45
@@ -14,7 +15,7 @@ const MAX_GAP = 6.0
 # These roof materials don't look right with tiles
 const SMOOTH_MATERIALS = [ "metal", "copper", "glass", "concrete", "tar_paper", "plants", "grass", "stone", "marble", "gravel", "plastic", "asphalt" ]
 
-# Literal buildings get one level and a flat roof where OSM has no tags, and the color callable takes tags and either building or roof
+# Literal buildings get one level and a flat roof where OSM has no tags, and the color callable takes tags, either building or roof, and a kind with a seed.
 static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, get_color: Callable) -> Array:
 	var outlines = [ ]
 	var parts = [ ]
@@ -274,6 +275,9 @@ static func _add(result, outer, holes, own_tags, building_tags, is_whole, scale,
 	var ridge = Roofs.find_ridge(shape, outer, tags) if shape in Roofs.RIDGE_SHAPES else null
 	if shape in Roofs.RIDGE_SHAPES and ridge == null:
 		shape = "flat"
+	var kind = Kinds.kind_of(tags, Heights.building_type(tags))
+	# The parts of a building share their color
+	var seed = hash(Vector2i((outer[0]*10.0).round())) if is_whole else hash(str(tags.get("name", ""))+str(tags.get("addr:housenumber", "")))
 	var pieces = Geometry.polygon_pieces(outer, holes)
 	var heights = Heights.resolve(own_tags, building_tags, shape, size, Roofs.rise_from_angle(shape, outer, tags, ridge), default_levels)
 	var planes = [ ]
@@ -317,10 +321,11 @@ static func _add(result, outer, holes, own_tags, building_tags, is_whole, scale,
 		eave = heights.eave*scale,
 		rows = heights.rows,
 		has_windows = heights.has_windows,
+		kind = kind,
 		roof_vertices = vertices,
 		roof_normals = roof.normals,
 		has_tiles = !(shape in [ "flat", "dome", "onion", "cone", "round" ]) and !(tags.get("roof:material", "") in SMOOTH_MATERIALS),
-		wall_color = get_color.call(tags, "building"),
+		wall_color = get_color.call(tags, "building", kind, seed),
 		roof_color = get_color.call(tags, "roof"),
 	})
 
