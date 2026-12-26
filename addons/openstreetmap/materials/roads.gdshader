@@ -9,9 +9,14 @@ uniform float wear : hint_range(0.0, 1.0) = 0.35;
 uniform float slab_size = 1.5;
 
 varying vec3 world_position;
+// Raise this when surfaces that lie on each other flicker in the distance
+const float LAYER_SORTING = 0.25;
 
 void vertex() {
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// Moves along the view, which changes the depth and nothing on the screen
+	vec3 camera = (inverse(MODELVIEW_MATRIX) * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	VERTEX = mix(VERTEX, camera, LAYER_SORTING * clamp(UV2.x, 0.0, 0.05));
 }
 
 void fragment() {

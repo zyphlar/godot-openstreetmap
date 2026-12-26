@@ -33,6 +33,8 @@ const BLUE = Color(0.12, 0.35, 0.8, PAINT)
 const PARKING_LAYER = -0.005
 const PATH_LAYER = 0.0
 const PATH_MARKING_LAYER = 0.003
+# Footways cover the bike paths they cross, with their markings
+const FOOTWAY_LAYER = 0.0045
 const SIDEWALK_LAYER = 0.006
 const CURB_LAYER = 0.012
 const SERVICE_LAYER = 0.018
@@ -57,6 +59,9 @@ var colors : PackedColorArray
 var uvs : PackedVector2Array
 var scale_factor = 1.0
 var height = 0.0
+# The shader sorts surfaces by their height above this, so set it for everything that has a height of its own
+var ground = 0.0
+var sort_layers
 # Set this to a raised piece, and everything that gets added follows its slope
 var slope_piece = null
 var slope_index = 0
@@ -67,6 +72,8 @@ func update_data(data):
 	vertices = PackedVector3Array()
 	colors = PackedColorArray()
 	uvs = PackedVector2Array()
+	sort_layers = PackedVector2Array()
+	ground = base_height
 	for lot in network.lots:
 		height = base_height+PARKING_LAYER
 		for piece in lot.pieces:
@@ -89,6 +96,7 @@ func update_data(data):
 	for piece in network.pieces:
 		slope_piece = piece if piece.is_raised else null
 		slope_index = 0
+		ground = base_height+piece.layer*BRIDGE_LAYER
 		add_piece(piece)
 		if draw_markings and piece.level != Network.PATH:
 			height = base_height+MARKING_LAYER+piece.layer*BRIDGE_LAYER
@@ -98,6 +106,7 @@ func update_data(data):
 			add_bike_path_markings(piece, YELLOW if network.yellow_center else WHITE)
 	slope_piece = null
 	for junction in network.junctions:
+		ground = base_height+junction.layer*BRIDGE_LAYER
 		add_junction(junction)
 	mesh = null
 	if vertices.is_empty():
@@ -111,6 +120,7 @@ func update_data(data):
 	surface_array[Mesh.ARRAY_NORMAL] = normals
 	surface_array[Mesh.ARRAY_COLOR] = colors
 	surface_array[Mesh.ARRAY_TEX_UV] = uvs
+	surface_array[Mesh.ARRAY_TEX_UV2] = sort_layers
 	mesh = ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
 	mesh.surface_set_material(0, material)
@@ -133,6 +143,7 @@ func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vecto
 		uvs.append(uv_b)
 	for i in range(3):
 		colors.append(color)
+		sort_layers.append(Vector2(height-ground, 0))
 
 func slope_height(p: Vector2) -> float:
 	var positions = slope_piece.positions
@@ -232,7 +243,7 @@ func add_piece(piece):
 					from = to
 		height = bridge+(ROAD_LAYER if piece.level == Network.ROAD else SERVICE_LAYER)
 	else:
-		height = bridge+PATH_LAYER
+		height = bridge+(PATH_LAYER if is_bike_path(piece) else FOOTWAY_LAYER)
 	var color = SURFACES[piece.surface]
 	if is_bike_path(piece):
 		color = BIKE_PATH
@@ -281,6 +292,7 @@ func add_face(a: Vector2, b: Vector2, raise_a: float, raise_b: float, top: float
 		vertices.append(corners[i])
 		uvs.append(Vector2.ZERO)
 		colors.append(CURB_FACE)
+		sort_layers.append(Vector2.ZERO)
 
 func add_curb_faces(piece, from: float, to: float, edge: int, outer: int, side: float, top: float):
 	var behind = side*Network.CURB_WIDTH*scale_factor
