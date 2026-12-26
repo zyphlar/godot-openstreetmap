@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 8
+const TWM_VERSION = 9
 
 # White with zero alpha marks a building part that has no color in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -58,6 +58,14 @@ func pos2tile(lon, lat):
 	var a = lat * PI / 180.0
 	var y = n * (1 - (log(tan(a) + 1.0/cos(a)) / PI)) * 0.5
 	return Vector2(x, y)
+
+# Use this for map data because a Vector2 of tile numbers is only precise to a few meters
+func pos_in_tile(lon: float, lat: float, x: int, y: int) -> Vector2:
+	var n = 1 << ZOOM
+	var a = lat * PI / 180.0
+	var tile_x = n * (lon / 360.0 + 0.5) - x
+	var tile_y = n * (1 - (log(tan(a) + 1.0/cos(a)) / PI)) * 0.5 - y
+	return Vector2(tile_x*TILE_SIZE, tile_y*TILE_SIZE)
 
 func tile2pos(x, y):
 	var n = 1 << ZOOM
@@ -136,9 +144,7 @@ func gen_twm(in_file, out_file, x, y):
 			stack.append( { name = name } )
 			# Operations that must be executed when entering an XML node
 			if name == "node":
-				var pos = pos2tile(float(parser.get_named_attribute_value("lon")), float(parser.get_named_attribute_value("lat")))
-				pos -= Vector2(x, y)
-				pos *= osm.TILE_SIZE
+				var pos = pos_in_tile(float(parser.get_named_attribute_value("lon")), float(parser.get_named_attribute_value("lat")), x, y)
 				var id = parser.get_named_attribute_value("id")
 				if nodes.has(id):
 					print("Duplicate node "+id)
