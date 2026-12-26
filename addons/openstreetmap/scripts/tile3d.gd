@@ -150,6 +150,7 @@ static func read_twm(twm_file_name) -> Dictionary:
 			var oy = file.get_float()
 			positions_list.append(Vector2(ox, oy))
 		result[object_type] = positions_list
+	result.artworks = file.get_var()
 	# Outlines of rivers and lakes that have a file of their own
 	result.areas = file.get_var()
 	file.close()

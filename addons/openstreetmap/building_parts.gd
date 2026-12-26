@@ -80,7 +80,7 @@ static func _close_gap(tower, part, scale, literal, get_color):
 	for p in tower.points:
 		var support = -1.0
 		for candidate in below:
-			var height = _roof_height(candidate.roof_vertices, p)
+			var height = roof_height(candidate.roof_vertices, p)
 			if height <= tower.bottom:
 				support = max(support, height)
 		if support >= 0:
@@ -91,7 +91,7 @@ static func _close_gap(tower, part, scale, literal, get_color):
 		tower.bottom = lowest
 
 # Returns the height of a roof above a point, or a negative number outside of it
-static func _roof_height(vertices: PackedVector3Array, point: Vector2) -> float:
+static func roof_height(vertices: PackedVector3Array, point: Vector2) -> float:
 	var highest = -1.0
 	for i in range(0, vertices.size(), 3):
 		var a = Vector2(vertices[i].x, vertices[i].z)

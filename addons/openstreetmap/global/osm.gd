@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 33
+const TWM_VERSION = 34
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -77,6 +77,7 @@ var map_server : String = EnvFile.map_server()
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
 
 const Areas = preload("res://addons/openstreetmap/areas.gd")
+const Artworks = preload("res://addons/openstreetmap/artworks.gd")
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
 const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
 const EnvFile = preload("res://addons/openstreetmap/scripts/env_file.gd")
@@ -479,7 +480,8 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	out.store_8(TWM_VERSION)
 	out.store_8(int(literal_buildings))
 	out.store_8(neighbors)
-	out.store_var(BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, part_color))
+	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, part_color)
+	out.store_var(buildings)
 	out.store_var(Areas.build(map.ways, map.relations, nodes, rect, rings))
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), Elevation.build(bridge_map.ways, bridge_map.nodes, Rect2(0, 0, TILE_SIZE, TILE_SIZE), scale))
@@ -491,6 +493,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	store_list(out, rocks)
 	store_list(out, post_boxes)
 	store_list(out, fountains)
+	out.store_var(Artworks.find(map, rect, scale, buildings, part_color))
 	out.store_var(Areas.incomplete_relations(map.relations, map.ways))
 	out.close()
 	return is_complete

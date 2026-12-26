@@ -77,6 +77,14 @@ Lanes use typical widths, scaled like the rest of the map. Traffic drives on the
 ## Car sounds
 `car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project.
 
+## Artwork
+`artworks.tscn` draws `tourism=artwork`, memorials, monuments and obelisks. Add it to the `map_objects` of a map. Statues, busts, sculptures, murals, reliefs, stones, obelisks, plaques, totem poles and crosses each have a shape in `artworks.gd`, and `KINDS` there tells which `artwork_type` or `memorial` gets which one.
+
+- `height`, `min_height`, `colour`, `material` and `direction` count. A statue with `location=roof` stands on the roof below it instead of the ground.
+- Without a direction, artwork looks at the closest street, and at the street of its address on a building.
+- Names and subjects pick a rider, a pioneer or one of the `ANIMALS`. OSM doesn't describe other artwork, and it gets a plain figure or an abstract shape.
+- Murals, reliefs and plaques hang on the closest wall, and murals show a made-up pattern.
+
 ## Grass and water
 `areas.gd` collects mapped parks, gardens, lawns, woods, cemeteries, school grounds and residential land as grass, plus rivers, lakes and pools as water. Meadows, heath and woods get tall grass in the vehicle demo, and everything else is a mowed lawn. Change its `GREEN` and `WILD` lists to pick other kinds of land. A river's outline often continues for miles outside a tile, so the complete outline is downloaded once and shared by every tile along it.
 

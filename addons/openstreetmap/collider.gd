@@ -22,7 +22,7 @@ func update_data(data):
 
 # Tiles call this outside the main thread, so it only returns the faces
 func build(data) -> Dictionary:
-	return { bridges = Bridges.collision_faces(data.road_network) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings) if walls else PackedVector3Array() }
+	return { bridges = Bridges.collision_faces(data.road_network) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data) if walls else PackedVector3Array() }
 
 func show_built(built):
 	if bridges:
@@ -40,6 +40,20 @@ static func get_shape(faces: PackedVector3Array) -> Shape3D:
 	var shape = ConcavePolygonShape3D.new()
 	shape.set_faces(faces)
 	return shape
+
+# Statues and other artwork on the ground stop vehicles and people like a pillar
+static func artwork_faces(data) -> PackedVector3Array:
+	var faces = PackedVector3Array()
+	for artwork in data.artworks:
+		if artwork.bottom > 0 or artwork.on_wall:
+			continue
+		var half = clamp(0.2*artwork.height, 0.2*data.road_network.scale, 1.2*data.road_network.scale)
+		for i in range(4):
+			var from = artwork.position+half*Vector2(1, 1).rotated(0.5*PI*i)
+			var to = artwork.position+half*Vector2(1, 1).rotated(0.5*PI*(i+1))
+			for corner in [ [ from, 0 ], [ from, 3 ], [ to, 0 ], [ from, 3 ], [ to, 3 ], [ to, 0 ] ]:
+				faces.append(Vector3(corner[0].x, corner[1], corner[0].y))
+	return faces
 
 static func wall_faces(buildings: Array) -> PackedVector3Array:
 	var faces = PackedVector3Array()
