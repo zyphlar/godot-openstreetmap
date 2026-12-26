@@ -61,6 +61,9 @@ func show_locations(is_open: bool):
 	locations.visible = is_open
 	$Location.text = "Close" if is_open else "Location"
 	$TouchControls.set_enabled(!is_open)
+	# These would show through the form
+	$HUD.visible = !is_open
+	$Loading.visible = !is_open
 
 func _on_Location_pressed():
 	show_locations(!locations.visible)
