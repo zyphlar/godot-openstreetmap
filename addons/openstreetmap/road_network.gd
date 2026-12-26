@@ -35,6 +35,8 @@ const DECK_EDGE = 0.3
 const DECK_THICKNESS = 0.8
 const PIER_SPACING = 28.0
 const PIER_SIZE = 1.4
+# Free space between a pier and the roads and paths beside it
+const PIER_MARGIN = 0.8
 # Cells of the grid that finds the raised roads at a point
 const CELL = 12.0
 # Lower ends of a bridge rest on walls, and higher ones on piers
@@ -899,6 +901,7 @@ static func _corner_curve(center, a, b, right_extra, left_extra, scale) -> Packe
 static func _add_decks(network, pieces, raised, scale):
 	var grid = _segment_grid(raised, CELL*scale)
 	var edge = DECK_EDGE*scale
+	var areas = [ ] if raised.is_empty() else pieces.map(_area_of)
 	for piece in raised:
 		var next_pier = 0.5*PIER_SPACING*scale
 		# Decks stop where a junction takes over
@@ -921,13 +924,16 @@ static func _add_decks(network, pieces, raised, scale):
 				var ends = [ quad[side], 0.5*(quad[side]+quad[side+2]), quad[side+2] ]
 				walls.append(!ends.any(func(point): return _is_on_deck(point, 0.5*(heights[0]+heights[1]), piece, grid, network.junctions, scale)))
 			network.decks.append({ points = PackedVector2Array(quad), heights = quad_heights, walls = walls, is_bridge = piece.is_bridge })
-			if piece.is_bridge and piece.s[i+1] > next_pier:
-				next_pier = piece.s[i+1]+PIER_SPACING*scale
+			if piece.is_bridge and piece.s[i+1] > next_pier and heights[1] > WALL_HEIGHT*scale:
 				var width = piece.base_bounds[-1]-piece.base_bounds[0]
-				var center = point_at(piece, s[1], 0.5*(piece.base_bounds[0]+piece.base_bounds[-1]))
-				if heights[1] > WALL_HEIGHT*scale and !_is_on_road(center, pieces.filter(func(other): return !other.is_bridge or _height_near(other, center) < heights[1]-scale), network.junctions):
-					var direction = (piece.positions[i+1]-piece.positions[i]).normalized()
-					network.piers.append({ position = center, direction = direction, height = heights[1]-DECK_THICKNESS*scale, width = clamp(0.45*width, PIER_SIZE*scale, 5.0*scale) })
+				var pier = {
+					position = point_at(piece, s[1], 0.5*(piece.base_bounds[0]+piece.base_bounds[-1])), direction = (piece.positions[i+1]-piece.positions[i]).normalized(),
+					height = heights[1]-DECK_THICKNESS*scale, width = clamp(0.45*width, PIER_SIZE*scale, 5.0*scale),
+				}
+				# Piers that would block a road move on to the next free place
+				if !_blocks_road(pier, pieces, areas, network.junctions, scale):
+					next_pier = piece.s[i+1]+PIER_SPACING*scale
+					network.piers.append(pier)
 	for junction in network.junctions:
 		if junction.is_raised:
 			for side in junction.sides:
@@ -953,6 +959,36 @@ static func _segment_grid(raised, cell: float) -> Dictionary:
 						grid[key] = [ ]
 					grid[key].append([ piece, i ])
 	return grid
+
+static func _area_of(piece) -> Rect2:
+	var area = Rect2(piece.positions[0], Vector2.ZERO)
+	for p in piece.positions:
+		area = area.expand(p)
+	return area.grow(piece.base_bounds[-1]-piece.base_bounds[0])
+
+# Checks the whole footprint of a pier against everything that passes below its top
+static func _blocks_road(pier, pieces, areas, junctions, scale) -> bool:
+	var margin = PIER_MARGIN*scale
+	var along = (0.5*PIER_SIZE*scale+margin)*pier.direction
+	var across = (0.5*pier.width+margin)*_normal(pier.direction)
+	var corners = PackedVector2Array([ pier.position-along-across, pier.position+along-across, pier.position+along+across, pier.position-along+across ])
+	var reach = along.length()+across.length()
+	for junction in junctions:
+		if (!junction.is_raised or junction.center_height < pier.height-scale) and !Geometry2D.intersect_polygons(corners, junction.outline).is_empty():
+			return true
+	for i in range(pieces.size()):
+		var piece = pieces[i]
+		if !areas[i].grow(reach).has_point(pier.position) or _height_near(piece, pier.position) > pier.height-scale:
+			continue
+		for j in range(piece.positions.size()-1):
+			if Geometry2D.get_closest_point_to_segment(pier.position, piece.positions[j], piece.positions[j+1]).distance_to(pier.position) > reach+piece.base_bounds[-1]-piece.base_bounds[0]:
+				continue
+			var strip = PackedVector2Array()
+			for corner in [ [ j, 0 ], [ j+1, 0 ], [ j+1, -1 ], [ j, -1 ] ]:
+				strip.append(piece.positions[corner[0]]+piece.bounds[corner[0]][corner[1]]*piece.offsets[corner[0]])
+			if !Geometry2D.intersect_polygons(corners, strip).is_empty():
+				return true
+	return false
 
 static func _height_near(piece, point) -> float:
 	var nearest = INF
