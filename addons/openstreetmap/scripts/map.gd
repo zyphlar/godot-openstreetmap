@@ -5,7 +5,8 @@ extends Node3D
 @export var map_objects: Array = []
 
 @onready var tile_class = load(tile_model)
-var reference_position = Vector2(0, 0)
+# Tile coordinates of the scene origin, and loaded tiles follow when it changes
+var reference_position = Vector2(0, 0) : set = set_reference_position
 var x = null
 var y = null
 var tiles = []
@@ -17,6 +18,11 @@ func _ready():
 
 func _exit_tree():
 	http.cancel()
+
+func set_reference_position(p):
+	reference_position = p
+	for t in tiles:
+		t.update_position()
 
 func tile_distance(t):
 	return sqrt((t.x-x)*(t.x-x)+(t.y-y)*(t.y-y))
@@ -42,6 +48,7 @@ func set_center(p):
 				var name = "tile_3d_"+str(t.x)+"_"+str(t.y)
 				if has_node(name):
 					get_node(name).show()
+					get_node(name).resume_loading()
 				else:
 					needed_tiles.append(t)
 		var free_tiles = []

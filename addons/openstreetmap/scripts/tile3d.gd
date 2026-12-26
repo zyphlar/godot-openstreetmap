@@ -39,9 +39,19 @@ func set_tile(_x, _y):
 	y = _y
 	osm_x = int(x/OSM_SIZE)*OSM_SIZE
 	osm_y = int(y/OSM_SIZE)*OSM_SIZE
+	data = {}
+	update_position()
+	set_name("tile_3d_"+str(x)+"_"+str(y))
+	resume_loading()
+
+func update_position():
 	var rp = get_parent().reference_position
 	set_position(osm.TILE_SIZE*Vector3(x-rp.x, 0, y-rp.y))
-	set_name("tile_3d_"+str(x)+"_"+str(y))
+
+# Call this after cancelling downloads, and tiles that already have data will ignore it
+func resume_loading():
+	if !data.is_empty():
+		return
 	var twm_file_name = "user://tiles3d/twm/"+"tile_"+str(osm.ZOOM)+"_"+str(x)+"_"+str(y)+".twm"
 	var osm_file_name = "user://tiles3d/osm/"+"tile_"+str(osm.ZOOM)+"_"+str(osm_x)+"_"+str(osm_y)+".osm"
 	update_tile(twm_file_name, osm_file_name)
