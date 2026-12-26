@@ -27,8 +27,10 @@ func use_phone_layout(phone_theme: Theme):
 	add_child(Control.new())
 	var button = Button.new()
 	button.text = "Go"
-	button.pressed.connect(submit_location.bind(""))
+	button.pressed.connect(go)
 	add_child(button)
+	for field in [ $Latitude, $Longitude ]:
+		field.text_changed.connect(forget_city)
 	resized.connect(queue_redraw)
 	get_window().size_changed.connect(place_panel)
 	place_panel()
@@ -51,14 +53,22 @@ func select_country(i):
 		$City.add_item(c.city)
 	select_city(0)
 
-func pick_city(i):
-	select_city(i)
-	closed.emit()
-
+# Phones only fill in the coordinates here, and load the map when people press Go
 func select_city(i):
 	$Latitude.text = str(cities[country_index].cities[i].lat)
 	$Longitude.text = str(cities[country_index].cities[i].lon)
+	if !is_phone_layout:
+		commit_location("")
+
+func go():
 	commit_location("")
+	closed.emit()
+
+# The lists shouldn't name a city after somebody types other coordinates
+func forget_city(_new_text):
+	$Country.select(-1)
+	$Country.text = "Country"
+	$City.clear()
 
 # Shows coordinates that didn't come from the city list
 func show_location(lat, lon):
