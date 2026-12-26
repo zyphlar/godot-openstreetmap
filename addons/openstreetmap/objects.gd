@@ -11,6 +11,14 @@ func _ready():
 	for i in range(scenes.size()):
 		objects.append([])
 
+# Pooled objects outside the tree must be freed by hand
+func _notification(what):
+	if what == NOTIFICATION_PREDELETE:
+		for pool in objects:
+			for object in pool:
+				if is_instance_valid(object) and object.get_parent() == null:
+					object.free()
+
 func update_data(data):
 	var choice = scenes.size()
 	for c in get_children():
@@ -24,6 +32,6 @@ func update_data(data):
 			objects[object_index].append(scenes[object_index].instantiate()) #TODO
 		var object = objects[object_index][object_count[object_index]]
 		object_count[object_index] += 1
-		object.translate(Vector3(p.x, 0, p.y))
-		object.rotate_y((p.x+p.y)*6.28)
+		# Set the whole transform because pooled objects keep the one from their previous tile
+		object.transform = Transform3D(Basis(Vector3.UP, (p.x+p.y)*6.28), Vector3(p.x, 0, p.y))
 		add_child(object)

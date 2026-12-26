@@ -1,6 +1,6 @@
 extends Node3D
 
-@onready var camera = get_node("Camera")
+@onready var camera = get_node_or_null("Camera")
 @onready var map = get_node("Map")
 
 var quads = []
