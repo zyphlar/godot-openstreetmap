@@ -1,3 +1,5 @@
+#include "res://addons/openstreetmap/materials/vertex_color.gdshaderinc"
+
 // The vertex alpha is zero without a color, and otherwise it tells the kind of material in steps of 5/255 below one, in the order of osm.MATERIAL_KINDS
 const int BRICK = 1;
 const int STONE = 2;
@@ -14,7 +16,7 @@ int building_material(vec4 vertex_color) {
 }
 
 vec3 building_color(vec4 vertex_color) {
-	return mix(pow((vertex_color.rgb + vec3(0.055)) / 1.055, vec3(2.4)), vertex_color.rgb / 12.92, lessThan(vertex_color.rgb, vec3(0.04045)));
+	return linear_vertex_color(vertex_color.rgb);
 }
 
 // Recolors a texture with a building color from the mesh, and returns it unchanged where the vertex alpha is zero

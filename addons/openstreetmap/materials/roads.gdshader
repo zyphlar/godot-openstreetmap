@@ -1,5 +1,7 @@
 shader_type spatial;
 
+#include "res://addons/openstreetmap/materials/vertex_color.gdshaderinc"
+
 // Vertex colors carry the surface color, and their alpha is 0 for plain surfaces, 0.5 for slabs and 1 for paint
 uniform sampler2D noise : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform float grain : hint_range(0.0, 1.0) = 0.35;
@@ -15,7 +17,7 @@ void vertex() {
 void fragment() {
 	float fine = texture(noise, world_position.xz * 0.35).r;
 	float patches = texture(noise, world_position.xz * 0.013).r;
-	vec3 color = pow(COLOR.rgb, vec3(2.2));
+	vec3 color = linear_vertex_color(COLOR.rgb);
 	float paint = step(0.75, COLOR.a);
 	float slabs = step(0.25, COLOR.a) * (1.0 - paint);
 	color *= 1.0 + grain * (fine - 0.5) + grain * (patches - 0.5);
