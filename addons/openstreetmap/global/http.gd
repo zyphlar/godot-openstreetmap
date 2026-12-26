@@ -38,12 +38,12 @@ func cancel():
 func _on_HTTPRequest_completed(result, response_code, headers, body):
 	downloading = false
 	var request = queue.front()
-	if result == RESULT_SUCCESS:
+	if result == RESULT_SUCCESS and response_code == 200:
 		DirAccess.rename_absolute("user://http_download", request.file)
 		print("Downloaded "+request.url)
 		for a in request.actions:
 			a.object.callv(a.method, a.args)
 	else:
-		print("HTTP request for "+request.url+" failed")
+		print("HTTP request for "+request.url+" failed (result "+str(result)+", HTTP status "+str(response_code)+")")
 	queue.pop_front()
 	process_queue()

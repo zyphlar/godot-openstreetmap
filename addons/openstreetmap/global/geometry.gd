@@ -167,7 +167,7 @@ static func create_straight_skeleton(polygon, canvas_item = null, epsilon = 0.01
 			if canvas_item != null: canvas_item.draw_line(p1, p2, Color(1, 0, 0))
 			var b = (p1-p2).normalized()+(p3-p2).normalized()
 			var angle = 0.5*(p1-p2).angle_to(p3-p2)
-			b = b.normalized() / sin(angle)
+			b = Vector2.ZERO if is_zero_approx(sin(angle)) else b.normalized() / sin(angle)
 			points[i2].b = b
 			points[i2].is_reflex = (sin(angle) < 0)
 			if first_pass:

@@ -53,7 +53,7 @@ func update_tile(twm_file_name, osm_file_name):
 		var pos1 = osm.tile2pos(osm_x, osm_y)
 		var pos2 = osm.tile2pos(osm_x+OSM_SIZE, osm_y+OSM_SIZE)
 		set_state("Downloading")
-		http.download("http://api.openstreetmap.org/api/0.6/map?bbox="+str(pos1.x)+","+str(pos2.y)+","+str(pos2.x)+","+str(pos1.y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
+		http.download("https://api.openstreetmap.org/api/0.6/map?bbox="+str(pos1.x)+","+str(pos2.y)+","+str(pos2.x)+","+str(pos1.y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
 		return
 	set_state("Waiting")
 	#background.run(self, "do_update_tile", {twm_file_name = twm_file_name, osm_file_name = osm_file_name})

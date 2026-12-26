@@ -17,10 +17,7 @@ func get_var(n, d):
 		return d
 
 func set_var(n, v):
-	### TODO: THIS BREAKS THE GAME
-	### Invalid set index '' (on base: Transform3D') with value of type 'float'
-	### variables[n] = v
-	pass
+	variables[n] = v
 
 func read():
 #	if not FileAccess.file_exists(variables_file_name):
@@ -28,7 +25,9 @@ func read():
 
 	var file = FileAccess.open(variables_file_name, FileAccess.READ)
 	if file != null:
-		variables = file.get_var()
+		var saved = file.get_var()
+		if saved is Dictionary:
+			variables = saved
 		file.close()
 
 func write():
