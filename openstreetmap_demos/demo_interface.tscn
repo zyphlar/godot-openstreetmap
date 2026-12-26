@@ -1,7 +1,8 @@
-[gd_scene load_steps=2 format=3 uid="uid://bwn11q77t1244"]
+[gd_scene load_steps=3 format=3 uid="uid://bwn11q77t1244"]
 
 [ext_resource type="Script" path="res://openstreetmap_demos/demo_interface.gd" id="1"]
 [ext_resource type="Script" path="res://openstreetmap_demos/hud.gd" id="2"]
+[ext_resource type="Script" path="res://openstreetmap_demos/touch_controls.gd" id="3"]
 
 [node name="UserInterface" type="CanvasLayer"]
 script = ExtResource("1")
@@ -12,6 +13,13 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 script = ExtResource("2")
+
+[node name="TouchControls" type="Control" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("3")
 
 [node name="BackToMenu" type="Button" parent="."]
 offset_right = 112.0

@@ -9,6 +9,8 @@ var zoom = 1 : set = set_zoom, get = get_zoom
 
 var drag = false
 var touch_pos = Vector2(0, 0)
+# Two of these fingers zoom
+var fingers = { }
 
 signal moved_to(p)
 
@@ -48,6 +50,16 @@ func rotate_camera(rx, ry):
 	camera.set_position(zoom * Vector3(0, 100-62*angle*angle, 0))
 
 func _input(event):
+	if event is InputEventScreenTouch:
+		if event.is_pressed():
+			fingers[event.index] = event.position
+		else:
+			fingers.erase(event.index)
+	if event is InputEventScreenDrag && fingers.has(event.index):
+		var before = finger_distance()
+		fingers[event.index] = event.position
+		if fingers.size() == 2:
+			set_zoom(get_zoom()*before/max(finger_distance(), 1.0))
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			drag = event.is_pressed()
@@ -56,11 +68,15 @@ func _input(event):
 			set_zoom(get_zoom()*1.05)
 		elif event.is_pressed() && event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			set_zoom(get_zoom()/1.05)
-	if event is InputEventMouseMotion && drag:
+	if event is InputEventMouseMotion && drag && fingers.size() < 2:
 		var rx = event.position.y-touch_pos.y
 		var ry = -0.004*(event.position.x-touch_pos.x)
 		rotate_camera(rx, ry)
 		touch_pos = event.position
+
+func finger_distance() -> float:
+	var points = fingers.values()
+	return points[0].distance_to(points[1]) if points.size() == 2 else 1.0
 
 func _physics_process(delta):
 	if moving:
