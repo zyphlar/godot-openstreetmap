@@ -275,6 +275,34 @@ func parse_map(in_file: String, x: int, y: int) -> Dictionary:
 func map_file(x: int, y: int) -> String:
 	return "user://tiles3d/osm/tile_"+str(ZOOM)+"_"+str(x)+"_"+str(y)+".osm"
 
+const STORAGE = [ "user://tiles3d/twm", "user://tiles3d/osm" ]
+
+func stored_files() -> Array:
+	var files = [ ]
+	for folder in STORAGE:
+		if DirAccess.dir_exists_absolute(folder):
+			files.append_array(Array(DirAccess.get_files_at(folder)).map(func(name): return folder.path_join(name)))
+	return files
+
+# Returns how many bytes the downloaded maps and converted tiles take up
+func storage_size() -> int:
+	var size = 0
+	for name in stored_files():
+		var file = FileAccess.open(name, FileAccess.READ)
+		size += file.get_length() if file != null else 0
+	return size
+
+# Only call this while no map is open, and everything is downloaded again when it's needed
+func clear_storage():
+	for name in stored_files():
+		DirAccess.remove_absolute(name)
+	recent_maps.clear()
+	bridge_files.clear()
+	area_cache.clear()
+	http.failed.clear()
+	if OS.has_feature("web"):
+		JavaScriptBridge.force_fs_sync()
+
 func map_url(x: int, y: int) -> String:
 	var corner = tile2pos(x, y)
 	var opposite = tile2pos(x+1, y+1)

@@ -24,6 +24,15 @@ static func hides_graphics() -> bool:
 		is_protected = true if OS.has_feature("web") and JavaScriptBridge.eval(CHECK, true) else false
 	return is_protected
 
+# Some privacy settings turn sound off for all pages
+static func has_sound() -> bool:
+	return !OS.has_feature("web") or (true if JavaScriptBridge.eval("Boolean(window.AudioContext || window.webkitAudioContext)", true) else false)
+
+# Browsers keep showing the version that they stored until all pages of an app are closed, and this reloads the page with the new one
+static func update_app():
+	if OS.has_feature("web") and JavaScriptBridge.pwa_needs_update():
+		JavaScriptBridge.pwa_update()
+
 # Returns the part of the address that browsers use for settings of a whole site, such as example.com
 static func get_site_domain() -> String:
 	var labels = str(JavaScriptBridge.eval("location.hostname", true)).split(".")

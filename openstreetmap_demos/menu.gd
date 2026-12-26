@@ -21,17 +21,41 @@ func _ready():
 	if TouchControls.is_phone():
 		TouchControls.scale_interface(get_window())
 		theme = TouchControls.get_phone_theme()
+	Browser.update_app()
+	if OS.has_feature("web"):
+		JavaScriptBridge.pwa_update_available.connect(Browser.update_app)
 	$VBoxContainer/Protection.visible = Browser.hides_graphics()
+	$VBoxContainer/Sound.visible = !Browser.has_sound()
+	$VBoxContainer/Version.text = "Version "+ProjectSettings.get_setting("application/config/version")
+	show_storage()
 	resized.connect(fit_notice)
 	fit_notice()
 
 # Narrow phones wrap the text of the notice earlier, and low ones need the buttons side by side
 func fit_notice():
 	$VBoxContainer/Protection.custom_minimum_size.x = min(size.x-24, 560)
-	$VBoxContainer/Buttons.columns = 2 if $VBoxContainer/Protection.visible and size.y < 420 else 1
+	$VBoxContainer/Sound.custom_minimum_size.x = min(size.x-24, 560)
+	$VBoxContainer/Buttons.columns = 2 if size.y < 420 else 1
 
 func _process(_delta):
 	$VBoxContainer/Buttons/FullScreen.visible = DemoInterface.can_fill_screen()
+
+# The first press only asks, because all maps have to be downloaded again afterward
+var is_asking = false
+
+func show_storage():
+	is_asking = false
+	var size = osm.storage_size()
+	$VBoxContainer/Buttons/Storage.text = "Clear storage (%s)" % String.humanize_size(size) if size > 0 else "Storage is empty"
+	$VBoxContainer/Buttons/Storage.disabled = size == 0
+
+func _on_Storage_pressed():
+	if is_asking:
+		osm.clear_storage()
+		show_storage()
+	else:
+		is_asking = true
+		$VBoxContainer/Buttons/Storage.text = "Delete all stored maps?"
 
 func _on_FullScreen_pressed():
 	DemoInterface.fill_screen()

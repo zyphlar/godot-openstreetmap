@@ -4,7 +4,7 @@
 Rendering 3d scenes from openstreetmap data...
 
 ## Running
-Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles are downloaded from the OpenStreetMap API and cached under `user://tiles3d`. OpenStreetMap limits how much one address may download, and the demos wait and try again when that happens. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
+Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles are downloaded from the OpenStreetMap API and cached under `user://tiles3d`. OpenStreetMap limits how much one address may download, and the demos wait and try again when that happens. The menu shows how much space that takes and can clear it. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
 
 - **Simple demo**: map view, arrow keys to move, drag to rotate, wheel to zoom
 - **Vehicle demo**: arrow keys to drive, space to brake
