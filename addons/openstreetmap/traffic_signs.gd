@@ -1,13 +1,16 @@
 extends MeshInstance3D
 
-# Draws the traffic lights and stop signs of a tile, one for every direction of travel that OSM maps them for
+# Draws the traffic lights, stop signs and street names of a tile from the signs of its road network
 
 @export var material : Material
+@export var text_material : Material
 
 const POLE = Color(0.42, 0.44, 0.45)
 const HOUSING = Color(0.09, 0.09, 0.08)
 const SIGN_RED = Color(0.72, 0.06, 0.08)
 const SIGN_WHITE = Color(0.94, 0.94, 0.92)
+const NAME_GREEN = Color(0.0, 0.36, 0.22)
+const NAME_BLUE = Color(0.05, 0.17, 0.42)
 const LAMPS = [ Color(1.0, 0.12, 0.08), Color(1.0, 0.7, 0.05), Color(0.1, 0.95, 0.45) ]
 
 # These are in meters
@@ -16,6 +19,8 @@ const SIGN_RADIUS = 0.42
 const POLE_HEIGHT = 3.6
 const MAST_HEIGHT = 5.9
 const HEAD_SIZE = Vector3(0.38, 1.1, 0.24)
+const NAME_HEIGHT = 2.7
+const BLADE_HEIGHT = 0.32
 const LETTER_SIZE = Vector2(0.12, 0.26)
 # Strokes from the top left corner of a letter, with one as its full width and height
 const LETTERS = [
@@ -24,6 +29,9 @@ const LETTERS = [
 	[ 0, 0.15, 0.2, 0, 0.8, 0, 1, 0.15, 1, 0.85, 0.8, 1, 0.2, 1, 0, 0.85, 0, 0.15 ],
 	[ 0, 1, 0, 0, 0.8, 0, 1, 0.12, 1, 0.42, 0.8, 0.54, 0, 0.54 ],
 ]
+
+# Many signs share a name, and all tiles share these meshes
+static var text_meshes = { }
 
 var vertices : PackedVector3Array
 var normals : PackedVector3Array
@@ -38,7 +46,14 @@ func update_data(data):
 	normals = PackedVector3Array()
 	colors = PackedColorArray()
 	uvs = PackedVector2Array()
+	var text = SurfaceTool.new()
+	text.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var has_text = false
 	for traffic_sign in network.signs:
+		if traffic_sign.kind == "street_name":
+			add_name_sign(text, traffic_sign, network.scale, NAME_GREEN if network.yellow_center else NAME_BLUE)
+			has_text = true
+			continue
 		var ahead = Vector3(traffic_sign.direction.x, 0, traffic_sign.direction.y)
 		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, 0, traffic_sign.position.y))
 		if traffic_sign.kind == "stop":
@@ -57,6 +72,9 @@ func update_data(data):
 	mesh = ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
 	mesh.surface_set_material(0, material)
+	if has_text:
+		text.commit(mesh)
+		mesh.surface_set_material(1, text_material)
 
 # The points have to form a flat convex polygon, and lamp is the uv that tells the shader when it's lit
 func add_face(points: Array, normal: Vector3, color: Color, lamp = Vector2.ZERO):
@@ -102,6 +120,32 @@ func add_stop_sign():
 			var along = 0.018*(b-a).normalized()
 			var side = Vector3(-along.y, along.x, 0)
 			add_face([ a-along-side, b+along-side, b+along+side, a-along+side ], Vector3.BACK, SIGN_WHITE)
+
+static func get_text_mesh(text: String) -> TextMesh:
+	if !text_meshes.has(text):
+		var text_mesh = TextMesh.new()
+		text_mesh.text = text
+		text_mesh.font_size = 32
+		text_mesh.pixel_size = 0.0085
+		text_mesh.depth = 0.0
+		text_mesh.curve_step = 5.0
+		text_meshes[text] = text_mesh
+	return text_meshes[text]
+
+# Every name runs along its own street and can be read from both sides
+func add_name_sign(text: SurfaceTool, name_sign, units_per_meter: float, color: Color):
+	var origin = Vector3(name_sign.position.x, 0, name_sign.position.y)
+	for i in range(name_sign.names.size()):
+		var along = Vector3(name_sign.directions[i].x, 0, name_sign.directions[i].y)
+		frame = Transform3D(Basis(along, Vector3.UP, along.cross(Vector3.UP)).scaled(units_per_meter*Vector3.ONE), origin)
+		if i == 0:
+			var height = NAME_HEIGHT+BLADE_HEIGHT*name_sign.names.size()
+			add_box(Vector3(0, 0.5*height, 0), Vector3(0.07, height, 0.07), POLE)
+		var center = Vector3(0, NAME_HEIGHT+(i+0.5)*(BLADE_HEIGHT+0.02), 0)
+		var text_mesh = get_text_mesh(name_sign.names[i])
+		add_box(center, Vector3(text_mesh.get_aabb().size.x+0.24, BLADE_HEIGHT, 0.08), color)
+		for turn in [ 0.0, PI ]:
+			text.append_from(text_mesh, 0, frame*Transform3D(Basis(Vector3.UP, turn), center+Vector3(0, 0, 0.045).rotated(Vector3.UP, turn)))
 
 # Wide roads get an arm that carries a second head over the lanes, and a negative reach points left
 func add_traffic_light(reach: float, phase: int):

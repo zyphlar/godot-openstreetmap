@@ -20,6 +20,7 @@ const CROSSING_WIDTH = 3.0
 const CURB_WIDTH = 0.2
 const CIRCLE_RADIUS = 6.0
 const SIGN_DISTANCE = 0.6
+const NAME_SIGN_DISTANCE = 2.4
 const MAX_ARM = 11.0
 # Shorter roads between two traffic lights belong to the middle of one large intersection
 const INTERSECTION_SIZE = 40.0
@@ -86,6 +87,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 				if road.level > street.level:
 					street = road
 			network.junctions.append(_circle_shape(nodes[ref], street, scale))
+	_add_name_signs(network, junctions, pieces, nodes, rect, scale)
 	for piece in pieces:
 		if piece.visible.has(1):
 			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent" ]:
@@ -168,6 +170,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		refs = refs,
 		tiles = tiles,
 		level = level,
+		name = tags.get("name", ""),
 		layer = clampi(int(tags.get("layer", "0")), 0, 5),
 		surface = surface,
 		lanes = lanes,
@@ -589,6 +592,80 @@ static func _place_sign(piece, control, scale, drive_on_left) -> Dictionary:
 # Lights of streets that cross each other belong to different phases
 static func _sign(kind, position, direction, reach) -> Dictionary:
 	return { kind = kind, position = position, direction = direction, reach = reach, phase = 0 if abs(direction.x) > abs(direction.y) else 1 }
+
+# Puts street names on the outer corners of an intersection, even when it consists of several junctions
+static func _add_name_signs(network, junctions, pieces, nodes, rect, scale):
+	var groups = [ ]
+	for ref in junctions:
+		var ends = junctions[ref]
+		var names = { }
+		var corners = [ ]
+		for i in range(ends.size()):
+			var a = ends[i]
+			var b = ends[(i+1)%ends.size()]
+			names[a.piece.name] = true
+			var angle = fposmod(b.outward.angle()-a.outward.angle(), TAU)
+			if a.piece.name == "" or b.piece.name == "" or a.piece.name == b.piece.name or angle < 0.6 or angle > PI-0.6:
+				continue
+			var corner = _corner(a, b, a.right, b.left)
+			if corner.x < MAX_CUT*scale and corner.y < MAX_CUT*scale:
+				var position = nodes[ref]+a.outward*corner.x+_normal(a.outward)*a.right+NAME_SIGN_DISTANCE*scale*(a.outward+b.outward).normalized()
+				corners.append({ kind = "street_name", position = position, names = [ a.piece.name, b.piece.name ], directions = [ a.outward, b.outward ] })
+		if corners.is_empty():
+			continue
+		var key = names.keys()
+		key.sort()
+		var group = null
+		for candidate in groups:
+			if candidate.key == key and candidate.centers[0].distance_to(nodes[ref]) < INTERSECTION_SIZE*scale:
+				group = candidate
+				break
+		if group == null:
+			group = { key = key, centers = [ ], corners = [ ] }
+			groups.append(group)
+		group.centers.append(nodes[ref])
+		group.corners.append_array(corners)
+	for group in groups:
+		var middle = Vector2.ZERO
+		for center in group.centers:
+			middle += center/group.centers.size()
+		if !rect.has_point(middle):
+			continue
+		var sign_count = 2 if group.corners.size() > 3 else 1
+		var from = middle
+		while sign_count > 0 and !group.corners.is_empty():
+			var corner = _farthest_corner(group.corners, from)
+			group.corners.erase(corner)
+			if !_is_on_road(corner.position, pieces, network.junctions):
+				network.signs.append(corner)
+				from = corner.position
+				sign_count -= 1
+
+static func _is_on_road(position, pieces, junctions) -> bool:
+	if junctions.any(func(junction): return Geometry2D.is_point_in_polygon(position, junction.outline)):
+		return true
+	for piece in pieces:
+		# Signs may stand on a sidewalk but not on a bike path
+		if piece.level == PATH and !piece.lanes.any(func(lane): return lane.type == Lanes.BIKING):
+			continue
+		var left = piece.base_bounds[piece.roadway.x]
+		var right = piece.base_bounds[piece.roadway.y]
+		for i in range(piece.points.size()-1):
+			var along = piece.points[i+1]-piece.points[i]
+			var offset = position-piece.points[i]
+			var s = offset.dot(along)
+			if s > 0 and s < along.length_squared():
+				var across = offset.dot(_normal(along.normalized()))
+				if across > left and across < right:
+					return true
+	return false
+
+static func _farthest_corner(corners, point) -> Dictionary:
+	var farthest = corners[0]
+	for corner in corners:
+		if corner.position.distance_squared_to(point) > farthest.position.distance_squared_to(point):
+			farthest = corner
+	return farthest
 
 # Some stop signs are mapped where they stand, and face the traffic of the nearest road unless they have a direction
 static func _add_roadside_sign(signs, tags, position, pieces, scale, drive_on_left):
