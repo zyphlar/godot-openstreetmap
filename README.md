@@ -54,7 +54,7 @@ Bridges rise to their mapped `height`, or to 5.8 meters for every `layer`. They 
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
 
 ## Grass and water
-`areas.gd` collects mapped parks, gardens, lawns, woods, cemeteries, school grounds and residential land as grass, plus rivers, lakes and pools as water. Change its `GREEN` list to pick other kinds of land. A river's outline often continues for miles outside a tile, so the complete outline is downloaded once and shared by every tile along it.
+`areas.gd` collects mapped parks, gardens, lawns, woods, cemeteries, school grounds and residential land as grass, plus rivers, lakes and pools as water. Meadows, heath and woods get tall grass in the vehicle demo, and everything else is a mowed lawn. Change its `GREEN` and `WILD` lists to pick other kinds of land. A river's outline often continues for miles outside a tile, so the complete outline is downloaded once and shared by every tile along it.
 
 ## Known limits
 - Seas aren't drawn, and neither is a tile in the middle of a lake that no shoreline passes through. Streams mapped as a single line aren't drawn either.

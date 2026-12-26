@@ -5,17 +5,24 @@ extends RefCounted
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
 const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
 
-# Add a value here to draw more kinds of land as grass
+# Add a value here to draw more kinds of land as lawn
 const GREEN = {
-	"landuse": [ "grass", "meadow", "village_green", "recreation_ground", "cemetery", "forest", "orchard", "residential" ],
-	"leisure": [ "park", "garden", "golf_course", "nature_reserve", "common", "dog_park", "playground" ],
-	"natural": [ "grassland", "wood", "scrub", "heath" ],
+	"landuse": [ "grass", "village_green", "recreation_ground", "cemetery", "orchard", "residential" ],
+	"leisure": [ "park", "garden", "golf_course", "common", "dog_park", "playground" ],
 	"amenity": [ "school", "university", "college", "kindergarten", "grave_yard" ],
-	"golf": [ "fairway", "green", "rough", "tee" ],
+	"golf": [ "fairway", "green", "tee" ],
 }
 const GRASS_SPORTS = [ "soccer", "american_football", "football", "rugby", "rugby_union", "baseball", "softball", "cricket", "lacrosse", "field_hockey" ]
 
-# Returns "grass", "water" or an empty string for areas that aren't drawn
+# Tall grass grows here, and everything else gets mowed
+const WILD = {
+	"landuse": [ "meadow", "forest" ],
+	"leisure": [ "nature_reserve" ],
+	"natural": [ "grassland", "wood", "scrub", "heath" ],
+	"golf": [ "rough" ],
+}
+
+# Returns "grass", "wild_grass", "water" or an empty string for areas that aren't drawn
 static func kind_of(tags: Dictionary) -> String:
 	if tags.get("natural", "") == "water" or tags.has("water") or tags.has("waterway") or tags.get("leisure", "") == "swimming_pool":
 		var is_hidden = tags.get("tunnel", "no") != "no" or tags.get("covered", "no") == "yes" or tags.get("indoor", "no") == "yes" or tags.get("location", "") == "underground"
@@ -27,6 +34,9 @@ static func kind_of(tags: Dictionary) -> String:
 		return ""
 	if tags.get("leisure", "") == "pitch":
 		return "grass" if surface == "grass" or tags.get("sport", "").get_slice(";", 0) in GRASS_SPORTS else ""
+	for key in WILD:
+		if tags.get(key, "") in WILD[key]:
+			return "wild_grass"
 	for key in GREEN:
 		if tags.get(key, "") in GREEN[key]:
 			return "grass"
@@ -38,7 +48,7 @@ static func incomplete_relations(relations: Array, ways: Dictionary) -> Array:
 
 # Pass the outer and inner rings of downloaded relations by their id as rings
 static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, rings: Dictionary) -> Dictionary:
-	var result = { grass = [ ], water = [ ] }
+	var result = { grass = [ ], wild_grass = [ ], water = [ ] }
 	for relation in relations:
 		var kind = kind_of(relation.tags)
 		if kind == "":

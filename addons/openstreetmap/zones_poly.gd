@@ -9,8 +9,8 @@ const ZONE_NAMES = [ "grass", "water" ]
 func update_data(data):
 	var generated_mesh = ArrayMesh.new()
 	var generator = meshes.Polygons.new()
-	for grass in data[ZONE_NAMES[zone]]:
-		generator.add(grass, height)
+	for area in data[ZONE_NAMES[zone]]+(data.wild_grass if zone == 0 else [ ]):
+		generator.add(area, height)
 	generator.add_to_mesh(generated_mesh, material)
 	call_deferred("on_updated", generated_mesh)
 

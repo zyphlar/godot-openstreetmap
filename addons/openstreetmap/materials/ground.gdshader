@@ -28,7 +28,8 @@ void vertex() {
 void fragment() {
 	vec3 splat = texture(splatmap, UV).rgb;
 
-	float grassval = splat.g;
+	// Lawns are slightly darker in the splatmap than wild grass, and both cover the ground completely
+	float grassval = min(splat.g / 0.85, 1.0);
 	float roadval = splat.r;
 	float waterval = splat.b;
 	float dirtval = max(0.0, 1.0-grassval-roadval-waterval);
