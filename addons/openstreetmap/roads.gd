@@ -21,8 +21,10 @@ const SURFACES = {
 	"paving": Color(0.5, 0.45, 0.41, SLABS),
 	"unpaved": Color(0.5, 0.42, 0.31, PLAIN),
 }
-const SIDEWALK = Color(0.6, 0.59, 0.56, SLABS)
-const CURB = Color(0.72, 0.71, 0.68, PLAIN)
+const SIDEWALK = Color(0.7, 0.69, 0.66, SLABS)
+const BIKE_PATH = Color(0.2, 0.37, 0.28, PLAIN)
+const BIKE_LANE = Color(0.16, 0.42, 0.28, PLAIN)
+const CURB = Color(0.8, 0.79, 0.76, PLAIN)
 const WHITE = Color(0.9, 0.9, 0.88, PAINT)
 const YELLOW = Color(0.93, 0.68, 0.12, PAINT)
 const BLUE = Color(0.12, 0.35, 0.8, PAINT)
@@ -30,10 +32,12 @@ const BLUE = Color(0.12, 0.35, 0.8, PAINT)
 # Higher parts hide lower ones, and that's how streets cut through sidewalks
 const PARKING_LAYER = -0.005
 const PATH_LAYER = 0.0
+const PATH_MARKING_LAYER = 0.003
 const SIDEWALK_LAYER = 0.006
 const CURB_LAYER = 0.012
 const SERVICE_LAYER = 0.018
 const ROAD_LAYER = 0.024
+const BIKE_LANE_LAYER = 0.026
 const JUNCTION_LAYER = 0.028
 const MARKING_LAYER = 0.034
 const BRIDGE_LAYER = 0.04
@@ -77,6 +81,9 @@ func update_data(data):
 		if draw_markings and piece.level != Network.PATH:
 			height = base_height+MARKING_LAYER+piece.layer*BRIDGE_LAYER
 			add_markings(piece, network.drive_on_left, network.yellow_center)
+		elif draw_markings and is_bike_path(piece):
+			height = base_height+PATH_MARKING_LAYER+piece.layer*BRIDGE_LAYER
+			add_bike_path_markings(piece, YELLOW if network.yellow_center else WHITE)
 	for junction in network.junctions:
 		add_junction(junction)
 	mesh = null
@@ -168,9 +175,32 @@ func add_piece(piece):
 	else:
 		height = bridge+PATH_LAYER
 	var color = SURFACES[piece.surface]
-	if piece.level == Network.PATH and piece.surface == "concrete":
+	if is_bike_path(piece):
+		color = BIKE_PATH
+	elif piece.level == Network.PATH and piece.surface == "concrete":
 		color = SIDEWALK
 	add_strip(piece, start, end, first, 0.0, last, 0.0, color)
+
+# True for paved paths that are built for bicycles, even when people walk on them too
+func is_bike_path(piece) -> bool:
+	return piece.level == Network.PATH and piece.is_cycleway and piece.surface != "unpaved"
+
+func add_bike_path_markings(piece, center_color: Color):
+	var spacing = 40.0*scale_factor
+	var s = 3.0*scale_factor
+	var is_two_way = piece.lanes.size() == 1 or piece.lanes[0].forward != piece.lanes[-1].forward
+	while is_two_way and s < piece.length:
+		var to = min(s+1.0*scale_factor, piece.length)
+		if Network.is_visible_at(piece, s):
+			var middle = 0.5*(edge_offset(piece, 0, s)+edge_offset(piece, piece.lanes.size(), s))
+			add_line(Network.point_at(piece, s, middle), Network.point_at(piece, to, middle), 0.1*scale_factor, center_color)
+		s += 3.0*scale_factor
+	for i in range(piece.lanes.size()):
+		if piece.lanes.size() > 1 and piece.lanes[i].type == Lanes.BIKING:
+			s = 6.0*scale_factor
+			while s < piece.length-3.0*scale_factor:
+				add_bike(piece, i, s)
+				s += spacing
 
 func add_junction(junction):
 	var bridge = base_height+junction.layer*BRIDGE_LAYER
@@ -235,6 +265,11 @@ func add_markings(piece, drive_on_left: bool, yellow_center: bool):
 		if lane.type == Lanes.PARKING:
 			add_parking(piece, i, start, end)
 		elif lane.type == Lanes.BIKING:
+			var marking_height = height
+			height += BIKE_LANE_LAYER-MARKING_LAYER
+			for r in marked_ranges(piece, start, end):
+				add_strip(piece, r.x, r.y, i, 0.0, i+1, 0.0, BIKE_LANE)
+			height = marking_height
 			for s in range(int(start+4*scale_factor), int(end-3*scale_factor), int(60*scale_factor)):
 				add_bike(piece, i, s)
 		elif lane.type == Lanes.BUFFER:

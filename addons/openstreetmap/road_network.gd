@@ -177,6 +177,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		refs = refs,
 		tiles = tiles,
 		level = level,
+		is_cycleway = highway == "cycleway" or (level == PATH and tags.get("bicycle", "") == "designated"),
 		name = tags.get("name", ""),
 		layer = clampi(int(tags.get("layer", "0")), 0, 5),
 		surface = surface,
