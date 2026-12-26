@@ -38,6 +38,7 @@ Roads show their real lanes, with center lines, lane lines, turn arrows, bike la
 - `road_network.gd` cuts ways into pieces and junctions when a tile is converted.
 - `roads.tscn` draws the result. Add it to the `map_objects` of a map, and turn off `draw_markings` for plain roads.
 - `traffic_signs.tscn` draws traffic lights and stop signs from `highway=traffic_signals` and `highway=stop`, one for every direction they're mapped for. Roads with several lanes get an arm over them. The lights change by themselves and don't control any traffic.
+- `parking.gd` collects open parking lots, and single spaces where OSM has `amenity=parking_space`. `roads.tscn` draws both.
 - `roads_poly.tscn` is a simpler choice that draws one flat strip per way in a material of your own.
 
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.

@@ -25,8 +25,10 @@ const SIDEWALK = Color(0.6, 0.59, 0.56, SLABS)
 const CURB = Color(0.72, 0.71, 0.68, PLAIN)
 const WHITE = Color(0.9, 0.9, 0.88, PAINT)
 const YELLOW = Color(0.93, 0.68, 0.12, PAINT)
+const BLUE = Color(0.12, 0.35, 0.8, PAINT)
 
 # Higher parts hide lower ones, and that's how streets cut through sidewalks
+const PARKING_LAYER = -0.005
 const PATH_LAYER = 0.0
 const SIDEWALK_LAYER = 0.006
 const CURB_LAYER = 0.012
@@ -53,6 +55,18 @@ func update_data(data):
 	vertices = PackedVector3Array()
 	colors = PackedColorArray()
 	uvs = PackedVector2Array()
+	for lot in network.lots:
+		height = base_height+PARKING_LAYER
+		for piece in lot.pieces:
+			var corners = Geometry2D.triangulate_polygon(piece)
+			for i in range(0, corners.size(), 3):
+				# Lots are a bit lighter than the aisles that lead through them
+				add_triangle(piece[corners[i]], piece[corners[i+1]], piece[corners[i+2]], SURFACES[lot.surface].lightened(0.08))
+	if draw_markings:
+		height = base_height+MARKING_LAYER
+		for space in network.spaces:
+			for i in range(space.points.size()):
+				add_line(space.points[i-1], space.points[i], 0.1*scale_factor, BLUE if space.disabled else WHITE)
 	for area in network.areas:
 		height = base_height+PATH_LAYER
 		var indexes = Geometry2D.triangulate_polygon(area.points)

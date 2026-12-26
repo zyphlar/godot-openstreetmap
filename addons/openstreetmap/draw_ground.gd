@@ -29,6 +29,10 @@ func _draw():
 				continue
 			for piece in g.pieces:
 				draw_colored_polygon(piece, Color(0, 0, 0), empty_vec2_array, null) # Careful: antialiasing
+	if data.has("road_network"):
+		for lot in data.road_network.lots:
+			for piece in lot.pieces:
+				draw_colored_polygon(piece, Color(1, 0, 0), empty_vec2_array, null)
 	if data.has("roads"):
 		for r in data.roads:
 			# Stays inside the road mesh to keep blurry splatmap edges out of sight

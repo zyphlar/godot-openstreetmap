@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 12
+const TWM_VERSION = 13
 
 # White with zero alpha marks a building part that has no color in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -42,6 +42,7 @@ const MATERIAL_COLORS = {
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
 
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
+const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 
 # Rough boxes of the regions that drive on the left, as west, south, east and north
@@ -258,6 +259,7 @@ func gen_twm(in_file, out_file, x, y):
 			out.store_float(v.x)
 			out.store_float(v.y)
 	var network = RoadNetwork.build(roads, nodes, node_tags, rect, units_per_meter, drives_on_left(position.x, position.y))
+	network.merge(Parking.build(ways, relations, nodes, rect, units_per_meter))
 	# Center lines are yellow in the Americas and white almost everywhere else
 	network.yellow_center = position.x < -30
 	out.store_var(network)
