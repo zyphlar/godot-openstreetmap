@@ -5,10 +5,8 @@ extends StaticBody3D
 
 func _ready():
 	if ground:
-		var ground_shape = BoxShape3D.new()
-		ground_shape.extents = Vector3(0.5*osm.TILE_SIZE, 1.0, 0.5*osm.TILE_SIZE)
-		$Ground.shape = ground_shape
-		$Ground.position = Vector3(0.5*osm.TILE_SIZE, -1.0, 0.5*osm.TILE_SIZE)
+		# An endless plane has no seams between tiles for vehicles to fall through
+		$Ground.shape = WorldBoundaryShape3D.new()
 
 func update_data(data):
 	if walls:
