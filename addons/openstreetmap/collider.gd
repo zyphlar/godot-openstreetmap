@@ -12,6 +12,9 @@ func update_data(data):
 	if walls:
 		var faces = PackedVector3Array()
 		for b in data.buildings:
+			# Vehicles and people pass below raised parts
+			if b.bottom > 3.0:
+				continue
 			for polygon in [ b.points ]+b.holes:
 				var point_count = polygon.size()
 				for j in range(point_count):

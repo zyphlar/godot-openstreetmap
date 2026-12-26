@@ -25,6 +25,8 @@ func _draw():
 			draw_colored_polygon(g, Color(0, 1, 0), empty_vec2_array, null) # Careful: antialiasing 
 	if data.has("buildings"):
 		for g in data.buildings:
+			if g.bottom > 1.0:
+				continue
 			for piece in g.pieces:
 				draw_colored_polygon(piece, Color(0, 0, 0), empty_vec2_array, null) # Careful: antialiasing
 	if data.has("roads"):

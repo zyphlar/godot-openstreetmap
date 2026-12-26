@@ -5,4 +5,3 @@
 [node name="Buildings" type="MeshInstance3D"]
 cast_shadow = 2
 script = ExtResource("1")
-building_level_height = 3.5

@@ -6,10 +6,6 @@
 [ext_resource type="Material" path="res://openstreetmap_demos/third_person/building_roof.tres" id="4"]
 
 [node name="Buildings" instance=ExtResource("1")]
-building_level_height = 2.6
 building_wall_material = ExtResource("2")
 building_roof_material = ExtResource("4")
-house_level_height = 2.6
-house_roof_angle = 35.0
-house_wall_material = ExtResource("2")
 house_roof_material = ExtResource("3")

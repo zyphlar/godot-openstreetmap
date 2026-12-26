@@ -9,5 +9,4 @@
 [node name="Buildings" instance=ExtResource("1")]
 building_wall_material = ExtResource("2")
 building_roof_material = ExtResource("9")
-house_wall_material = ExtResource("2")
 house_roof_material = ExtResource("10")

@@ -1,0 +1,266 @@
+extends RefCounted
+
+# Turns the buildings and building parts of a tile into walls and roofs, measured in tile units
+
+const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
+const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
+const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
+
+# Untagged small buildings get this roof slope
+const HOUSE_SLOPE = 0.45
+const HOUSE_LEVELS = 4
+# These roof materials don't look right with tiles
+const SMOOTH_MATERIALS = [ "metal", "copper", "glass", "concrete", "tar_paper", "plants", "grass", "stone", "marble", "gravel", "plastic", "asphalt" ]
+
+# The color callable takes tags and either building or roof
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, get_color: Callable) -> Array:
+	var outlines = [ ]
+	var parts = [ ]
+	_collect(ways, relations, nodes, scale, outlines, parts)
+	var tile = Rect2(rect.position/scale, rect.size/scale)
+	for part in parts:
+		part.building = null
+		for outline in outlines:
+			if outline.bounds.intersects(part.bounds) and _overlap(part, outline) > 0.5*part.area:
+				part.building = outline
+				outline.parts.append(part)
+				break
+	var result = [ ]
+	for outline in outlines:
+		if outline.parts.is_empty():
+			if tile.has_point(outline.center):
+				_add(result, outline.outer, outline.holes, outline.tags, { }, true, scale, get_color)
+		else:
+			_add_remainder(result, outline, tile, scale, get_color)
+	for part in parts:
+		# Every tile adds the parts that it holds the center of, even when the building spans several tiles
+		if tile.has_point(part.center):
+			_add(result, part.outer, part.holes, part.tags, part.building.tags if part.building != null else { }, false, scale, get_color)
+	return result
+
+static func _is_tagged(tags: Dictionary, key: String) -> bool:
+	return tags.get(key, "no") != "no" and tags.get("location", "") != "underground"
+
+static func _collect(ways, relations, nodes, scale, outlines, parts):
+	var claimed = { }
+	for relation in relations:
+		var outer = [ ]
+		var inner = [ ]
+		var tags = relation.tags
+		for member in relation.members:
+			if ways.has(member.id):
+				if member.role == "inner":
+					inner.append(ways[member.id].refs)
+				else:
+					outer.append(ways[member.id].refs)
+					# Old style multipolygons keep the building tags on the outer way
+					if !tags.has("building") and !tags.has("building:part") and _is_tagged(ways[member.id].tags, "building"):
+						tags = ways[member.id].tags
+		for list in [ [ "building", outlines ], [ "building:part", parts ] ]:
+			if !_is_tagged(tags, list[0]):
+				continue
+			var rings = assemble_rings(outer)
+			if rings.is_empty():
+				continue
+			for member in relation.members:
+				if member.role != "inner":
+					claimed[member.id+list[0]] = true
+			var holes = [ ]
+			for ring in assemble_rings(inner):
+				holes.append(simplify_ring(ring, nodes, scale))
+			for ring in rings:
+				var polygon = simplify_ring(ring, nodes, scale)
+				_add_footprint(list[1], polygon, holes.filter(func(hole): return hole.size() > 2 and polygon.size() > 2 and Geometry2D.is_point_in_polygon(Roofs.centroid(hole), polygon)), tags)
+	for id in ways:
+		var way = ways[id]
+		for list in [ [ "building", outlines ], [ "building:part", parts ] ]:
+			if _is_tagged(way.tags, list[0]) and !claimed.has(id+list[0]) and way.refs.size() > 3 and way.refs[0] == way.refs[-1]:
+				_add_footprint(list[1], simplify_ring(way.refs, nodes, scale), [ ], way.tags)
+
+# Joins ways end to end into closed rings of node ids, and leaves out rings with members missing from this tile
+static func assemble_rings(way_refs: Array) -> Array:
+	var rings = [ ]
+	var remaining = way_refs.filter(func(refs): return refs.size() > 1)
+	while !remaining.is_empty():
+		var ring = remaining.pop_back().duplicate()
+		var extended = true
+		while ring[0] != ring[-1] and extended:
+			extended = false
+			for i in range(remaining.size()):
+				var refs = remaining[i].duplicate()
+				if refs[-1] == ring[-1]:
+					refs.reverse()
+				if refs[0] == ring[-1]:
+					ring.append_array(refs.slice(1))
+					remaining.remove_at(i)
+					extended = true
+					break
+		if ring[0] == ring[-1] and ring.size() > 3:
+			rings.append(ring)
+	return rings
+
+# Returns the ring in meters without points that sit on a straight wall
+static func simplify_ring(refs: Array, nodes: Dictionary, scale: float) -> PackedVector2Array:
+	var points = PackedVector2Array()
+	for i in range(refs.size()-1):
+		var p = nodes[refs[i]]/scale
+		if points.is_empty() or p.distance_to(points[-1]) > 0.1:
+			points.append(p)
+	if points.size() > 1 and points[0].distance_to(points[-1]) < 0.1:
+		points.remove_at(points.size()-1)
+	var i = 0
+	while i < points.size() and points.size() > 3:
+		var before = points[i]-points[i-1]
+		var after = points[(i+1)%points.size()]-points[i]
+		if abs(before.angle_to(after)) < 0.02:
+			points.remove_at(i)
+		else:
+			i += 1
+	return points
+
+static func _add_footprint(list, polygon, holes, tags):
+	if polygon.size() < 3 or Geometry.polygon_has_problems(polygon) > 0:
+		return
+	var area = abs(Geometry.polygon_area(polygon))
+	# Outer rings and holes wind in opposite ways and their walls face outside and into the courtyard
+	if Geometry.polygon_area(polygon) > 0:
+		polygon.reverse()
+	for hole in holes:
+		area -= abs(Geometry.polygon_area(hole))
+		if Geometry.polygon_area(hole) < 0:
+			hole.reverse()
+	var bounds = Rect2(polygon[0], Vector2.ZERO)
+	for p in polygon:
+		bounds = bounds.expand(p)
+	list.append({ outer = polygon, holes = holes, tags = tags, area = max(area, 0.01), bounds = bounds, center = Roofs.centroid(polygon), parts = [ ] })
+
+static func _overlap(part, outline) -> float:
+	var area = 0.0
+	for piece in Geometry2D.intersect_polygons(part.outer, outline.outer):
+		area += abs(Geometry.polygon_area(piece))
+	return area
+
+# Fills what the parts of a building leave open, as mappers often add parts to only some of it
+static func _add_remainder(result, outline, tile, scale, get_color):
+	var corners = PackedVector2Array([ tile.position, Vector2(tile.position.x, tile.end.y), tile.end, Vector2(tile.end.x, tile.position.y) ])
+	var polygons = Geometry2D.intersect_polygons(outline.outer, corners)
+	var total = 0.0
+	for polygon in polygons:
+		total += abs(Geometry.polygon_area(polygon))
+	var lowest = INF
+	var cutters = outline.holes.duplicate()
+	for part in outline.parts:
+		var heights = Heights.resolve(part.tags, outline.tags, "flat", 10.0, 0.0, 3)
+		if heights.bottom < 0.5:
+			cutters.append_array(Geometry2D.offset_polygon(part.outer, 0.05))
+			lowest = min(lowest, heights.eave)
+	var holes = [ ]
+	for cutter in cutters:
+		var remaining = [ ]
+		for polygon in polygons:
+			for piece in Geometry2D.clip_polygons(polygon, cutter):
+				if Geometry2D.is_polygon_clockwise(piece):
+					holes.append(piece)
+				else:
+					remaining.append(piece)
+		polygons = remaining
+	# Holes in the middle of a polygon have to be cut again because clipping only knows outer rings
+	var pieces = [ ]
+	for polygon in polygons:
+		var inside = holes.filter(func(hole): return Geometry2D.is_point_in_polygon(Roofs.centroid(hole), polygon))
+		pieces.append_array(Geometry.polygon_pieces(polygon, inside))
+	pieces = pieces.filter(func(piece): return abs(Geometry.polygon_area(piece)) > 1.0)
+	var open = 0.0
+	for piece in pieces:
+		open += abs(Geometry.polygon_area(piece))
+	if open < 0.1*total:
+		return
+	var tags = outline.tags.duplicate()
+	for key in [ "roof:shape", "building:roof:shape", "roof:height", "roof:levels", "min_height", "building:min_level" ]:
+		tags.erase(key)
+	if lowest < INF:
+		# The height of a building is that of its highest part
+		tags.erase("building:levels")
+		tags.height = str(lowest)
+	for piece in pieces:
+		if Geometry.polygon_area(piece) > 0:
+			piece.reverse()
+		_add(result, piece, [ ], tags, { }, false, scale, get_color)
+
+static func _add(result, outer, holes, own_tags, building_tags, is_whole, scale, get_color):
+	var tags = own_tags.merged(building_tags)
+	var area = abs(Geometry.polygon_area(outer))
+	var size = _narrow_size(outer)
+	var default_levels = max(1, int(0.75*sqrt(sqrt(area*scale*scale))))
+	var shape = tags.get("roof:shape", tags.get("building:roof:shape", ""))
+	var slope = 0.0
+	if shape == "" and is_whole and holes.is_empty() and !(Heights.building_type(tags) in Heights.SINGLE_LEVEL):
+		var levels = tags.get("building:levels", "")
+		if (int(levels) if levels.is_valid_float() else default_levels) < HOUSE_LEVELS and !tags.has("height"):
+			shape = "hipped"
+			slope = HOUSE_SLOPE
+	if !Roofs.is_supported(shape) or (!holes.is_empty() and shape in [ "hipped", "pyramidal", "dome", "onion", "cone" ]):
+		shape = "flat"
+	var ridge = Roofs.find_ridge(shape, outer, tags) if shape in Roofs.RIDGE_SHAPES else null
+	if shape in Roofs.RIDGE_SHAPES and ridge == null:
+		shape = "flat"
+	var pieces = Geometry.polygon_pieces(outer, holes)
+	var heights = Heights.resolve(own_tags, building_tags, shape, size, Roofs.rise_from_angle(shape, outer, tags, ridge), default_levels)
+	var planes = [ ]
+	var roof = null
+	if shape == "hipped":
+		# Exact right angles confuse the skeleton, and moving points by a few centimeters avoids that
+		var ring = PackedVector2Array()
+		for p in outer:
+			ring.append(p+0.05*Vector2(randf(), randf()))
+		roof = Roofs.skeleton_mesh(ring, 0.0 if slope > 0 else heights.rise, slope)
+		if roof != null and slope > 0:
+			# The usual slope decides about the ridge, and the walls keep their height
+			heights.rise = roof.rise
+	if roof == null and shape == "pyramidal":
+		roof = Roofs.pyramid_mesh(outer, heights.rise)
+	elif roof == null and shape in [ "dome", "onion", "cone" ]:
+		roof = Roofs.spindle_mesh(shape, outer, heights.rise)
+	if roof == null:
+		if slope > 0:
+			shape = "flat"
+			heights.eave += heights.rise
+			heights.rise = 0.0
+		planes = [ Vector3.ZERO ] if shape == "flat" else Roofs.planes(shape, outer, tags, ridge, heights.rise)
+		roof = Roofs.plane_mesh(planes, pieces)
+	var walls = [ ]
+	for ring in [ outer ]+holes:
+		var points = Roofs.split_ring(planes, ring)
+		var tops = PackedFloat32Array()
+		for p in points:
+			tops.append((heights.eave+Roofs.height_at(planes, p))*scale)
+		walls.append({ points = _scaled(points, scale), tops = tops })
+	var vertices = roof.vertices
+	for i in range(vertices.size()):
+		vertices[i] = (vertices[i]+Vector3(0, heights.eave, 0))*scale
+	result.append({
+		points = _scaled(outer, scale),
+		holes = holes.map(func(hole): return _scaled(hole, scale)),
+		pieces = pieces.map(func(piece): return _scaled(piece, scale)),
+		walls = walls,
+		bottom = heights.bottom*scale,
+		eave = heights.eave*scale,
+		rows = heights.rows,
+		has_windows = heights.has_windows,
+		roof_vertices = vertices,
+		roof_normals = roof.normals,
+		has_tiles = !(shape in [ "flat", "dome", "onion", "cone", "round" ]) and !(tags.get("roof:material", "") in SMOOTH_MATERIALS),
+		wall_color = get_color.call(tags, "building"),
+		roof_color = get_color.call(tags, "roof"),
+	})
+
+static func _scaled(points: PackedVector2Array, scale: float) -> PackedVector2Array:
+	var result = PackedVector2Array()
+	for p in points:
+		result.append(p*scale)
+	return result
+
+static func _narrow_size(polygon) -> float:
+	var direction = Roofs.longest_direction(polygon)
+	var across = Roofs.extent(polygon, direction.orthogonal())
+	return across.y-across.x

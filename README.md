@@ -16,10 +16,18 @@ Type a latitude and longitude at the top right and press Enter to go anywhere. I
 Buildings use the `building:colour` and `roof:colour` tags from OSM, and fall back to a typical color for `building:material` and `roof:material`. Buildings without any of those tags get neutral walls and roofs. Change `default_color` on a roof material to pick another roof color.
 
 This is also an example of how to bring more OSM data into a scene:
-1. `global/osm.gd` reads the tags in `gen_twm` and writes them to the cached tile. Increase `TWM_VERSION` when the layout changes.
-2. `scripts/tile3d.gd` reads them back in `load_twm` and adds them to `data.buildings`.
+1. `global/osm.gd` reads the tags in `gen_twm`, and `building_parts.gd` picks a color for every part before it's written to the cached tile. Increase `TWM_VERSION` when the layout changes.
+2. `scripts/tile3d.gd` reads them back into `data.buildings` in `load_twm`.
 3. `buildings.gd` passes them to the mesh as vertex colors.
 4. `materials/building_tint.gdshaderinc` applies them to the wall and roof textures. A vertex alpha of zero means the color is unknown.
+
+## 3D buildings
+Buildings follow the [Simple 3D Buildings](https://wiki.openstreetmap.org/wiki/Simple_3D_Buildings) tags. `building:part` areas replace the outline of their building, each with its own `height`, `min_height`, `building:levels`, `building:min_level`, colors and roof. Big Ben (51.5007, -0.1246) and Saint Basil's Cathedral (55.7525, 37.6231) are good places to look at.
+
+- Roofs can be `flat`, `gabled`, `hipped`, `half-hipped`, `pyramidal`, `skillion`, `gambrel`, `mansard`, `saltbox`, `round`, `dome`, `onion` and `cone`. Other shapes are drawn flat.
+- `thirdparty/osm2world/` works out heights and roof shapes. It's based on [OSM2World](https://github.com/tordanik/OSM2World), under the MIT License.
+- `building_parts.gd` matches parts to buildings when a tile is converted.
+- `buildings.tscn` draws the result.
 
 ## Roads
 Roads show their real lanes, with center lines, lane lines, turn arrows, bike lanes, parking, stop lines, crossings, curbs and sidewalks. Lanes come from tags such as `lanes`, `turn:lanes`, `cycleway`, `parking:lane`, `sidewalk` and `placement`. Extra lanes taper in where two ways with different lane counts meet, and markings stop at junctions and crossings.
@@ -34,5 +42,6 @@ Lanes use typical widths, scaled like the rest of the map. Traffic drives on the
 ## Known limits
 - Roads are flat, so bridges are drawn just above the road they cross and tunnels aren't drawn.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
-- `building:part` isn't drawn, only the outline of the whole building.
+- Many buildings have no height or level count in OSM, and theirs are guessed from the size of the footprint.
+- Vehicles and people can't pass through arches, except below parts that start more than 3 units above the ground.
 - A multipolygon building is skipped when some of its outer ways are missing from the tile that holds its center.

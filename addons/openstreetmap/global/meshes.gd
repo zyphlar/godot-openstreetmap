@@ -60,12 +60,20 @@ class Walls:
 	func add_uv2(x, y):
 		uv2s.append(Vector2(x, y))
 
-	func add(polygon, color, height, texture_width, texture_height, texture2_width):
+	func add(polygon, color, height, texture_width, texture_height, texture2_width, bottom = 0.0, tops = null):
+		# Pass tops for walls that end at a different height in every corner
+		if tops == null:
+			tops = PackedFloat32Array()
+			tops.resize(polygon.size())
+			tops.fill(height)
+		var levels_per_unit = texture_height/max(height-bottom, 0.001)
 		polygon = polygon.duplicate()
 		polygon.append(polygon[0])
+		tops = tops.duplicate()
+		tops.append(tops[0])
 		var p0 = polygon[0]
 		var t0 = PackedFloat32Array([0, 0, 0, 0])
-		vertices.append(Vector3(p0.x, height, p0.y))
+		vertices.append(Vector3(p0.x, tops[0], p0.y))
 		if colors != null: colors.append(color)
 		normals.append(Vector3(0, 0, 0))
 		tangents.append_array(t0)
@@ -83,15 +91,17 @@ class Walls:
 			t = PackedFloat32Array([t.x, t.y, t.z, 1])
 			var u2 = floor((p2-p1).length() * texture2_width)
 			var u2_gap = (p2-p1).length()*texture2_width/u2 if u2 != 0 else 1.0
-			vertices.append(Vector3(p1.x, height, p1.y))
+			var v1 = (height-tops[i])*levels_per_unit
+			var v2 = (height-tops[i+1])*levels_per_unit
+			vertices.append(Vector3(p1.x, tops[i], p1.y))
 			normals.append(n)
 			tangents.append_array(t)
 			if uv2s != null:
 				uvs.append(Vector2(0, u2_gap))
-				add_uv2(u, 0)
+				add_uv2(u, v1)
 			else:
-				uvs.append(Vector2(u, 0))
-			vertices.append(Vector3(p1.x, 0, p1.y))
+				uvs.append(Vector2(u, v1))
+			vertices.append(Vector3(p1.x, bottom, p1.y))
 			normals.append(n)
 			tangents.append_array(t)
 			if uv2s != null:
@@ -100,15 +110,15 @@ class Walls:
 			else:
 				uvs.append(Vector2(u, texture_height))
 			u += (p2-p1).length() * texture_width
-			vertices.append(Vector3(p2.x, height, p2.y))
+			vertices.append(Vector3(p2.x, tops[i+1], p2.y))
 			normals.append(n)
 			tangents.append_array(t)
 			if uv2s != null:
 				uvs.append(Vector2(u2, u2_gap))
-				add_uv2(u, 0)
+				add_uv2(u, v2)
 			else:
-				uvs.append(Vector2(u, 0))
-			vertices.append(Vector3(p2.x, 0, p2.y))
+				uvs.append(Vector2(u, v2))
+			vertices.append(Vector3(p2.x, bottom, p2.y))
 			normals.append(n)
 			tangents.append_array(t)
 			if uv2s != null:
@@ -122,7 +132,7 @@ class Walls:
 				colors.append(color)
 				colors.append(color)
 				colors.append(color)
-		vertices.append(Vector3(p0.x, 0, p0.y))
+		vertices.append(Vector3(p0.x, bottom, p0.y))
 		if colors != null: colors.append(color)
 		normals.append(Vector3(0, 0, 0))
 		tangents.append_array(t0)
@@ -132,6 +142,37 @@ class Walls:
 		else:
 			uvs.append(Vector2(0, 0))
 		return true
+
+class Surfaces:
+	extends BaseMesh
+
+	func _init():
+		primitive = ArrayMesh.PRIMITIVE_TRIANGLES
+		vertices = PackedVector3Array()
+		colors = PackedColorArray()
+		normals = PackedVector3Array()
+		tangents = PackedFloat32Array()
+		uvs = PackedVector2Array()
+
+	# Textures run along the eaves and up the slope
+	func add(new_vertices: PackedVector3Array, new_normals: PackedVector3Array, color: Color):
+		vertices.append_array(new_vertices)
+		normals.append_array(new_normals)
+		for i in range(new_vertices.size()):
+			var n = new_normals[i]
+			var along = Vector3(n.z, 0, -n.x).normalized() if abs(n.y) < 0.999 else Vector3.RIGHT
+			var up = along.cross(n)
+			tangents.append_array([ along.x, along.y, along.z, 1.0 ])
+			uvs.append(Vector2(new_vertices[i].dot(along), new_vertices[i].dot(up)))
+			colors.append(color)
+
+	func add_flat(polygon: PackedVector2Array, height: float, color: Color, up = Vector3.UP):
+		var corners = PackedVector3Array()
+		var up_normals = PackedVector3Array()
+		for i in Geometry2D.triangulate_polygon(polygon):
+			corners.append(Vector3(polygon[i].x, height, polygon[i].y))
+			up_normals.append(up)
+		add(corners, up_normals, color)
 
 class ConvexRoofs:
 	extends BaseMesh
