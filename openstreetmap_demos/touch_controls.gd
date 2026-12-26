@@ -13,7 +13,7 @@ const FONT_SIZE = 24
 const FILL = Color(0.08, 0.12, 0.15, 0.55)
 const PRESSED_FILL = Color(0.25, 0.45, 0.6, 0.7)
 
-# Positions count from the bottom left corner, or from the bottom right one when x is negative
+# Positions count from the bottom left corner, from the bottom right one when x is negative, and from the middle when x is zero
 const CAR_BUTTONS = [
 	{ action = "ui_left", at = Vector2(60, -150), icon = "left" },
 	{ action = "ui_right", at = Vector2(166, -150), icon = "right" },
@@ -23,13 +23,21 @@ const CAR_BUTTONS = [
 ]
 const PLAYER_BUTTONS = [ { action = "jump", at = Vector2(-70, -150), icon = "Jump" } ]
 const STICK_POSITION = Vector2(100, -170)
+# Phones held upright drive the car with this stick alone
+const CAR_STICK_POSITION = Vector2(0, -190)
+# Pulling the stick back brakes above this speed and reverses below it, in meters per second
+const REVERSE_SPEED = 0.5
 
 var buttons = [ ]
 var has_stick = false
+var stick_position = STICK_POSITION
+# Only set in the vehicle demo
+var car : VehicleBody3D = null
 # Fingers that started on a control, by touch index
 var touches = { }
 var stick_finger = -1
 var is_mouse_on_control = false
+# Strengths from 0 to 1 by action
 var pressed = { }
 
 static func is_phone() -> bool:
@@ -66,7 +74,10 @@ static func get_phone_theme() -> Theme:
 func _ready():
 	var scene = owner.get_parent()
 	if scene.has_node("Car"):
-		buttons = CAR_BUTTONS
+		car = scene.get_node("Car")
+		stick_position = CAR_STICK_POSITION
+		choose_car_controls()
+		resized.connect(choose_car_controls)
 	else:
 		has_stick = true
 		if scene.has_node("Player"):
@@ -80,6 +91,19 @@ func start():
 	scale_interface(get_window())
 	# The scene around the interface has to be ready first
 	owner.use_phone_layout.call_deferred()
+
+# Upright phones get the stick, and wide ones get the buttons
+func choose_car_controls():
+	var is_upright = size.y > size.x
+	if is_upright != has_stick or !is_upright and buttons.is_empty():
+		has_stick = is_upright
+		buttons = [ ] if is_upright else CAR_BUTTONS
+		release_all()
+
+func _physics_process(_delta):
+	# Braking turns into reversing while the finger stays still
+	if car != null and stick_finger >= 0:
+		update_actions()
 
 # The location form needs the space of the controls
 func set_enabled(is_enabled: bool):
@@ -129,10 +153,12 @@ func _input(event):
 	update_actions()
 
 func place(at: Vector2) -> Vector2:
+	if at.x == 0:
+		return Vector2(0.5*size.x, size.y+at.y)
 	return Vector2(at.x if at.x > 0 else size.x+at.x, size.y+at.y)
 
 func is_on_stick(point: Vector2) -> bool:
-	return has_stick and point.distance_to(place(STICK_POSITION)) < 1.3*STICK_RADIUS
+	return has_stick and point.distance_to(place(stick_position)) < 1.3*STICK_RADIUS
 
 func is_on_control(point: Vector2) -> bool:
 	return is_on_stick(point) or buttons.any(func(button): return is_on_button(point, button))
@@ -144,26 +170,43 @@ func is_on_button(point: Vector2, button) -> bool:
 func get_stick() -> Vector2:
 	if stick_finger < 0:
 		return Vector2.ZERO
-	return ((touches[stick_finger]-place(STICK_POSITION))/STICK_RADIUS).limit_length(1.0)
+	return ((touches[stick_finger]-place(stick_position))/STICK_RADIUS).limit_length(1.0)
+
+# Gives full strength before the edge, which leaves room to accelerate and steer at once
+static func get_strength(amount: float) -> float:
+	return clampf((absf(amount)-0.15)/0.45, 0.0, 1.0)
+
+func get_car_actions(stick: Vector2) -> Dictionary:
+	var wanted = { }
+	var turn = get_strength(stick.x)
+	var drive = get_strength(stick.y)
+	if turn > 0:
+		wanted["ui_left" if stick.x < 0 else "ui_right"] = turn
+	if drive > 0:
+		var is_rolling = car.linear_velocity.dot(car.global_basis.z) > REVERSE_SPEED
+		wanted["ui_up" if stick.y < 0 else "ui_select" if is_rolling else "ui_down"] = drive
+	return wanted
 
 func update_actions():
 	var wanted = { }
 	for button in buttons:
 		if touches.values().any(func(point): return is_on_button(point, button)):
-			wanted[button.action] = true
+			wanted[button.action] = 1.0
 	var stick = get_stick()
-	if stick.length() > DEAD_ZONE:
+	if car != null:
+		wanted.merge(get_car_actions(stick))
+	elif stick.length() > DEAD_ZONE:
 		var direction = stick.normalized()
-		if direction.x < -0.38: wanted["ui_left"] = true
-		if direction.x > 0.38: wanted["ui_right"] = true
-		if direction.y < -0.38: wanted["ui_up"] = true
-		if direction.y > 0.38: wanted["ui_down"] = true
+		if direction.x < -0.38: wanted["ui_left"] = 1.0
+		if direction.x > 0.38: wanted["ui_right"] = 1.0
+		if direction.y < -0.38: wanted["ui_up"] = 1.0
+		if direction.y > 0.38: wanted["ui_down"] = 1.0
 	for action in pressed:
 		if !wanted.has(action):
 			Input.action_release(action)
 	for action in wanted:
-		if !pressed.has(action):
-			Input.action_press(action)
+		if pressed.get(action) != wanted[action]:
+			Input.action_press(action, wanted[action])
 	pressed = wanted
 	queue_redraw()
 
@@ -178,6 +221,6 @@ func _draw():
 			var arrow = [ Vector2(20, 0), Vector2(-12, -18), Vector2(-12, 18) ].map(func(point): return center+point.rotated(0.5*PI*turns))
 			draw_colored_polygon(PackedVector2Array(arrow), Color.WHITE)
 	if has_stick:
-		var center = place(STICK_POSITION)
+		var center = place(stick_position)
 		draw_circle(center, STICK_RADIUS, FILL)
 		draw_circle(center+0.6*STICK_RADIUS*get_stick(), 0.4*STICK_RADIUS, Color(1, 1, 1, 0.6))

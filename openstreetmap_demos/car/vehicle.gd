@@ -22,20 +22,12 @@ var map = null
 @export var max_brake = 2.0
 
 func _physics_process(delta):
-	var force = 0
-	var brake_action = Input.is_action_pressed("ui_select")
-	steer_target=0
-	var steer_limit = get_steer_limit()
-	if (Input.is_action_pressed("ui_left")):
-		steer_target += steer_limit
-	if (Input.is_action_pressed("ui_right")):
-		steer_target -= steer_limit
-	if (Input.is_action_pressed("ui_up")):
-		force += max_engine_force
-	if (Input.is_action_pressed("ui_down")):
-		force -= max_engine_force
+	# Sticks press these partly, and keys press them fully
+	var brake_action = Input.get_action_strength("ui_select")
+	var force = max_engine_force*Input.get_axis("ui_down", "ui_up")
+	steer_target = get_steer_limit()*Input.get_axis("ui_right", "ui_left")
 	set_engine_force(force)
-	set_brake(max_brake if brake_action else 0.0)
+	set_brake(max_brake*brake_action)
 	if (steer_target < steer_angle):
 		steer_angle -= STEER_SPEED*delta
 		if (steer_target > steer_angle):
@@ -46,7 +38,7 @@ func _physics_process(delta):
 			steer_angle=steer_target
 	set_steering(steer_angle)
 	resist_rolling(self)
-	if force < 0 || brake_action:
+	if force < 0 || brake_action > 0:
 		$BackLights.show()
 	else:
 		$BackLights.hide()
