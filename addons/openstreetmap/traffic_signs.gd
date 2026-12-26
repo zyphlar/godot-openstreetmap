@@ -1,0 +1,118 @@
+extends MeshInstance3D
+
+# Draws the traffic lights and stop signs of a tile, one for every direction of travel that OSM maps them for
+
+@export var material : Material
+
+const POLE = Color(0.42, 0.44, 0.45)
+const HOUSING = Color(0.09, 0.09, 0.08)
+const SIGN_RED = Color(0.72, 0.06, 0.08)
+const SIGN_WHITE = Color(0.94, 0.94, 0.92)
+const LAMPS = [ Color(1.0, 0.12, 0.08), Color(1.0, 0.7, 0.05), Color(0.1, 0.95, 0.45) ]
+
+# These are in meters
+const SIGN_HEIGHT = 2.4
+const SIGN_RADIUS = 0.42
+const POLE_HEIGHT = 3.6
+const MAST_HEIGHT = 5.9
+const HEAD_SIZE = Vector3(0.38, 1.1, 0.24)
+const LETTER_SIZE = Vector2(0.12, 0.26)
+# Strokes from the top left corner of a letter, with one as its full width and height
+const LETTERS = [
+	[ 1, 0.15, 0.8, 0, 0.2, 0, 0, 0.15, 0, 0.35, 1, 0.65, 1, 0.85, 0.8, 1, 0.2, 1, 0, 0.85 ],
+	[ 0, 0, 1, 0, 0.5, 0, 0.5, 1 ],
+	[ 0, 0.15, 0.2, 0, 0.8, 0, 1, 0.15, 1, 0.85, 0.8, 1, 0.2, 1, 0, 0.85, 0, 0.15 ],
+	[ 0, 1, 0, 0, 0.8, 0, 1, 0.12, 1, 0.42, 0.8, 0.54, 0, 0.54 ],
+]
+
+var vertices : PackedVector3Array
+var normals : PackedVector3Array
+var colors : PackedColorArray
+var uvs : PackedVector2Array
+# Meters with x to the right and z towards the driver
+var frame : Transform3D
+
+func update_data(data):
+	var network = data.road_network
+	vertices = PackedVector3Array()
+	normals = PackedVector3Array()
+	colors = PackedColorArray()
+	uvs = PackedVector2Array()
+	for traffic_sign in network.signs:
+		var ahead = Vector3(traffic_sign.direction.x, 0, traffic_sign.direction.y)
+		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, 0, traffic_sign.position.y))
+		if traffic_sign.kind == "stop":
+			add_stop_sign()
+		else:
+			add_traffic_light(traffic_sign.reach/network.scale, traffic_sign.phase)
+	mesh = null
+	if vertices.is_empty():
+		return
+	var surface_array = []
+	surface_array.resize(Mesh.ARRAY_MAX)
+	surface_array[Mesh.ARRAY_VERTEX] = vertices
+	surface_array[Mesh.ARRAY_NORMAL] = normals
+	surface_array[Mesh.ARRAY_COLOR] = colors
+	surface_array[Mesh.ARRAY_TEX_UV] = uvs
+	mesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
+	mesh.surface_set_material(0, material)
+
+# The points have to form a flat convex polygon, and lamp is the uv that tells the shader when it's lit
+func add_face(points: Array, normal: Vector3, color: Color, lamp = Vector2.ZERO):
+	var is_flipped = (points[1]-points[0]).cross(points[2]-points[0]).dot(normal) > 0
+	var world_normal = (frame.basis*normal).normalized()
+	for i in range(1, points.size()-1):
+		for p in [ points[0], points[i+1], points[i] ] if is_flipped else [ points[0], points[i], points[i+1] ]:
+			vertices.append(frame*p)
+			normals.append(world_normal)
+			colors.append(color)
+			uvs.append(lamp)
+
+func add_box(center: Vector3, size: Vector3, color: Color):
+	for axis in range(3):
+		var u = Vector3.ZERO
+		var v = Vector3.ZERO
+		u[(axis+1)%3] = 0.5*size[(axis+1)%3]
+		v[(axis+2)%3] = 0.5*size[(axis+2)%3]
+		for side in [ -1, 1 ]:
+			var normal = Vector3.ZERO
+			normal[axis] = side
+			var middle = center+0.5*normal*size[axis]
+			add_face([ middle-u-v, middle+u-v, middle+u+v, middle-u+v ], normal, color)
+
+func add_disc(center: Vector3, radius: float, sides: int, color: Color, normal = Vector3.BACK, lamp = Vector2.ZERO):
+	var points = [ ]
+	for i in range(sides):
+		points.append(center+Vector3(radius, 0, 0).rotated(Vector3.BACK, TAU*(i+0.5)/sides))
+	add_face(points, normal, color, lamp)
+
+func add_stop_sign():
+	var center = Vector3(0, SIGN_HEIGHT, 0.05)
+	add_box(Vector3(0, 0.5*(SIGN_HEIGHT+SIGN_RADIUS), 0), Vector3(0.07, SIGN_HEIGHT+SIGN_RADIUS, 0.07), POLE)
+	add_disc(center, SIGN_RADIUS, 8, POLE, Vector3.FORWARD)
+	add_disc(center, SIGN_RADIUS, 8, SIGN_WHITE)
+	add_disc(center+Vector3(0, 0, 0.006), 0.93*SIGN_RADIUS, 8, SIGN_RED)
+	for i in range(LETTERS.size()):
+		var letter = LETTERS[i]
+		var corner = center+Vector3((i-1.5)*1.45*LETTER_SIZE.x-0.5*LETTER_SIZE.x, 0.5*LETTER_SIZE.y, 0.012)
+		for j in range(0, letter.size()-2, 2):
+			var a = corner+Vector3(letter[j]*LETTER_SIZE.x, -letter[j+1]*LETTER_SIZE.y, 0)
+			var b = corner+Vector3(letter[j+2]*LETTER_SIZE.x, -letter[j+3]*LETTER_SIZE.y, 0)
+			var along = 0.018*(b-a).normalized()
+			var side = Vector3(-along.y, along.x, 0)
+			add_face([ a-along-side, b+along-side, b+along+side, a-along+side ], Vector3.BACK, SIGN_WHITE)
+
+# Wide roads get an arm that carries a second head over the lanes, and a negative reach points left
+func add_traffic_light(reach: float, phase: int):
+	var height = POLE_HEIGHT if reach == 0 else MAST_HEIGHT
+	add_box(Vector3(0, 0.5*height, 0), Vector3(0.16, height, 0.16), POLE)
+	add_head(Vector3(0, POLE_HEIGHT-0.6, 0.2), phase)
+	if reach != 0:
+		add_box(Vector3(0.5*reach, height-0.1, 0), Vector3(abs(reach), 0.12, 0.12), POLE)
+		add_head(Vector3(reach, height-0.3, 0.18), phase)
+
+func add_head(center: Vector3, phase: int):
+	add_box(center, HEAD_SIZE, HOUSING)
+	for i in range(3):
+		add_disc(center+Vector3(0, 0.34*(1-i), 0.5*HEAD_SIZE.z+0.01), 0.13, 10, LAMPS[i], Vector3.BACK, Vector2(i+1, phase))

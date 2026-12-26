@@ -37,6 +37,7 @@ Roads show their real lanes, with center lines, lane lines, turn arrows, bike la
 - `thirdparty/osm2lanes/lanes.gd` turns the tags of a way into lanes. It's a GDScript port of [osm2lanes](https://github.com/a-b-street/osm2streets) by the A/B Street contributors, under the Apache License 2.0.
 - `road_network.gd` cuts ways into pieces and junctions when a tile is converted.
 - `roads.tscn` draws the result. Add it to the `map_objects` of a map, and turn off `draw_markings` for plain roads.
+- `traffic_signs.tscn` draws traffic lights and stop signs from `highway=traffic_signals` and `highway=stop`, one for every direction they're mapped for. Roads with several lanes get an arm over them. The lights change by themselves and don't control any traffic.
 - `roads_poly.tscn` is a simpler choice that draws one flat strip per way in a material of your own.
 
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
@@ -45,6 +46,7 @@ Lanes use typical widths, scaled like the rest of the map. Traffic drives on the
 - Roads are flat, so bridges are drawn just above the road they cross and tunnels aren't drawn.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and stay flat.
+- Traffic light poles and signs stand where the curb is estimated to be, and nothing collides with them.
 - Vehicles and people can't pass through arches, except below parts that start more than 3 units above the ground.
 - A multipolygon building is skipped when some of its outer ways are missing from the tile that holds its center.
 

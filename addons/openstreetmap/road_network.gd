@@ -3,6 +3,7 @@ extends RefCounted
 # Cuts the roads of a tile into pieces and junctions, with offsets that are positive to the right of a piece
 
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
+const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 
 enum { PATH, SERVICE, ROAD }
 
@@ -18,10 +19,17 @@ const MAX_CUT = 25.0
 const CROSSING_WIDTH = 3.0
 const CURB_WIDTH = 0.2
 const CIRCLE_RADIUS = 6.0
+const SIGN_DISTANCE = 0.6
+const MAX_ARM = 11.0
+# Shorter roads between two traffic lights belong to the middle of one large intersection
+const INTERSECTION_SIZE = 40.0
+const DRIVEWAY_SIZE = 6.0
+
+const STOP_SIGNS = [ "stop", "US:R1-1", "CA:R1-1", "DE:206" ]
 
 # Units per meter grows with latitude because tiles are drawn at the same size everywhere
 static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool) -> Dictionary:
-	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ] }
+	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ] }
 	var roads = [ ]
 	var crossing_ways = { }
 	for way in ways:
@@ -60,8 +68,14 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	for piece in pieces:
 		_fit_cuts(piece)
 		if piece.level != PATH:
-			_add_controls(piece, node_tags, crossing_ways, junctions, claimed, scale)
+			_add_controls(piece, node_tags, crossing_ways, junctions, ends, claimed, scale)
 		_add_stations(piece, rect, scale)
+		for control in piece.signs:
+			if is_visible_at(piece, control.position):
+				network.signs.append(_place_sign(piece, control, scale, drive_on_left))
+	for ref in node_tags:
+		if !uses.has(ref) and rect.has_point(nodes[ref]):
+			_add_roadside_sign(network.signs, node_tags[ref], nodes[ref], pieces, scale, drive_on_left)
 	for ref in junctions:
 		if rect.has_point(nodes[ref]):
 			network.junctions.append(_junction_shape(nodes[ref], junctions[ref], scale))
@@ -126,7 +140,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 			refs.append(ref)
 	if refs.size() < 2:
 		return
-	var surface = _surface(tags, highway)
+	var surface = surface_of(tags, highway)
 	if tags.get("area", "no") == "yes":
 		if refs[0] == refs[-1] and refs.size() > 3:
 			network.areas.append({ points = _points(refs.slice(1), nodes), surface = surface })
@@ -166,7 +180,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		curbs = [ has_sidewalk[0] or separate or tags.get("sidewalk:left", "") == "separate", has_sidewalk[1] or separate or tags.get("sidewalk:right", "") == "separate" ],
 	})
 
-static func _surface(tags, highway) -> String:
+static func surface_of(tags, highway) -> String:
 	var surface = tags.get("surface", "")
 	# The road covers most of a crossing, and only the ramps at its ends stay visible
 	if tags.get("footway", "") == "crossing":
@@ -244,7 +258,7 @@ static func _make_piece(road, refs, nodes) -> Dictionary:
 	piece.merge({
 		refs = refs, points = points, distances = distances, length = distances[-1], base_bounds = road.bounds,
 		roadway = roadway_range(road.lanes), start_bounds = null, end_bounds = null, start_tangent = null, end_tangent = null,
-		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], is_junction = [ false, false ],
+		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], signs = [ ], is_junction = [ false, false ],
 	}, true)
 	return piece
 
@@ -403,8 +417,8 @@ static func _crossing_style(tags) -> String:
 		return ""
 	return "lines" if markings in LINE_CROSSINGS else "zebra"
 
-# Places crossings and stop lines, and keeps lane markings away from them
-static func _add_controls(piece, node_tags, crossing_ways, junctions, claimed, scale):
+# Places crossings, stop lines and signs, and keeps lane markings away from them
+static func _add_controls(piece, node_tags, crossing_ways, junctions, ends, claimed, scale):
 	var controls = [ "", "" ]
 	var half = 0.5*CROSSING_WIDTH*scale
 	var near = 10.0*scale
@@ -435,7 +449,11 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, claimed, s
 					piece.gaps.append(Vector2(s-half-1.0*scale, s+half+1.0*scale))
 					if crossing_tags.get("crossing", "") == "traffic_signals" or signals:
 						for forward in [ true, false ]:
-							piece.stops.append({ position = s-(half+1.3*scale)*(1 if forward else -1), forward = forward, dashed = false })
+							if piece.oneway and !forward:
+								continue
+							var position = s-(half+1.3*scale)*(1 if forward else -1)
+							piece.stops.append({ position = position, forward = forward, dashed = false })
+							piece.signs.append({ kind = "traffic_signals", position = position, forward = forward })
 						signals = false
 						highway = ""
 		if signals or highway in [ "stop", "give_way" ]:
@@ -449,16 +467,28 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, claimed, s
 				if piece.is_junction[1 if forward else 0] and to_end < 40.0*scale:
 					controls[1 if forward else 0] = highway
 				else:
-					piece.stops.append({ position = s, forward = forward, dashed = highway == "give_way" })
-	if piece.mark_end-piece.mark_start < 8.0*scale:
+					var position = s
+					if ends.has(ref) and ends[ref].size() > 2:
+						# Keeps clear of the driveway that joins here
+						position = clamp(s-DRIVEWAY_SIZE*scale*(1 if forward else -1), 0.0, piece.length)
+					piece.stops.append({ position = position, forward = forward, dashed = highway == "give_way" })
+					if highway != "give_way":
+						piece.signs.append({ kind = highway, position = position, forward = forward })
+	var is_short = piece.mark_end-piece.mark_start < 8.0*scale
+	if is_short:
 		piece.marked = false
 		piece.painted = false
 		piece.stops = [ ]
-		return
+	var is_inner = controls[0] == "traffic_signals" and controls[1] == "traffic_signals" and piece.length < INTERSECTION_SIZE*scale
 	for forward in [ true, false ]:
 		var control = controls[1 if forward else 0]
-		if control != "":
-			piece.stops.append({ position = piece.mark_end-0.3*scale if forward else piece.mark_start+0.3*scale, forward = forward, dashed = control == "give_way" })
+		if control == "" or (piece.oneway and !forward):
+			continue
+		var position = piece.mark_end-0.3*scale if forward else piece.mark_start+0.3*scale
+		if !is_short:
+			piece.stops.append({ position = position, forward = forward, dashed = control == "give_way" })
+		if control != "give_way" and !is_inner:
+			piece.signs.append({ kind = control, position = position, forward = forward })
 
 static func _tile_of(point: Vector2, tile_size: float) -> Vector2i:
 	return Vector2i((point/tile_size).floor())
@@ -535,6 +565,53 @@ static func point_at(piece: Dictionary, s: float, offset: float) -> Vector2:
 	var i = clampi(piece.s.bsearch(s)-1, 0, piece.s.size()-2)
 	var t = (s-piece.s[i])/(piece.s[i+1]-piece.s[i])
 	return piece.positions[i].lerp(piece.positions[i+1], t)+offset*piece.offsets[i].lerp(piece.offsets[i+1], t)
+
+static func is_visible_at(piece: Dictionary, s: float) -> bool:
+	return piece.visible[clampi(piece.s.bsearch(s)-1, 0, piece.visible.size()-1)] == 1
+
+# Signs stand beside the road on the side that traffic drives on
+static func _place_sign(piece, control, scale, drive_on_left) -> Dictionary:
+	var bounds = piece.base_bounds
+	var offset = bounds[piece.roadway.x]-SIGN_DISTANCE*scale if control.forward == drive_on_left else bounds[piece.roadway.y]+SIGN_DISTANCE*scale
+	var reach = 0.0
+	var lane_count = 0
+	for i in range(piece.lanes.size()):
+		if piece.lanes[i].type in [ Lanes.DRIVING, Lanes.BUS ] and piece.lanes[i].forward == control.forward:
+			lane_count += 1
+			reach = max(reach, abs(0.5*(bounds[i]+bounds[i+1])-offset))
+	reach = min(reach, MAX_ARM*scale) if lane_count > 1 else 0.0
+	var s = clamp(control.position, 0.1, piece.length-0.1)
+	var direction = (point_at(piece, s+0.1, 0.0)-point_at(piece, s-0.1, 0.0)).normalized()
+	if !control.forward:
+		direction = -direction
+	return _sign(control.kind, point_at(piece, s, offset), direction, reach if drive_on_left else -reach)
+
+# Lights of streets that cross each other belong to different phases
+static func _sign(kind, position, direction, reach) -> Dictionary:
+	return { kind = kind, position = position, direction = direction, reach = reach, phase = 0 if abs(direction.x) > abs(direction.y) else 1 }
+
+# Some stop signs are mapped where they stand, and face the traffic of the nearest road unless they have a direction
+static func _add_roadside_sign(signs, tags, position, pieces, scale, drive_on_left):
+	if tags.get("highway", "") != "stop" and !Array(tags.get("traffic_sign", "").replace(";", ",").split(",")).any(func(code): return code.strip_edges() in STOP_SIGNS):
+		return
+	var facing = Roofs.parse_direction(tags.get("direction", ""), PackedVector2Array())
+	if facing != Vector2.ZERO:
+		signs.append(_sign("stop", position, -facing, 0.0))
+		return
+	var nearest = 20.0*scale
+	var direction = Vector2.ZERO
+	for piece in pieces:
+		if piece.level == PATH:
+			continue
+		for i in range(piece.points.size()-1):
+			var point = Geometry2D.get_closest_point_to_segment(position, piece.points[i], piece.points[i+1])
+			if point.distance_to(position) < nearest:
+				nearest = point.distance_to(position)
+				var along = (piece.points[i+1]-piece.points[i]).normalized()
+				var is_right = _normal(along).dot(position-point) > 0
+				direction = along if is_right != drive_on_left else -along
+	if direction != Vector2.ZERO:
+		signs.append(_sign("stop", position, direction, 0.0))
 
 static func _junction_shape(center, ends, scale) -> Dictionary:
 	var outline = PackedVector2Array()

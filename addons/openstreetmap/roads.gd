@@ -265,9 +265,6 @@ func add_lane_divider(piece, edge, a, b, start, end, center_color, yellow_center
 			add_edge_line(piece, edge, 0.0, WHITE, start+solid, end, dash, gap)
 			add_edge_line(piece, edge, 0.0, WHITE, start, start+solid)
 
-func is_visible_at(piece, s: float) -> bool:
-	return piece.visible[clampi(piece.s.bsearch(s)-1, 0, piece.visible.size()-1)] == 1
-
 # Returns a point in a lane where across goes from zero at its left edge to one at its right edge
 func lane_point(piece, lane: int, s: float, across: float) -> Vector2:
 	return Network.point_at(piece, s, lerp(edge_offset(piece, lane, s), edge_offset(piece, lane+1, s), across))
@@ -281,7 +278,7 @@ func lane_width(piece, lane: int, s: float) -> float:
 
 func add_crossing(piece, crossing):
 	var s = crossing.position
-	if !is_visible_at(piece, s):
+	if !Network.is_visible_at(piece, s):
 		return
 	var half = 0.5*Network.CROSSING_WIDTH*scale_factor
 	var from = max(0.0, s-half)
@@ -298,7 +295,7 @@ func add_crossing(piece, crossing):
 		add_line(Network.point_at(piece, from, offset), Network.point_at(piece, to, offset), 0.5*scale_factor, WHITE)
 
 func add_stop_line(piece, stop):
-	if !is_visible_at(piece, stop.position):
+	if !Network.is_visible_at(piece, stop.position):
 		return
 	for i in range(piece.roadway.x, piece.roadway.y):
 		var lane = piece.lanes[i]
@@ -320,7 +317,7 @@ func add_parking(piece, lane: int, start: float, end: float):
 	for r in marked_ranges(piece, start+4*scale_factor, end-4*scale_factor):
 		var s = r.x
 		while s < r.y:
-			if is_visible_at(piece, s) and s+slant > 0 and s+slant < piece.length and min(lane_width(piece, lane, s), lane_width(piece, lane, s+slant)) > 0.9*piece.lanes[lane].width*scale_factor:
+			if Network.is_visible_at(piece, s) and s+slant > 0 and s+slant < piece.length and min(lane_width(piece, lane, s), lane_width(piece, lane, s+slant)) > 0.9*piece.lanes[lane].width*scale_factor:
 				add_line(lane_point(piece, lane, s, curb), lane_point(piece, lane, s+slant, 1.0-curb), 0.1*scale_factor, WHITE)
 			s += spacing
 
@@ -333,7 +330,7 @@ func lane_transform(piece, lane: int, s: float) -> Transform2D:
 	return Transform2D(Vector2(-ahead.y, ahead.x)*scale_factor, ahead*scale_factor, center)
 
 func add_turn_arrows(piece, lane: int, s: float):
-	if !is_visible_at(piece, s):
+	if !Network.is_visible_at(piece, s):
 		return
 	var transform = lane_transform(piece, lane, s)
 	var turns = piece.lanes[lane].turns
@@ -353,7 +350,7 @@ func add_shape(shape, transform: Transform2D, mirror: float):
 			add_triangle(points[0], points[i], points[i+1], WHITE)
 
 func add_bike(piece, lane: int, s: float):
-	if !is_visible_at(piece, s):
+	if !Network.is_visible_at(piece, s):
 		return
 	# Stretched so that it reads well from a low viewpoint
 	var transform = lane_transform(piece, lane, s)*Transform2D(0.0, Vector2(1.2, 2.0), 0.0, Vector2.ZERO)
