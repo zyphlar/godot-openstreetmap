@@ -39,7 +39,7 @@ Roads show their real lanes, with center lines, lane lines, turn arrows, bike la
 - `thirdparty/osm2lanes/lanes.gd` turns the tags of a way into lanes. It's a GDScript port of [osm2lanes](https://github.com/a-b-street/osm2streets) by the A/B Street contributors, under the Apache License 2.0.
 - `road_network.gd` cuts ways into pieces and junctions when a tile is converted.
 - `roads.tscn` draws the result. Add it to the `map_objects` of a map, and turn off `draw_markings` for plain roads.
-- `traffic_signs.tscn` draws traffic lights and stop signs from `highway=traffic_signals` and `highway=stop`, one for every direction they're mapped for. It also puts street names on the corners where two streets with different names meet, in green in the Americas and blue elsewhere. Roads with several lanes get an arm over them. The lights change by themselves and don't control any traffic.
+- `traffic_signs.tscn` draws traffic lights and stop signs from `highway=traffic_signals` and `highway=stop`, one for every direction they're mapped for. OSM only maps where cars stop, so a light stands on the far side of the intersection with a head over every lane, or hangs over the middle where no pole fits. Street names stand on the corners where two streets with different names meet, in green with short directions such as NE in the Americas and in blue elsewhere. The lights change by themselves and don't control any traffic.
 - `parking.gd` collects open parking lots, and single spaces where OSM has `amenity=parking_space`. `roads.tscn` draws both.
 - `roads_poly.tscn` is a simpler choice that draws one flat strip per way in a material of your own.
 

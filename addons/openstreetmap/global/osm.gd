@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 16
+const TWM_VERSION = 17
 
 # White with zero alpha marks a building part that has no color in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)

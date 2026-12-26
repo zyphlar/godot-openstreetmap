@@ -16,11 +16,11 @@ const LAMPS = [ Color(1.0, 0.12, 0.08), Color(1.0, 0.7, 0.05), Color(0.1, 0.95, 
 # These are in meters
 const SIGN_HEIGHT = 2.4
 const SIGN_RADIUS = 0.42
-const POLE_HEIGHT = 3.6
 const MAST_HEIGHT = 5.9
 const HEAD_SIZE = Vector3(0.38, 1.1, 0.24)
-const NAME_HEIGHT = 2.7
-const BLADE_HEIGHT = 0.32
+const NAME_HEIGHT = 2.6
+const BLADE_HEIGHT = 0.64
+const DIRECTIONS = { "North": "N", "South": "S", "East": "E", "West": "W", "Northeast": "NE", "Northwest": "NW", "Southeast": "SE", "Southwest": "SW" }
 const LETTER_SIZE = Vector2(0.12, 0.26)
 # Strokes from the top left corner of a letter, with one as its full width and height
 const LETTERS = [
@@ -51,7 +51,7 @@ func update_data(data):
 	var has_text = false
 	for traffic_sign in network.signs:
 		if traffic_sign.kind == "street_name":
-			add_name_sign(text, traffic_sign, network.scale, NAME_GREEN if network.yellow_center else NAME_BLUE)
+			add_name_sign(text, traffic_sign, network.scale, network.yellow_center)
 			has_text = true
 			continue
 		var ahead = Vector3(traffic_sign.direction.x, 0, traffic_sign.direction.y)
@@ -59,7 +59,7 @@ func update_data(data):
 		if traffic_sign.kind == "stop":
 			add_stop_sign()
 		else:
-			add_traffic_light(traffic_sign.reach/network.scale, traffic_sign.phase)
+			add_traffic_light(traffic_sign.reaches.map(func(reach): return reach/network.scale), traffic_sign.has_pole, traffic_sign.phase)
 	mesh = null
 	if vertices.is_empty():
 		return
@@ -126,14 +126,23 @@ static func get_text_mesh(text: String) -> TextMesh:
 		var text_mesh = TextMesh.new()
 		text_mesh.text = text
 		text_mesh.font_size = 32
-		text_mesh.pixel_size = 0.0085
+		text_mesh.pixel_size = 0.017
 		text_mesh.depth = 0.0
 		text_mesh.curve_step = 5.0
 		text_meshes[text] = text_mesh
 	return text_meshes[text]
 
-# Every name runs along its own street and can be read from both sides
-func add_name_sign(text: SurfaceTool, name_sign, units_per_meter: float, color: Color):
+# Shortens the direction before or after a street name, but keeps names like North Street
+static func abbreviate(street_name: String) -> String:
+	var words = Array(street_name.split(" ", false))
+	if words.size() > 1 and DIRECTIONS.has(words[-1]):
+		words[-1] = DIRECTIONS[words[-1]]
+	if words.size() - (1 if words[-1] in DIRECTIONS.values() else 0) > 2 and DIRECTIONS.has(words[0]):
+		words[0] = DIRECTIONS[words[0]]
+	return " ".join(words)
+
+# Every name runs along its own street away from the intersection and can be read from both sides
+func add_name_sign(text: SurfaceTool, name_sign, units_per_meter: float, is_american: bool):
 	var origin = Vector3(name_sign.position.x, 0, name_sign.position.y)
 	for i in range(name_sign.names.size()):
 		var along = Vector3(name_sign.directions[i].x, 0, name_sign.directions[i].y)
@@ -141,20 +150,26 @@ func add_name_sign(text: SurfaceTool, name_sign, units_per_meter: float, color: 
 		if i == 0:
 			var height = NAME_HEIGHT+BLADE_HEIGHT*name_sign.names.size()
 			add_box(Vector3(0, 0.5*height, 0), Vector3(0.07, height, 0.07), POLE)
-		var center = Vector3(0, NAME_HEIGHT+(i+0.5)*(BLADE_HEIGHT+0.02), 0)
-		var text_mesh = get_text_mesh(name_sign.names[i])
-		add_box(center, Vector3(text_mesh.get_aabb().size.x+0.24, BLADE_HEIGHT, 0.08), color)
+		var text_mesh = get_text_mesh(abbreviate(name_sign.names[i]) if is_american else name_sign.names[i])
+		var width = text_mesh.get_aabb().size.x+0.4
+		var center = Vector3(0.5*width-0.1, NAME_HEIGHT+(i+0.5)*(BLADE_HEIGHT+0.03), 0)
+		add_box(center, Vector3(width, BLADE_HEIGHT, 0.08), NAME_GREEN if is_american else NAME_BLUE)
 		for turn in [ 0.0, PI ]:
 			text.append_from(text_mesh, 0, frame*Transform3D(Basis(Vector3.UP, turn), center+Vector3(0, 0, 0.045).rotated(Vector3.UP, turn)))
 
-# Wide roads get an arm that carries a second head over the lanes, and a negative reach points left
-func add_traffic_light(reach: float, phase: int):
-	var height = POLE_HEIGHT if reach == 0 else MAST_HEIGHT
-	add_box(Vector3(0, 0.5*height, 0), Vector3(0.16, height, 0.16), POLE)
-	add_head(Vector3(0, POLE_HEIGHT-0.6, 0.2), phase)
-	if reach != 0:
-		add_box(Vector3(0.5*reach, height-0.1, 0), Vector3(abs(reach), 0.12, 0.12), POLE)
-		add_head(Vector3(reach, height-0.3, 0.18), phase)
+# Every lane gets its own head on the arm, and a negative reach points left
+func add_traffic_light(reaches: Array, has_pole: bool, phase: int):
+	if reaches.is_empty():
+		return
+	var from = reaches.min()
+	var to = reaches.max()
+	if has_pole:
+		from = min(from, 0.0)
+		to = max(to, 0.0)
+		add_box(Vector3(0, 0.5*MAST_HEIGHT, 0), Vector3(0.2, MAST_HEIGHT, 0.2), POLE)
+	add_box(Vector3(0.5*(from+to), MAST_HEIGHT-0.1, 0), Vector3(to-from+0.2, 0.12, 0.12), POLE)
+	for reach in reaches:
+		add_head(Vector3(reach, MAST_HEIGHT-0.3, 0.18), phase)
 
 func add_head(center: Vector3, phase: int):
 	add_box(center, HEAD_SIZE, HOUSING)
