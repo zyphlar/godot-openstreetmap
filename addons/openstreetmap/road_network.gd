@@ -19,6 +19,8 @@ const CORNER_RADIUS = 3.5
 const MAX_CUT = 25.0
 const CROSSING_WIDTH = 3.0
 const CURB_WIDTH = 0.2
+# Roads that rarely have curbs unless a sidewalk says so
+const CURBLESS = [ "motorway", "trunk", "track", "raceway" ]
 const CIRCLE_RADIUS = 6.0
 const SIGN_DISTANCE = 0.6
 const NAME_SIGN_DISTANCE = 2.4
@@ -138,7 +140,7 @@ static func _circle_shape(center, road, scale) -> Dictionary:
 		corners.append({ inner = _circle(center, radius), outer = _circle(center, radius+CURB_WIDTH*scale), curb = true })
 	for lane in [ road.lanes[0], road.lanes[-1] ]:
 		if lane.type == Lanes.SIDEWALK:
-			corners.append({ inner = _circle(center, radius), outer = _circle(center, radius+lane.width*scale), curb = false })
+			corners.append({ inner = _circle(center, radius), outer = _circle(center, radius+lane.width*scale), curb = false, has_curb = road.curbs[0] or road.curbs[1] })
 			break
 	return { center = center, outline = _circle(center, radius), corners = corners, surface = road.surface, layer = road.layer, is_raised = false }
 
@@ -185,6 +187,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 	var sidewalk = tags.get("sidewalk", "")
 	var separate = sidewalk == "separate" or tags.get("sidewalk:both", "") == "separate"
 	var has_sidewalk = [ lanes[0].type == Lanes.SIDEWALK, lanes[-1].type == Lanes.SIDEWALK ]
+	var has_curb = separate or (level == ROAD and surface != "unpaved" and !(kind in CURBLESS))
 	# Tiles only know the ways that have a node inside of them
 	var tiles = { }
 	for ref in refs:
@@ -208,7 +211,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		busy = kind in [ "trunk", "primary", "secondary" ] or driving > 2,
 		edge_lines = kind in [ "motorway", "trunk" ],
 		oneway = driving > 0 and lanes.all(func(lane): return lane.forward),
-		curbs = [ has_sidewalk[0] or separate or tags.get("sidewalk:left", "") == "separate", has_sidewalk[1] or separate or tags.get("sidewalk:right", "") == "separate" ],
+		curbs = [ has_curb or has_sidewalk[0] or tags.get("sidewalk:left", "") == "separate", has_curb or has_sidewalk[1] or tags.get("sidewalk:right", "") == "separate" ],
 	})
 
 static func surface_of(tags, highway) -> String:
@@ -315,7 +318,7 @@ static func _make_piece(road, refs, nodes, offset) -> Dictionary:
 	piece.merge({
 		refs = refs, points = points, distances = distances, length = distances[-1], elevation_offset = offset, base_bounds = road.bounds,
 		roadway = roadway_range(road.lanes), start_bounds = null, end_bounds = null, start_tangent = null, end_tangent = null,
-		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], signs = [ ], is_junction = [ false, false ], is_inner = false,
+		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], curb_gaps = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_inner = false,
 	}, true)
 	return piece
 
@@ -487,6 +490,16 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, ends, clai
 		var tags = node_tags.get(ref, { })
 		var s = piece.distances[i]
 		var highway = tags.get("highway", "")
+		# Curbs drop where driveways join and where people cross
+		for end in ends.get(ref, [ ]):
+			if end.piece.level < piece.level and end.piece != piece:
+				var along = (piece.points[min(i+1, piece.points.size()-1)]-piece.points[max(i-1, 0)]).normalized()
+				var bounds = end.piece.base_bounds
+				var width = (0.5*(bounds[-1]-bounds[0])+0.6*scale)/clamp(abs(_outward(end).cross(along)), 0.3, 1.0)
+				piece.curb_gaps[1 if _outward(end).dot(_normal(along)) > 0 else 0].append(Vector2(s-width, s+width))
+		if crossing_ways.has(ref) or tags.has("crossing"):
+			for gaps in piece.curb_gaps:
+				gaps.append(Vector2(s-half, s+half))
 		if junctions.has(ref):
 			if highway in [ "traffic_signals", "stop" ]:
 				controls[0 if i == 0 else 1] = highway
@@ -844,7 +857,7 @@ static func _junction_shape(center, ends, scale) -> Dictionary:
 		if a.right_curb and b.left_curb:
 			corners.append({ inner = curb, outer = _corner_curve(center, a, b, CURB_WIDTH*scale, CURB_WIDTH*scale, scale), curb = true, heights = curve_heights })
 		if a.right_walk > 0 and b.left_walk > 0:
-			corners.append({ inner = curb, outer = _corner_curve(center, a, b, a.right_walk, b.left_walk, scale), curb = false, heights = curve_heights })
+			corners.append({ inner = curb, outer = _corner_curve(center, a, b, a.right_walk, b.left_walk, scale), curb = false, has_curb = a.right_curb and b.left_curb, heights = curve_heights })
 	var main = ends[0].piece
 	for end in ends:
 		if end.piece.lanes.size() > main.lanes.size():

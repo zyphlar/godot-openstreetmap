@@ -43,6 +43,9 @@ const MARKING_LAYER = 0.034
 const BRIDGE_LAYER = 0.04
 
 const LINE_WIDTH = 0.12
+# Curbs and the sidewalks behind them are this many meters higher than the road, and nothing collides with them
+const CURB_HEIGHT = 0.12
+const CURB_FACE = Color(0.52, 0.51, 0.49, PLAIN)
 const ARROW_THROUGH = [ [ -0.09, 0.0, 0.09, 0.0, 0.09, 2.3, -0.09, 2.3 ], [ -0.4, 2.2, 0.4, 2.2, 0.0, 3.6 ] ]
 const ARROW_LEFT = [ [ -0.09, 0.0, 0.09, 0.0, 0.09, 1.5, -0.09, 1.3 ], [ -0.09, 1.3, 0.09, 1.5, -0.45, 2.3, -0.45, 1.8 ], [ -0.45, 1.45, -0.45, 2.65, -1.05, 2.05 ] ]
 const BIKE_FRAME = [ -0.35, 0.3, -0.12, 0.95, -0.12, 0.95, 0.2, 0.95, 0.2, 0.95, 0.35, 0.3, -0.12, 0.95, 0.0, 0.3, 0.0, 0.3, 0.2, 0.95, -0.35, 0.3, 0.0, 0.3, 0.2, 0.95, 0.16, 1.25, 0.16, 1.25, 0.32, 1.25, -0.12, 0.95, -0.16, 1.15, -0.26, 1.15, -0.06, 1.15 ]
@@ -184,17 +187,27 @@ func add_piece(piece):
 	var first = piece.roadway.x
 	var last = piece.roadway.y
 	var curb = Network.CURB_WIDTH*scale_factor
-	height = bridge+SIDEWALK_LAYER
 	if piece.level != Network.PATH:
-		if first > 0:
-			add_strip(piece, start, end, 0, 0.0, first, 0.0, SIDEWALK)
-		if last < piece.lanes.size():
-			add_strip(piece, start, end, last, 0.0, piece.lanes.size(), 0.0, SIDEWALK)
-		height = bridge+CURB_LAYER
-		if piece.curbs[0]:
-			add_strip(piece, start, end, first, -curb, first, 0.0, CURB)
-		if piece.curbs[1]:
-			add_strip(piece, start, end, last, 0.0, last, curb, CURB)
+		for side in range(2):
+			var edge = last if side == 1 else first
+			var outer = piece.lanes.size() if side == 1 else 0
+			var from = start
+			for gap in curb_gaps(piece.curb_gaps[side], end):
+				for is_raised in [ true, false ]:
+					var to = min(gap.x if is_raised else gap.y, end)
+					if to <= from:
+						continue
+					var rise = CURB_HEIGHT*scale_factor if is_raised and piece.curbs[side] else 0.0
+					height = bridge+SIDEWALK_LAYER+rise
+					if edge != outer:
+						add_strip(piece, from, to, min(edge, outer), 0.0, max(edge, outer), 0.0, SIDEWALK)
+					if piece.curbs[side]:
+						height = bridge+CURB_LAYER+rise
+						add_strip(piece, from, to, edge, -curb if side == 0 else 0.0, edge, curb if side == 1 else 0.0, CURB)
+						if is_raised:
+							height = bridge
+							add_curb_faces(piece, from, to, edge, outer, 1.0 if side == 1 else -1.0, rise+CURB_LAYER)
+					from = to
 		height = bridge+(ROAD_LAYER if piece.level == Network.ROAD else SERVICE_LAYER)
 	else:
 		height = bridge+PATH_LAYER
@@ -226,14 +239,62 @@ func add_bike_path_markings(piece, center_color: Color):
 				add_bike(piece, i, s)
 				s += spacing
 
+# Returns sorted gaps without overlaps, and an empty one at the end closes the last stretch
+func curb_gaps(gaps: Array, end: float) -> Array:
+	var sorted = gaps.duplicate()
+	sorted.sort_custom(func(a, b): return a.x < b.x)
+	var result = [ ]
+	for gap in sorted:
+		if !result.is_empty() and gap.x < result[-1].y+0.5*scale_factor:
+			result[-1].y = max(result[-1].y, gap.y)
+		else:
+			result.append(gap)
+	result.append(Vector2(end, end))
+	return result
+
+# Draws a vertical quad that can be seen from both sides
+func add_face(a: Vector2, b: Vector2, raise_a: float, raise_b: float, top: float):
+	var corners = [ Vector3(a.x, height+raise_a, a.y), Vector3(b.x, height+raise_b, b.y), Vector3(b.x, height+raise_b+top, b.y), Vector3(a.x, height+raise_a+top, a.y) ]
+	for i in [ 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 ]:
+		vertices.append(corners[i])
+		uvs.append(Vector2.ZERO)
+		colors.append(CURB_FACE)
+
+func add_curb_faces(piece, from: float, to: float, edge: int, outer: int, side: float, top: float):
+	var behind = side*Network.CURB_WIDTH*scale_factor
+	for i in range(max(0, piece.s.bsearch(from, false)-1), piece.s.size()-1):
+		if piece.s[i] >= to:
+			break
+		if !piece.visible[i] or piece.s[i+1] <= from:
+			continue
+		var s0 = max(from, piece.s[i])
+		var s1 = min(to, piece.s[i+1])
+		var h0 = Network.height_at(piece, s0)
+		var h1 = Network.height_at(piece, s1)
+		add_face(lane_edge(piece, i, edge, s0, 0.0), lane_edge(piece, i, edge, s1, 0.0), h0, h1, top)
+		# The back shows behind the sidewalk, or behind the curb without one
+		var back = behind if edge == outer else 0.0
+		add_face(lane_edge(piece, i, outer, s0, back), lane_edge(piece, i, outer, s1, back), h0, h1, top)
+
+# Returns a point on a lane edge between two neighboring stations
+func lane_edge(piece, i: int, edge: int, s: float, extra: float) -> Vector2:
+	var t = (s-piece.s[i])/(piece.s[i+1]-piece.s[i])
+	return piece.positions[i].lerp(piece.positions[i+1], t)+(lerp(piece.bounds[i][edge], piece.bounds[i+1][edge], t)+extra)*piece.offsets[i].lerp(piece.offsets[i+1], t)
+
 func add_junction(junction):
 	var bridge = base_height+junction.layer*BRIDGE_LAYER
 	for corner in junction.corners:
-		height = bridge+(CURB_LAYER if corner.curb else SIDEWALK_LAYER)
+		var rise = CURB_HEIGHT*scale_factor if corner.curb or corner.has_curb else 0.0
 		for i in range(corner.inner.size()-1):
 			var color = CURB if corner.curb else SIDEWALK
 			var h0 = corner.heights[i] if junction.is_raised else 0.0
 			var h1 = corner.heights[i+1] if junction.is_raised else 0.0
+			if rise > 0:
+				height = bridge
+				if corner.curb:
+					add_face(corner.inner[i], corner.inner[i+1], h0, h1, rise+CURB_LAYER)
+				add_face(corner.outer[i], corner.outer[i+1], h0, h1, rise+(CURB_LAYER if corner.curb else SIDEWALK_LAYER))
+			height = bridge+rise+(CURB_LAYER if corner.curb else SIDEWALK_LAYER)
 			add_triangle(corner.inner[i], corner.outer[i], corner.outer[i+1], color, Vector2(i, 0), Vector2(i, 1.8), Vector2(i+1, 1.8), Vector3(h0, h0, h1))
 			add_triangle(corner.inner[i], corner.outer[i+1], corner.inner[i+1], color, Vector2(i, 0), Vector2(i+1, 1.8), Vector2(i+1, 0), Vector3(h0, h1, h1))
 	height = bridge+JUNCTION_LAYER
