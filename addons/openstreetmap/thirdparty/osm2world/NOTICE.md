@@ -10,7 +10,7 @@ Copyright OSM2World contributors. Licensed under the MIT License, see [LICENSE](
 ## Changes from the original
 - Roofs with a ridge are the lowest of a few planes instead of a triangulation along inner lines.
 - Hipped roofs use the straight skeleton of this addon, and fall back to the ridge when that fails.
-- Buildings without a mapped height stay flat footprints. With `literal_buildings` off they get a level count from their footprint, and small ones without a roof shape get a hipped roof.
+- Buildings without a mapped height get one level and a flat roof. With `literal_buildings` off they get a level count from their footprint, and small ones without a roof shape get a hipped roof.
 - Towers that start at a `building:min_level` reach down to the roof below them.
 - The default roof height is limited on narrow buildings.
 - Only the space that parts leave open is filled when parts don't cover the whole building, and the building keeps its own roof when all of its parts start above the ground.

@@ -14,7 +14,7 @@ const MAX_GAP = 6.0
 # These roof materials don't look right with tiles
 const SMOOTH_MATERIALS = [ "metal", "copper", "glass", "concrete", "tar_paper", "plants", "grass", "stone", "marble", "gravel", "plastic", "asphalt" ]
 
-# Literal buildings only use mapped heights and roof shapes, and the color callable takes tags and either building or roof
+# Literal buildings get one level and a flat roof where OSM has no tags, and the color callable takes tags and either building or roof
 static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, get_color: Callable) -> Array:
 	var outlines = [ ]
 	var parts = [ ]
@@ -46,7 +46,7 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 
 # Heights of a part or outline when its roof shape doesn't matter
 static func _plain_heights(tags, building_tags, literal) -> Dictionary:
-	return Heights.resolve(tags, building_tags, "flat", 10.0, 0.0, 0 if literal else 3)
+	return Heights.resolve(tags, building_tags, "flat", 10.0, 0.0, 1 if literal else 3)
 
 static func _has_ground_parts(outline, literal) -> bool:
 	return outline.parts.any(func(part): return _plain_heights(part.tags, outline.tags, literal).bottom < 0.5)
@@ -261,7 +261,7 @@ static func _add(result, outer, holes, own_tags, building_tags, is_whole, scale,
 	var tags = own_tags.merged(building_tags)
 	var area = abs(Geometry.polygon_area(outer))
 	var size = _narrow_size(outer)
-	var default_levels = 0 if literal else max(1, int(0.75*sqrt(sqrt(area*scale*scale))))
+	var default_levels = 1 if literal else max(1, int(0.75*sqrt(sqrt(area*scale*scale))))
 	var shape = tags.get("roof:shape", tags.get("building:roof:shape", ""))
 	var slope = 0.0
 	if shape == "" and !literal and is_whole and holes.is_empty() and !(Heights.building_type(tags) in Heights.SINGLE_LEVEL):
@@ -269,7 +269,7 @@ static func _add(result, outer, holes, own_tags, building_tags, is_whole, scale,
 		if (int(levels) if levels.is_valid_float() else default_levels) < HOUSE_LEVELS and !tags.has("height"):
 			shape = "hipped"
 			slope = HOUSE_SLOPE
-	if (literal and !Heights.has_height(own_tags, building_tags)) or !Roofs.is_supported(shape) or (!holes.is_empty() and shape in [ "hipped", "pyramidal", "dome", "onion", "cone" ]):
+	if !Roofs.is_supported(shape) or (!holes.is_empty() and shape in [ "hipped", "pyramidal", "dome", "onion", "cone" ]):
 		shape = "flat"
 	var ridge = Roofs.find_ridge(shape, outer, tags) if shape in Roofs.RIDGE_SHAPES else null
 	if shape in Roofs.RIDGE_SHAPES and ridge == null:

@@ -5,7 +5,6 @@ extends RefCounted
 const LEVEL_HEIGHT = 3.0
 const RIDGE_HEIGHT = 5.0
 const ROOF_THICKNESS = 0.3
-const FOOTPRINT_HEIGHT = 0.1
 
 const WINDOWLESS = [ "greenhouse", "garage", "garages", "carport", "roof", "church", "chapel", "cathedral", "hangar", "industrial", "warehouse", "shed", "silo", "storage_tank", "chimney" ]
 const SINGLE_LEVEL = [ "greenhouse", "garage", "garages", "carport", "hut", "shed", "cabin", "roof", "kiosk" ]
@@ -49,15 +48,12 @@ static func has_height(part_tags: Dictionary, building_tags: Dictionary) -> bool
 	var tags = _height_tags(part_tags, building_tags)
 	return _number(tags, "building:levels") >= 0 or [ "height", "building:height", "est_height" ].any(func(key): return _length(tags, key) >= 0)
 
-# Bottom, eave and rise are in meters, suggested_rise comes from the angle of the roof, and zero default_levels keep unknown heights flat
+# Bottom, eave and rise are in meters, and suggested_rise comes from the angle of the roof
 static func resolve(part_tags: Dictionary, building_tags: Dictionary, shape: String, size: float, suggested_rise: float, default_levels: int) -> Dictionary:
 	var all_tags = part_tags.merged(building_tags)
 	var type = building_type(all_tags)
 	var tags = _height_tags(part_tags, building_tags)
 	var min_level = max(0.0, _number(tags, "building:min_level"))
-	if default_levels == 0 and !has_height(part_tags, building_tags):
-		var base = max(0.0, _length(tags, "min_height"), LEVEL_HEIGHT*min_level)
-		return { bottom = base, eave = base+FOOTPRINT_HEIGHT, rise = 0.0, rows = 1.0, has_windows = false }
 	var height = -1.0
 	for key in [ "height", "building:height", "est_height" ]:
 		if height < 0:
