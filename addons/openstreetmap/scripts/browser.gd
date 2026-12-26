@@ -1,0 +1,33 @@
+extends RefCounted
+
+# Tells whether a browser hides what the graphics card can do, which some privacy settings do against fingerprinting
+
+# WebGL 2 promises at least 16 textures, and protected browsers also return noise for pixels that a page reads
+const CHECK = """(() => {
+	const gl = document.createElement('canvas').getContext('webgl2');
+	if (!gl) return false;
+	const pixel = new Uint8Array(4);
+	gl.clearColor(0.2, 0.4, 0.6, 1.0);
+	gl.clear(gl.COLOR_BUFFER_BIT);
+	gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+	const isNoisy = [51, 102, 153, 255].some((value, i) => Math.abs(value-pixel[i]) > 2);
+	const isLimited = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) < 16;
+	const extension = gl.getExtension('WEBGL_lose_context');
+	if (extension) extension.loseContext();
+	return isNoisy || isLimited;
+})()"""
+
+static var is_protected = null
+
+static func hides_graphics() -> bool:
+	if is_protected == null:
+		is_protected = true if OS.has_feature("web") and JavaScriptBridge.eval(CHECK, true) else false
+	return is_protected
+
+# Returns the part of the address that browsers use for settings of a whole site, such as example.com
+static func get_site_domain() -> String:
+	var labels = str(JavaScriptBridge.eval("location.hostname", true)).split(".")
+	if labels[-1].is_valid_int() or labels.size() < 3:
+		return ".".join(labels)
+	var count = 3 if labels[-1].length() == 2 and labels[-2].length() <= 3 else 2
+	return ".".join(labels.slice(-count))

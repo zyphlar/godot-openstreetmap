@@ -1,4 +1,5 @@
 shader_type spatial;
+// Browsers with fingerprinting protection only offer 8 textures, and Godot needs some of them itself
 render_mode blend_mix,depth_draw_opaque,cull_back,diffuse_lambert_wrap,specular_schlick_ggx;
 
 #include "res://addons/openstreetmap/materials/building_tint.gdshaderinc"
@@ -9,8 +10,6 @@ uniform float specular;
 uniform float metallic;
 uniform float roughness : hint_range(0,1);
 uniform float point_size : hint_range(0,128);
-uniform sampler2D texture_metallic : hint_default_white;
-uniform vec4 metallic_texture_channel;
 uniform sampler2D texture_roughness : hint_default_white;
 uniform vec4 roughness_texture_channel;
 uniform sampler2D texture_normal : hint_normal;
@@ -89,8 +88,7 @@ void fragment() {
 		albedo_tex.a = 0.0;
 	}
 	ALBEDO = albedo.rgb * albedo_tex.rgb;
-	float metallic_tex = dot(texture(texture_metallic,base_uv),metallic_texture_channel);
-	METALLIC = metallic_tex * metallic;
+	METALLIC = metallic;
 	float roughness_tex = dot(texture(texture_roughness,base_uv),roughness_texture_channel);
 	ROUGHNESS = roughness_tex * roughness;
 	SPECULAR = specular;

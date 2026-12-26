@@ -1,6 +1,7 @@
 extends Node3D
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
 
 @export var tile_model: String = "res://addons/openstreetmap/tile3d.tscn"
 @export_range(0,4) var size : int = 1
@@ -101,6 +102,9 @@ func height_at(p: Vector2):
 var ground_texture_queue = []
 
 func generate_ground_texture(o):
+	if Browser.hides_graphics():
+		show_live_ground_texture(o)
+		return
 	ground_texture_queue.append(o)
 	if ground_texture_queue.size() == 1:
 		while !ground_texture_queue.is_empty():
@@ -116,3 +120,14 @@ func generate_ground_texture(o):
 			var target_texture = ImageTexture.create_from_image(image)
 			object.set_ground_texture(target_texture)
 			ground_texture_queue.pop_front()
+
+# Protected browsers don't let anyone read the picture back, and their tiles keep a viewport each without mipmaps
+func show_live_ground_texture(o):
+	var generator = o.get_node_or_null("GroundTextureGenerator")
+	if generator == null:
+		generator = $GroundTextureGenerator.duplicate()
+		o.add_child(generator)
+	generator.get_node("DrawGround").data = o.data
+	generator.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	o.set_ground_texture(generator.get_texture())
