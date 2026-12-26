@@ -20,6 +20,10 @@ const MAST_HEIGHT = 5.9
 const HEAD_SIZE = Vector3(0.38, 1.1, 0.24)
 const NAME_HEIGHT = 2.6
 const BLADE_HEIGHT = 0.64
+const STREET_TYPES = {
+	"Alley": "Aly", "Avenue": "Ave", "Boulevard": "Blvd", "Circle": "Cir", "Court": "Ct", "Crescent": "Cres", "Drive": "Dr", "Expressway": "Expy", "Freeway": "Fwy",
+	"Highway": "Hwy", "Lane": "Ln", "Parkway": "Pkwy", "Place": "Pl", "Plaza": "Plz", "Road": "Rd", "Square": "Sq", "Street": "St", "Terrace": "Ter", "Trail": "Trl",
+}
 const DIRECTIONS = { "North": "N", "South": "S", "East": "E", "West": "W", "Northeast": "NE", "Northwest": "NW", "Southeast": "SE", "Southwest": "SW" }
 const LETTER_SIZE = Vector2(0.12, 0.26)
 # Strokes from the top left corner of a letter, with one as its full width and height
@@ -132,12 +136,16 @@ static func get_text_mesh(text: String) -> TextMesh:
 		text_meshes[text] = text_mesh
 	return text_meshes[text]
 
-# Shortens the direction before or after a street name, but keeps names like North Street
+# Shortens names the way American signs do, but keeps names like North Street from losing their only word
 static func abbreviate(street_name: String) -> String:
 	var words = Array(street_name.split(" ", false))
-	if words.size() > 1 and DIRECTIONS.has(words[-1]):
-		words[-1] = DIRECTIONS[words[-1]]
-	if words.size() - (1 if words[-1] in DIRECTIONS.values() else 0) > 2 and DIRECTIONS.has(words[0]):
+	var last = words.size()-1
+	if last > 0 and DIRECTIONS.has(words[last]):
+		words[last] = DIRECTIONS[words[last]]
+		last -= 1
+	if last > 0 and STREET_TYPES.has(words[last]) and words[0] != "The":
+		words[last] = STREET_TYPES[words[last]]
+	if last > 1 and DIRECTIONS.has(words[0]):
 		words[0] = DIRECTIONS[words[0]]
 	return " ".join(words)
 
