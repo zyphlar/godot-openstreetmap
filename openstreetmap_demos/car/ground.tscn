@@ -1,6 +1,26 @@
-[gd_scene load_steps=2 format=3 uid="uid://bhl2mmd6cinxp"]
+[gd_scene format=3 uid="uid://bhl2mmd6cinxp"]
 
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/ground.tscn" id="1"]
+[ext_resource type="Shader" path="res://addons/openstreetmap/materials/ground.gdshader" id="2"]
+[ext_resource type="Texture2D" path="res://addons/openstreetmap/textures/MarekGrassDehydrated0001.jpg" id="3"]
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/231.jpg" id="4"]
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/219.jpg" id="5"]
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/219_norm.jpg" id="6"]
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/water1.jpg" id="7"]
+
+[sub_resource type="ShaderMaterial" id="1"]
+shader = ExtResource("2")
+shader_parameter/grassres = 300.0
+shader_parameter/roadres = 300.0
+shader_parameter/dirtres = 300.0
+shader_parameter/waterres = 300.0
+shader_parameter/water_movement = Vector2(0.1, 0.1)
+shader_parameter/grass_albedo = ExtResource("4")
+shader_parameter/road_albedo = ExtResource("5")
+shader_parameter/road_nm = ExtResource("6")
+shader_parameter/dirt_albedo = ExtResource("3")
+shader_parameter/water_albedo = ExtResource("7")
 
 [node name="Ground" instance=ExtResource("1")]
 cast_shadow = 0
+surface_material_override/0 = SubResource("1")

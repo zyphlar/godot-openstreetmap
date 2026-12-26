@@ -122,7 +122,7 @@ _sections_unfolded = [ "Flags", "Parameters" ]
 [sub_resource type="CapsuleShape" id=3]
 
 radius = 0.518565
-height = 9.50038
+height = 10.5375
 
 [node name="Tree" type="StaticBody"]
 
@@ -149,13 +149,13 @@ lod_max_distance = 0.0
 lod_max_hysteresis = 0.0
 mesh = ExtResource( 1 )
 skeleton = NodePath("..")
-material/0 = SubResource( 1 )
-material/1 = SubResource( 2 )
+surface_material_override/0 = SubResource( 1 )
+surface_material_override/1 = SubResource( 2 )
 _sections_unfolded = [ "Transform", "material" ]
 
 [node name="CollisionShape" type="CollisionShape" parent="." index="1"]
 
-transform = Transform( 1, 0, 0, 0, -4.37114e-008, -1, 0, 1, -4.37114e-008, 0, 4.35729, 0 )
+transform = Transform( 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.35729, 0 )
 shape = SubResource( 3 )
 disabled = false
 _sections_unfolded = [ "Transform" ]

@@ -164,7 +164,7 @@ lod_max_distance = 0.0
 lod_max_hysteresis = 0.0
 mesh = SubResource( 3 )
 skeleton = NodePath("..")
-material/0 = SubResource( 1 )
+surface_material_override/0 = SubResource( 1 )
 material/1 = null
 _sections_unfolded = [ "Transform", "material" ]
 

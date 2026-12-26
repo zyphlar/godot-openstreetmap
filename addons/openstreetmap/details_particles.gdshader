@@ -16,10 +16,10 @@ vec3 rand3(vec2 x) {
                           dot(x, vec2(13.254, 5.867)))) * 43758.5453);
 }
 
-void vertex() {
+void process() {
 	// obtain our position based on which particle we're rendering
 	vec3 pos = vec3(0.0, 0.0, 0.0);
-	// pos.z = float(INDEX);
+	pos.z = float(INDEX);
 	pos.x = mod(pos.z, rows);
 	pos.z = (pos.z - pos.x) / rows;
 
@@ -41,13 +41,13 @@ void vertex() {
 	pos.y = -10.0*dot(abs(biome-condition), condition_mask);
 
 	// rotate our transform
-	//TRANSFORM[0][0] = cos(noise.z * 6.28);
-	//TRANSFORM[0][2] = -sin(noise.z * 6.28);
-	//TRANSFORM[2][0] = sin(noise.z * 6.28);
-	//TRANSFORM[2][2] = cos(noise.z * 6.28);
+	TRANSFORM[0][0] = cos(noise.z * 6.28);
+	TRANSFORM[0][2] = -sin(noise.z * 6.28);
+	TRANSFORM[2][0] = sin(noise.z * 6.28);
+	TRANSFORM[2][2] = cos(noise.z * 6.28);
 
 	// update our transform to place
-	//TRANSFORM[3][0] = pos.x;
-	//TRANSFORM[3][1] = pos.y;
-	//TRANSFORM[3][2] = pos.z;
+	TRANSFORM[3][0] = pos.x;
+	TRANSFORM[3][1] = pos.y;
+	TRANSFORM[3][2] = pos.z;
 }

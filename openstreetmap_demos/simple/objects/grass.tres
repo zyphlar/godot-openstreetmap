@@ -1,19 +1,23 @@
-[gd_resource type="ArrayMesh" load_steps=3 format=3 uid="uid://dgci3b24diexr"]
+[gd_resource type="ArrayMesh" format=3 uid="uid://dgci3b24diexr"]
+
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/grass_02_normal.png" id="normal"]
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/grass_02_specular.png" id="specular"]
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/grass_02_diffuse.png" id="diffuse"]
 
 [sub_resource type="Shader" id="1"]
 code = "shader_type spatial;
 render_mode cull_disabled;
 
-uniform sampler2D texture_map : hint_albedo;
+uniform sampler2D texture_map : source_color;
 uniform sampler2D normal_map : hint_normal;
-uniform sampler2D specular_map : hint_black;
+uniform sampler2D specular_map : hint_default_black;
 uniform float amplitude = 0.1;
 uniform vec2 speed = vec2(2.0, 1.5);
 uniform vec2 scale = vec2(0.1, 0.2);
 
 void vertex() {
 	if (VERTEX.y > 0.0) {
-		vec3 worldpos = (WORLD_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		vec3 worldpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		VERTEX.x += amplitude * sin(worldpos.x * scale.x * 0.75 + TIME * speed.x) * cos(worldpos.z * scale.x + TIME * speed.x * 0.25);
 		VERTEX.z += amplitude * sin(worldpos.x * scale.y + TIME * speed.y * 0.35) * cos(worldpos.z * scale.y * 0.80 + TIME * speed.y);
 	}
@@ -26,18 +30,24 @@ void fragment() {
 		discard;
 	}
 	
-	NORMALMAP = texture(normal_map, UV).rgb;
+	NORMAL_MAP = texture(normal_map, UV).rgb;
 	
 	METALLIC = 0.0;
 	SPECULAR = texture(specular_map, UV).r;
 	ROUGHNESS = 1.0 - SPECULAR;
-	TRANSMISSION = vec3(0.2, 0.2, 0.2);
+	BACKLIGHT = vec3(0.2, 0.2, 0.2);
 }
 "
 
 [sub_resource type="ShaderMaterial" id="2"]
 render_priority = 0
 shader = SubResource("1")
+shader_parameter/amplitude = 0.1
+shader_parameter/speed = Vector2(2, 2)
+shader_parameter/scale = Vector2(0.3, 0.6)
+shader_parameter/texture_map = ExtResource("diffuse")
+shader_parameter/normal_map = ExtResource("normal")
+shader_parameter/specular_map = ExtResource("specular")
 
 [resource]
 _surfaces = [{

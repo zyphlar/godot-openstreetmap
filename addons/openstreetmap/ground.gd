@@ -5,8 +5,11 @@ extends MeshInstance3D
 func _ready():
 	var size = osm.TILE_SIZE+0.1
 	mesh.size = Vector2(size, size)
-	transform = Transform3D(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, -1), Vector3(0.5*size, 0, 0.5*size))
-	set_surface_override_material(0, get_surface_override_material(0))
+	transform = Transform3D(Basis.IDENTITY, Vector3(0.5*size, 0, 0.5*size))
+	# Each tile needs its own material because the splatmap differs per tile
+	var material = get_surface_override_material(0)
+	if material != null:
+		set_surface_override_material(0, material.duplicate())
 
 func set_ground_texture(t):
 	if use_splatmap:

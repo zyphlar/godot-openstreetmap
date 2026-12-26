@@ -75,7 +75,7 @@ lod_max_distance = 0.0
 lod_max_hysteresis = 0.0
 mesh = ExtResource( 1 )
 skeleton = NodePath("..")
-material/0 = SubResource( 1 )
+surface_material_override/0 = SubResource( 1 )
 _sections_unfolded = [ "material" ]
 
 

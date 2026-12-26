@@ -1,15 +1,15 @@
 shader_type spatial;
 render_mode cull_disabled;
 
-uniform sampler2D splatmap;
-uniform sampler2D grass_albedo;
+uniform sampler2D splatmap : repeat_disable;
+uniform sampler2D grass_albedo : source_color;
 uniform float grassres = 1.0;
-uniform sampler2D road_albedo;
-uniform sampler2D road_nm;
+uniform sampler2D road_albedo : source_color;
+uniform sampler2D road_nm : hint_normal;
 uniform float roadres  = 1.0;
-uniform sampler2D dirt_albedo;
+uniform sampler2D dirt_albedo : source_color;
 uniform float dirtres  = 1.0;
-uniform sampler2D water_albedo;
+uniform sampler2D water_albedo : source_color;
 uniform float waterres = 1.0;
 uniform vec2 water_movement = vec2(0.0, 0.0);
 
@@ -39,13 +39,10 @@ void fragment() {
 	vec4 watercol = waterval * texture(water_albedo, water_uv);
 
 	vec3 color = (grasscol+roadcol+dirtcol+watercol).rgb;
-	vec3 normalmap = (texture(road_nm, road_uv).rgb-vec3(0.5, 0.5, 0.5)) * roadval + vec3(0.0, 0.0, -1.0) * (1.0 - roadval);
-	//normalmap = vec3(0.0, 0.0, -0.5);
 
 	ALBEDO = color;
-	//NORMALMAP = 0.5*normalize(normalmap)+vec3(0.5, 0.5, 0.5);
-	//NORMALMAP_DEPTH = 1.0;
+	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), texture(road_nm, road_uv).rgb, roadval);
 	ROUGHNESS = 1.0-waterval;
 	METALLIC = 0.0;
-	SPECULAR = 1.0;
+	SPECULAR = 0.5;
 }

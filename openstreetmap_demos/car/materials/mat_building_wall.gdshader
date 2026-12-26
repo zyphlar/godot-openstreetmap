@@ -19,7 +19,7 @@ uniform vec3 uv1_scale;
 uniform vec3 uv1_offset;
 uniform vec3 uv2_scale;
 uniform vec3 uv2_offset;
-uniform sampler2D interior_tex;
+uniform sampler2D interior_tex : source_color;
 
 varying vec3 oI;
 
@@ -85,13 +85,11 @@ void fragment() {
 	float roughness_tex = dot(texture(texture_roughness,base_uv),roughness_texture_channel);
 	ROUGHNESS = roughness_tex * roughness;
 	SPECULAR = specular;
-	//NORMALMAP = texture(texture_normal,base_uv).rgb;
-	//NORMALMAP_DEPTH = normal_scale;
 	vec4 detail_tex = texture(texture_detail_albedo,base_uv2);
 	vec4 detail_norm_tex = texture(texture_detail_normal,base_uv2);
 	vec3 detail = mix(ALBEDO.rgb,detail_tex.rgb,detail_tex.a);
-	vec3 detail_norm = mix(NORMAL,detail_norm_tex.rgb,detail_tex.a); // using NORMAL instead
-	// NORMALMAP = mix(NORMAL,detail_norm,1.0-albedo_tex.a);
+	NORMAL_MAP = mix(texture(texture_normal,base_uv).rgb,detail_norm_tex.rgb,1.0-albedo_tex.a);
+	NORMAL_MAP_DEPTH = normal_scale;
 	ALBEDO.rgb = mix(ALBEDO.rgb,detail,1.0-albedo_tex.a);
 	vec3 rand = rand3(floor(UV));
 	vec4 interior = texture(interior_tex, interior_uv(fract(base_uv), rand)).rgba;

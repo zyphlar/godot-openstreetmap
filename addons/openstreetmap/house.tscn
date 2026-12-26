@@ -406,7 +406,7 @@ lod_max_distance = 0.0
 lod_max_hysteresis = 0.0
 mesh = SubResource( 6 )
 skeleton = NodePath("..")
-material/0 = SubResource( 8 )
+surface_material_override/0 = SubResource( 8 )
 _sections_unfolded = [ "Transform", "material" ]
 
 [connection signal="item_rect_changed" from="Polygon2D" to="." method="force_update"]

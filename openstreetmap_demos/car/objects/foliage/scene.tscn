@@ -258,7 +258,7 @@ _sections_unfolded = [ "surface_1", "surface_2" ]
 
 transform = Transform( -0.123808, 0.0101754, -0.467037, 0.44978, -0.127922, -0.122021, -0.126193, -0.465926, 0.0233017, -0.000153228, -0.0366078, -2.91606 )
 mesh = SubResource( 3 )
-material/0 = SubResource( 1 )
+surface_material_override/0 = SubResource( 1 )
 material/1 = null
 
 [node name="tree_pine_joined" parent="."]
@@ -271,8 +271,8 @@ _sections_unfolded = [ "material" ]
 
 transform = Transform( -0.0632217, -0.407333, 0.193993, 0.424001, -0.120591, -0.115027, 0.154196, 0.164584, 0.395835, -0.302687, -0.0686576, 4.32946 )
 mesh = SubResource( 7 )
-material/0 = SubResource( 5 )
-material/1 = SubResource( 6 )
+surface_material_override/0 = SubResource( 5 )
+surface_material_override/1 = SubResource( 6 )
 
 [node name="bush_fern_joined" parent="."]
 

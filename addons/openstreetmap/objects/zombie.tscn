@@ -7,7 +7,7 @@
 [sub_resource type="CapsuleShape" id=1]
 
 radius = 0.202884
-height = 1.55299
+height = 1.95876
 
 [sub_resource type="SpatialMaterial" id=2]
 
@@ -464,7 +464,7 @@ aabb = Rect3( -0.656023, -0.955501, -0.576093, 1.31205, 1.911, 1.15219 )
 [node name="CollisionShape" type="CollisionShape" parent="."]
 
 _import_transform = Transform( 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 )
-transform = Transform( 1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 1, 0 )
+transform = Transform( 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0 )
 shape = SubResource( 1 )
 trigger = false
 _update_shape_index = 0
