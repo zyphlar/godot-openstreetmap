@@ -11,7 +11,6 @@ func _ready():
 	f.close()
 	for c in cities:
 		$Country.add_item(c.country)
-	select_country(0)
 
 func select_country(i):
 	country_index = i
@@ -25,5 +24,18 @@ func select_city(i):
 	$Longitude.text = str(cities[country_index].cities[i].lon)
 	commit_location("")
 
+# Shows coordinates that didn't come from the city list
+func show_location(lat, lon):
+	$Latitude.text = str(lat)
+	$Longitude.text = str(lon)
+	$Country.select(-1)
+	$City.clear()
+
+func submit_location(_unused_param):
+	show_location(float($Latitude.text), float($Longitude.text))
+	commit_location("")
+
 func commit_location(_unused_param):
 	emit_signal("new_location", float($Latitude.text), float($Longitude.text))
+	# Hand the arrow keys back to the demo
+	get_viewport().gui_release_focus.call_deferred()

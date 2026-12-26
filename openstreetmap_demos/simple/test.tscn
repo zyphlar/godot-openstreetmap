@@ -62,3 +62,4 @@ transform = Transform3D(1, 0, 0, 0, 0.325859, 0.945418, 0, -0.945418, 0.325859, 
 
 [connection signal="input_event" from="Ground" to="." method="_on_Ground_input_event"]
 [connection signal="new_location" from="Locations" to="." method="teleport"]
+[connection signal="new_location" from="Locations" to="Camera" method="teleport"]

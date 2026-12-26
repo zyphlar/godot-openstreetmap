@@ -10,7 +10,7 @@ Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles 
 - **Vehicle demo**: arrow keys to drive, space to brake
 - **Third person demo**: arrow keys to run
 
-Type a latitude and longitude at the top right to go anywhere. Central Moscow (55.75, 37.6) has plenty of colored buildings.
+Type a latitude and longitude at the top right and press Enter to go anywhere. In the vehicle demo this also puts a flipped car back on its wheels. Central Moscow (55.75, 37.6) has plenty of colored buildings.
 
 ## Building colors
 Buildings use the `building:colour` and `roof:colour` tags from OSM, and fall back to a typical color for `building:material` and `roof:material`. Buildings without any of those tags get neutral walls and roofs. Change `default_color` on a roof material to pick another roof color.

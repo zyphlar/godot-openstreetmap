@@ -10,8 +10,12 @@ var x = null
 var y = null
 var event_timestamp = 0
 
+const START_LATITUDE = 48.7419
+const START_LONGITUDE = 9.1008
+
 func _ready():
-	teleport(48.7419, 9.1008)
+	teleport(START_LATITUDE, START_LONGITUDE)
+	$Locations.show_location(START_LATITUDE, START_LONGITUDE)
 
 func _on_Ground_input_event(_c, event, click_pos, _click_normal, _shape_idx):
 	if event is InputEventMouseButton:
