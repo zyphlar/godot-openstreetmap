@@ -22,10 +22,17 @@ void fragment() {
 	vec2 base_uv = 0.5*(uv + vec2(floor(r*2.0), floor(mod(r*4.0, 2.0))));
 	vec2 base_uv2 = UV2;
 	vec4 albedo_tex = texture(texture_albedo, base_uv);
-	METALLIC = metallic;
-	ROUGHNESS = roughness;
 	SPECULAR = specular;
 	vec4 detail = texture(texture_detail_albedo, base_uv2);
-	detail.rgb = building_tint(detail.rgb, COLOR, detail_brightness);
+	float wall_metallic = metallic;
+	float wall_roughness = roughness;
+	// One level is 3 meters high in UV2
+	detail.rgb = building_surface(detail.rgb, COLOR, detail_brightness, UV2 * vec2(1.4, 3.0), wall_metallic, wall_roughness);
+	if (building_material(COLOR) == GLASS) {
+		// Glass walls don't need windows
+		albedo_tex.a = 0.0;
+	}
+	METALLIC = mix(wall_metallic, metallic, albedo_tex.a);
+	ROUGHNESS = mix(wall_roughness, roughness, albedo_tex.a);
 	ALBEDO.rgb = mix(detail.rgb,albedo.rgb * albedo_tex.rgb,albedo_tex.a);
 }

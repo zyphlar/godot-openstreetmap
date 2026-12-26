@@ -15,13 +15,13 @@ A compass at the top shows where the camera looks, and the vehicle and third per
 Type a latitude and longitude at the top right and press Enter to go anywhere. In the vehicle demo this also puts a flipped car back on its wheels. Central Moscow (55.75, 37.6) has plenty of colored buildings.
 
 ## Building colors
-Buildings use the `building:colour` and `roof:colour` tags from OSM, and fall back to a typical color for `building:material` and `roof:material`. Buildings without any of those tags get neutral walls and roofs. Change `default_color` on a roof material to pick another roof color.
+Buildings use the `building:colour` and `roof:colour` tags from OSM, and fall back to a typical color for `building:material` and `roof:material`. Those materials also have a look of their own, with bricks, stone blocks, wood siding, metal ribs, glass panes, concrete panels, plaster, tiles or plants. Add more to `MATERIALS` in `global/osm.gd`. Buildings without any of those tags get neutral walls and roofs. Change `default_color` on a roof material to pick another roof color.
 
 This is also an example of how to bring more OSM data into a scene:
 1. `global/osm.gd` reads the tags in `gen_twm`, and `building_parts.gd` picks a color for every part before it's written to the cached tile. Increase `TWM_VERSION` when the layout changes.
 2. `scripts/tile3d.gd` reads them back into `data.buildings` in `load_twm`.
 3. `buildings.gd` passes them to the mesh as vertex colors.
-4. `materials/building_tint.gdshaderinc` applies them to the wall and roof textures. A vertex alpha of zero means the color is unknown.
+4. `materials/building_tint.gdshaderinc` applies them to the wall and roof textures. A vertex alpha of zero means the color is unknown, and other values tell the material.
 
 ## 3D buildings
 Buildings follow the [Simple 3D Buildings](https://wiki.openstreetmap.org/wiki/Simple_3D_Buildings) tags. `building:part` areas replace the outline of their building, each with its own `height`, `min_height`, `building:levels`, `building:min_level`, colors and roof. Big Ben (51.5007, -0.1246) and Saint Basil's Cathedral (55.7525, 37.6231) are good places to look at.

@@ -83,6 +83,11 @@ void fragment() {
 	vec2 base_uv = vec2(floor(UV.x)+clamp((fract(UV.x)-(1.0-1.0/UV.y)*0.5)*UV.y, 0.0, 1.0), UV2.y);
 	vec2 base_uv2 = UV2;
 	vec4 albedo_tex = texture(texture_albedo,base_uv);
+	int material = building_material(COLOR);
+	if (material == GLASS) {
+		// Glass walls don't need windows
+		albedo_tex.a = 0.0;
+	}
 	ALBEDO = albedo.rgb * albedo_tex.rgb;
 	float metallic_tex = dot(texture(texture_metallic,base_uv),metallic_texture_channel);
 	METALLIC = metallic_tex * metallic;
@@ -90,8 +95,11 @@ void fragment() {
 	ROUGHNESS = roughness_tex * roughness;
 	SPECULAR = specular;
 	vec4 detail_tex = texture(texture_detail_albedo,base_uv2);
-	detail_tex.rgb = building_tint(detail_tex.rgb, COLOR, detail_brightness);
-	vec4 detail_norm_tex = texture(texture_detail_normal,base_uv2);
+	float wall_metallic = METALLIC;
+	float wall_roughness = ROUGHNESS;
+	// One level is 3 meters high in UV2
+	detail_tex.rgb = building_surface(detail_tex.rgb, COLOR, detail_brightness, UV2 * vec2(1.4, 3.0), wall_metallic, wall_roughness);
+	vec4 detail_norm_tex = material == 0 ? texture(texture_detail_normal,base_uv2) : vec4(0.5, 0.5, 1.0, 1.0);
 	vec3 detail = mix(ALBEDO.rgb,detail_tex.rgb,detail_tex.a);
 	NORMAL_MAP = mix(texture(texture_normal,base_uv).rgb,detail_norm_tex.rgb,1.0-albedo_tex.a);
 	NORMAL_MAP_DEPTH = normal_scale;
@@ -99,5 +107,7 @@ void fragment() {
 	vec3 rand = rand3(floor(UV));
 	vec4 interior = texture(interior_tex, interior_uv(fract(base_uv), rand)).rgba;
 	interior.xyz = mix(hsv_to_rgb(vec3(dot(rand, vec3(2.0)), 0.3, 0.95)), interior.xyz, interior.a);
-	EMISSION = 0.5*(1.0-ROUGHNESS)*interior.rgb;
+	EMISSION = 0.5*(1.0-ROUGHNESS)*interior.rgb*(material == GLASS ? 0.0 : 1.0);
+	METALLIC = mix(wall_metallic, METALLIC, albedo_tex.a);
+	ROUGHNESS = mix(wall_roughness, ROUGHNESS, albedo_tex.a);
 }

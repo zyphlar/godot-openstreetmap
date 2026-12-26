@@ -5,9 +5,9 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 20
+const TWM_VERSION = 21
 
-# White with zero alpha marks a building part that has no color in OSM
+# White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
 
 # CSS values for names that Godot maps to different X11 shades
@@ -18,24 +18,58 @@ const CSS_COLORS = {
 	"purple": Color.WEB_PURPLE,
 }
 
-# Typical colors for OSM materials, used when a building has no color tag
-const MATERIAL_COLORS = {
-	"brick": Color("a8553a"),
-	"concrete": Color("b0aca4"),
-	"copper": Color("6fa58d"),
-	"eternit": Color("9a9a96"),
-	"glass": Color("9fc0d0"),
-	"grass": Color("6f8f4a"),
-	"marble": Color("ece9e2"),
-	"metal": Color("a5a9ad"),
-	"plants": Color("6f8f4a"),
-	"plaster": Color("e8dfcc"),
-	"roof_tiles": Color("b5523b"),
-	"sandstone": Color("d3b683"),
-	"slate": Color("5a6068"),
-	"stone": Color("a59c8c"),
-	"tar_paper": Color("4a4a4a"),
-	"wood": Color("946b45"),
+# Kinds of materials that look different, in the order that building_tint.gdshaderinc expects
+const MATERIAL_KINDS = [ "", "brick", "stone", "wood", "metal", "glass", "concrete", "smooth", "tiles", "plants" ]
+
+# The kind of every OSM material, and a typical color for buildings without a color tag
+const MATERIALS = {
+	"adobe": [ "smooth", Color("c09a6b") ],
+	"aluminium": [ "metal", Color("c3c7ca") ],
+	"asphalt": [ "smooth", Color("4a4a4a") ],
+	"asphalt_shingle": [ "tiles", Color("5c5a58") ],
+	"bamboo": [ "wood", Color("b99f5f") ],
+	"brick": [ "brick", Color("a8553a") ],
+	"cement_block": [ "stone", Color("a9a59d") ],
+	"clay": [ "smooth", Color("b9875f") ],
+	"concrete": [ "concrete", Color("b0aca4") ],
+	"copper": [ "metal", Color("6fa58d") ],
+	"eternit": [ "tiles", Color("9a9a96") ],
+	"glass": [ "glass", Color("9fc0d0") ],
+	"granite": [ "stone", Color("8f8a88") ],
+	"grass": [ "plants", Color("6f8f4a") ],
+	"gravel": [ "smooth", Color("8d8880") ],
+	"limestone": [ "stone", Color("d8ccb0") ],
+	"log": [ "wood", Color("7d5836") ],
+	"marble": [ "smooth", Color("ece9e2") ],
+	"masonry": [ "stone", Color("a59c8c") ],
+	"metal": [ "metal", Color("a5a9ad") ],
+	"metal_plates": [ "metal", Color("a5a9ad") ],
+	"metal_sheet": [ "metal", Color("a5a9ad") ],
+	"mirror": [ "glass", Color("a9b7c2") ],
+	"mud": [ "smooth", Color("8f6b48") ],
+	"plants": [ "plants", Color("6f8f4a") ],
+	"plaster": [ "smooth", Color("e8dfcc") ],
+	"plastic": [ "smooth", Color("d5d5d0") ],
+	"roof_tiles": [ "tiles", Color("b5523b") ],
+	"sandstone": [ "stone", Color("d3b683") ],
+	"shingle": [ "tiles", Color("5c5a58") ],
+	"slate": [ "tiles", Color("5a6068") ],
+	"solar_panels": [ "glass", Color("2b3a5c") ],
+	"steel": [ "metal", Color("9aa0a6") ],
+	"stone": [ "stone", Color("a59c8c") ],
+	"stucco": [ "smooth", Color("e3d6bd") ],
+	"tar_paper": [ "smooth", Color("4a4a4a") ],
+	"thatch": [ "plants", Color("9b8455") ],
+	"tile": [ "tiles", Color("b5523b") ],
+	"timber_framing": [ "smooth", Color("e6dcc4") ],
+	"tin": [ "metal", Color("a5a9ad") ],
+	"vinyl": [ "wood", Color("dcd8cc") ],
+	"wood": [ "wood", Color("946b45") ],
+	"zinc": [ "metal", Color("8f969b") ],
+}
+const MATERIAL_KEYS = {
+	"building": [ "building:facade:material", "building:cladding", "building:material" ],
+	"roof": [ "roof:material" ],
 }
 
 # Turn this off in the project settings to guess heights and roofs instead of using one level and a flat roof
@@ -95,11 +129,17 @@ func parse_color(value: String) -> Color:
 	var color = Color.from_string(color_name, UNKNOWN_COLOR)
 	return UNKNOWN_COLOR if color.a == 0 else Color(color, 1)
 
-# Pass "building" or "roof" as the part to get its color from the tags of a way
+# Pass "building" or "roof" as the part to get its color from the tags of a way, with its material in the alpha
 func part_color(tags, part: String) -> Color:
 	var color = parse_color(tags.get(part+":colour", ""))
-	if color == UNKNOWN_COLOR:
-		return MATERIAL_COLORS.get(tags.get(part+":material", ""), UNKNOWN_COLOR)
+	for key in MATERIAL_KEYS[part]:
+		var material = tags.get(key, "").get_slice(";", 0).strip_edges().to_lower().replace(" ", "_")
+		if !MATERIALS.has(material):
+			material = material.trim_suffix("s")
+		if MATERIALS.has(material):
+			if color == UNKNOWN_COLOR:
+				color = MATERIALS[material][1]
+			return Color(color, 1.0-MATERIAL_KINDS.find(MATERIALS[material][0])/51.0)
 	return color
 
 func drives_on_left(lon: float, lat: float) -> bool:

@@ -15,7 +15,9 @@ uniform float uv_scale = 1.0;
 
 void fragment() {
 	vec3 base = texture(texture_albedo, UV * uv_scale).rgb;
-	ALBEDO = albedo.rgb * building_tint(base, COLOR.a > 0.0 ? COLOR : default_color, texture_brightness);
-	METALLIC = metallic;
-	ROUGHNESS = roughness;
+	float surface_metallic = metallic;
+	float surface_roughness = roughness;
+	ALBEDO = albedo.rgb * building_surface(base, COLOR.a > 0.0 ? COLOR : default_color, texture_brightness, UV * 0.7, surface_metallic, surface_roughness);
+	METALLIC = surface_metallic;
+	ROUGHNESS = surface_roughness;
 }
