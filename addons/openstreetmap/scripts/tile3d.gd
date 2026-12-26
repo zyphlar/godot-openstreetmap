@@ -57,6 +57,7 @@ func clear_objects():
 func update_position():
 	var rp = get_parent().reference_position
 	set_position(osm.TILE_SIZE*Vector3(x-rp.x, 0, y-rp.y))
+	reset_physics_interpolation()
 
 # Call this after cancelling downloads, and tiles that already have data will ignore it
 func resume_loading():

@@ -50,4 +50,5 @@ func _physics_process(_delta):
 				return
 			if height > 0:
 				body.position.y = height+0.3
+				body.reset_physics_interpolation()
 	is_landing = false
