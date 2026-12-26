@@ -187,7 +187,7 @@ func gen_twm(in_file, out_file, x, y):
 						elif k == "amenity":
 							if v == "post_box":
 								add_item(post_boxes, pos, 0.5)
-							elif v == "fountain" || v == "drinking_water":
+							elif v == "fountain":
 								add_item(fountains, pos, 0.5)
 				if stack[stack_size-2].has("tags"):
 					stack[stack_size-2].tags[k] = v

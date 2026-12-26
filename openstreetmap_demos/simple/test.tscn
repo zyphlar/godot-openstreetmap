@@ -6,7 +6,7 @@
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/simple/buildings.tscn" id="4"]
 [ext_resource type="PackedScene" uid="uid://bmijn6aed7mjy" path="res://openstreetmap_demos/simple/ground.tscn" id="5"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/simple/trees.tscn" id="6"]
-[ext_resource type="PackedScene" path="res://openstreetmap_demos/simple/objects/fountain.tscn" id="7"]
+[ext_resource type="PackedScene" path="res://openstreetmap_demos/simple/fountains.tscn" id="7"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/roads.tscn" id="8"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/simple/grass.tscn" id="10"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/simple/water.tscn" id="11"]
