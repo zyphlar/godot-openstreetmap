@@ -23,6 +23,39 @@ func _ready():
 
 func _exit_tree():
 	http.cancel()
+	jobs.clear()
+	if task != -1:
+		WorkerThreadPool.wait_for_task_completion(task)
+		task = -1
+
+# Tiles that wait for their data, and one of them loads at a time
+var jobs = [ ]
+var running_job = null
+var task = -1
+
+func queue_job(job):
+	if !(jobs+[ running_job ]).any(func(other): return other != null and other.tile == job.tile and other.x == job.x and other.y == job.y):
+		jobs.append(job)
+
+func _process(_delta):
+	if running_job != null:
+		if task != -1:
+			if !WorkerThreadPool.is_task_completed(task):
+				return
+			WorkerThreadPool.wait_for_task_completion(task)
+			task = -1
+		var job = running_job
+		running_job = null
+		job.tile.finish_job(job)
+	jobs = jobs.filter(func(job): return job.tile.is_visible() and job.tile.x == job.x and job.tile.y == job.y)
+	if !jobs.is_empty():
+		running_job = jobs.pop_front()
+		var run = running_job.tile.run_job.bind(running_job)
+		# Browsers have no threads here
+		if OS.has_feature("web"):
+			run.call()
+		else:
+			task = WorkerThreadPool.add_task(run)
 
 func set_reference_position(p):
 	reference_position = p
@@ -36,7 +69,6 @@ func tile_order(t1, t2):
 	return tile_distance(t1) < tile_distance(t2)
 
 func set_center(p):
-	print("Setting center to "+str(p))
 	var map_pos = reference_position + p/osm.TILE_SIZE
 	var _x = int(map_pos.x)
 	var _y = int(map_pos.y)

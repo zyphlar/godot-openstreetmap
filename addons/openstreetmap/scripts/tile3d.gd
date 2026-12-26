@@ -69,49 +69,45 @@ func resume_loading():
 
 # Called again after every download until nothing is missing
 func update_tile(twm_file_name, osm_file_name):
-	if !osm.is_twm_current(twm_file_name):
-		if !osm.is_valid(osm_file_name):
-			set_state("Downloading")
-			http.download(osm.map_url(osm_x, osm_y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
-			return
-		var downloads = osm.missing_downloads(osm_file_name, osm_x, osm_y)
-		if !downloads.is_empty():
-			set_state("Downloading")
-			http.download(downloads[0].url, downloads[0].file, self, "update_tile", [twm_file_name, osm_file_name], true)
-			return
+	if !osm.is_twm_current(twm_file_name) and !osm.is_valid(osm_file_name):
+		set_state("Downloading")
+		http.download(osm.map_url(osm_x, osm_y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
+		return
 	set_state("Waiting")
-	#background.run(self, "do_update_tile", {twm_file_name = twm_file_name, osm_file_name = osm_file_name})
-	do_update_tile( {twm_file_name = twm_file_name, osm_file_name = osm_file_name} )
+	get_parent().queue_job({ tile = self, x = x, y = y, osm_x = osm_x, osm_y = osm_y, twm_file_name = twm_file_name, osm_file_name = osm_file_name, failed = http.failed.duplicate() })
 
-func do_update_tile(data):
-	load_twm(data.twm_file_name, data.osm_file_name)
-
-func load_twm(twm_file_name, osm_file_name):
-	data = {}
+# Runs outside the main thread, and only one at a time because the converter remembers its last map
+static func run_job(job):
 	var is_complete = true
-	if !osm.is_twm_current(twm_file_name):
-		set_state("Converting")
-		is_complete = osm.gen_twm(osm_file_name, twm_file_name, x, y)
+	if !osm.is_twm_current(job.twm_file_name):
+		job.downloads = osm.missing_downloads(job.osm_file_name, job.osm_x, job.osm_y).filter(func(download): return !job.failed.has(download.url))
+		if !job.downloads.is_empty():
+			return
+		is_complete = osm.gen_twm(job.osm_file_name, job.twm_file_name, job.x, job.y)
+	job.data = read_twm(job.twm_file_name)
+	if !is_complete:
+		DirAccess.remove_absolute(job.twm_file_name)
+
+# Tiles that moved on to another place ignore the job
+func finish_job(job):
+	if job.x != x or job.y != y or !data.is_empty():
+		return
+	if job.has("data"):
+		show_data(job.data)
+	else:
+		set_state("Downloading")
+		http.download(job.downloads[0].url, job.downloads[0].file, self, "update_tile", [job.twm_file_name, job.osm_file_name], true)
+
+static func read_twm(twm_file_name) -> Dictionary:
+	var result = {}
 	var file = FileAccess.open(twm_file_name, FileAccess.READ)
 	# Skips the id, the version and the building setting
 	file.seek(4)
-	set_state("Loading")
-	#
-	# Read buildings
-	#
-	data.buildings = file.get_var()
-	#
-	# Read grass and water
-	#
-	data.merge(file.get_var())
-	#
-	# Read and create roads
-	#
-	data.road_network = file.get_var()
-	data.roads = data.road_network.outlines
-	#
-	# Read and create trees, traffic_lights, postboxes and fountains
-	#
+	result.buildings = file.get_var()
+	# Grass and water
+	result.merge(file.get_var())
+	result.road_network = file.get_var()
+	result.roads = result.road_network.outlines
 	for object_type in [ "trees", "traffic_lights", "postboxes", "fountains" ]:
 		var object_count = file.get_16()
 		var positions_list = PackedVector2Array()
@@ -119,14 +115,23 @@ func load_twm(twm_file_name, osm_file_name):
 			var ox = file.get_float()
 			var oy = file.get_float()
 			positions_list.append(Vector2(ox, oy))
-		data[object_type] = positions_list
+		result[object_type] = positions_list
 	file.close()
-	if !is_complete:
-		DirAccess.remove_absolute(twm_file_name)
-	for c in get_children():
-		if c.has_method("update_data"):
-			c.show()
-			c.update_data(data)
+	return result
+
+# Draws one map object per frame, and starts with those that cars and people stand on
+func show_data(new_data):
+	data = new_data
+	set_state("Loading")
+	var objects = get_children().filter(func(c): return c.has_method("update_data"))
+	objects.sort_custom(func(a, b): return a is CollisionObject3D and !(b is CollisionObject3D))
+	for c in objects:
+		c.show()
+		c.update_data(data)
+		if !(c is CollisionObject3D):
+			await get_tree().process_frame
+			if !is_same(data, new_data) or !is_inside_tree():
+				return
 	get_parent().generate_ground_texture(self)
 	set_state("Ready")
 

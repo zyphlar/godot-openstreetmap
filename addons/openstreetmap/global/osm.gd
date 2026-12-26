@@ -226,7 +226,7 @@ func map_url(x: int, y: int) -> String:
 func area_file(id: String) -> String:
 	return "user://tiles3d/osm/area_"+id+".osm"
 
-# Lists what else has to be downloaded before a tile can be converted, without the downloads that failed
+# Lists what else has to be downloaded before a tile can be converted
 func missing_downloads(in_file: String, x: int, y: int) -> Array:
 	var map = read_map(in_file, x, y)
 	var downloads = [ ]
@@ -234,7 +234,7 @@ func missing_downloads(in_file: String, x: int, y: int) -> Array:
 		downloads.append({ url = "https://api.openstreetmap.org/api/0.6/relation/"+id+"/full", file = area_file(id) })
 	for tile in add_bridge_maps(map).missing:
 		downloads.append({ url = map_url(x+tile.x, y+tile.y), file = map_file(x+tile.x, y+tile.y) })
-	return downloads.filter(func(download): return !http.failed.has(download.url) and !is_valid(download.file))
+	return downloads.filter(func(download): return !is_valid(download.file))
 
 # Collects the ways and nodes of a tile and of the neighbors that its bridges need, and lists missing neighbors
 func add_bridge_maps(map: Dictionary) -> Dictionary:
