@@ -6,7 +6,8 @@
 [sub_resource type="ShaderMaterial" id="1"]
 shader = ExtResource("2")
 shader_parameter/cycle_seconds = 40.0
-shader_parameter/brightness = 2.0
+shader_parameter/brightness = 3.0
+shader_parameter/full_size_distance = 45.0
 
 [sub_resource type="StandardMaterial3D" id="2"]
 albedo_color = Color(0.94, 0.94, 0.92, 1)

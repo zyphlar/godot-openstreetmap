@@ -20,8 +20,9 @@ const SIGN_HEIGHT = 2.4
 const SIGN_RADIUS = 0.42
 const PLATE_SIZE = Vector2(1.3, 0.46)
 const NO_ENTRY_SIZE = 0.9
-const MAST_HEIGHT = 5.9
-const HEAD_SIZE = Vector3(0.38, 1.1, 0.24)
+const MAST_HEIGHT = 6.3
+const HEAD_SIZE = Vector3(0.56, 1.6, 0.3)
+const LAMP_RADIUS = 0.2
 const NAME_HEIGHT = 2.6
 const BLADE_HEIGHT = 0.64
 const STREET_TYPES = {
@@ -52,6 +53,8 @@ var vertices : PackedVector3Array
 var normals : PackedVector3Array
 var colors : PackedColorArray
 var uvs : PackedVector2Array
+# How far the corners of a lamp are from its center, and the shader enlarges lit lamps in the distance with them
+var lamp_corners : PackedVector2Array
 # Meters with x to the right and z towards the driver
 var frame : Transform3D
 
@@ -61,6 +64,7 @@ func update_data(data):
 	normals = PackedVector3Array()
 	colors = PackedColorArray()
 	uvs = PackedVector2Array()
+	lamp_corners = PackedVector2Array()
 	var text = SurfaceTool.new()
 	text.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var has_text = false
@@ -88,6 +92,7 @@ func update_data(data):
 	surface_array[Mesh.ARRAY_NORMAL] = normals
 	surface_array[Mesh.ARRAY_COLOR] = colors
 	surface_array[Mesh.ARRAY_TEX_UV] = uvs
+	surface_array[Mesh.ARRAY_TEX_UV2] = lamp_corners
 	mesh = ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
 	mesh.surface_set_material(0, material)
@@ -99,12 +104,14 @@ func update_data(data):
 func add_face(points: Array, normal: Vector3, color: Color, lamp = Vector2.ZERO):
 	var is_flipped = (points[1]-points[0]).cross(points[2]-points[0]).dot(normal) > 0
 	var world_normal = (frame.basis*normal).normalized()
+	var center = points.reduce(func(sum, p): return sum+p, Vector3.ZERO)/points.size()
 	for i in range(1, points.size()-1):
 		for p in [ points[0], points[i+1], points[i] ] if is_flipped else [ points[0], points[i], points[i+1] ]:
 			vertices.append(frame*p)
 			normals.append(world_normal)
 			colors.append(color)
 			uvs.append(lamp)
+			lamp_corners.append(frame.basis.get_scale().x*Vector2(p.x-center.x, p.y-center.y) if lamp.x > 0 else Vector2.ZERO)
 
 func add_box(center: Vector3, size: Vector3, color: Color):
 	for axis in range(3):
@@ -236,9 +243,9 @@ func add_traffic_light(reaches: Array, has_pole: bool, phase: int):
 		add_box(Vector3(0, 0.5*MAST_HEIGHT, 0), Vector3(0.2, MAST_HEIGHT, 0.2), POLE)
 	add_box(Vector3(0.5*(from+to), MAST_HEIGHT-0.1, 0), Vector3(to-from+0.2, 0.12, 0.12), POLE)
 	for reach in reaches:
-		add_head(Vector3(reach, MAST_HEIGHT-0.3, 0.18), phase)
+		add_head(Vector3(reach, MAST_HEIGHT-0.4, 0.21), phase)
 
 func add_head(center: Vector3, phase: int):
 	add_box(center, HEAD_SIZE, HOUSING)
 	for i in range(3):
-		add_disc(center+Vector3(0, 0.34*(1-i), 0.5*HEAD_SIZE.z+0.01), 0.13, 10, LAMPS[i], Vector3.BACK, Vector2(i+1, phase))
+		add_disc(center+Vector3(0, 0.5*(1-i), 0.5*HEAD_SIZE.z+0.01), LAMP_RADIUS, 12, LAMPS[i], Vector3.BACK, Vector2(i+1, phase))
