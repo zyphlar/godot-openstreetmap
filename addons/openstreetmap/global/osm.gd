@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 6
+const TWM_VERSION = 7
 
 # White with zero alpha marks a building part that has no color in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -34,6 +34,19 @@ const MATERIAL_COLORS = {
 	"tar_paper": Color("4a4a4a"),
 	"wood": Color("946b45"),
 }
+
+const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
+
+# Rough boxes of the regions that drive on the left, as west, south, east and north
+const LEFT_DRIVING_REGIONS = [
+	[ -11, 49.9, 1.8, 61 ], [ 14.1, 35.7, 14.6, 36.1 ], [ 32.2, 34.5, 34.6, 35.7 ],
+	[ 66.5, 5, 92.5, 30 ], [ 70, 30, 77, 37 ],
+	[ 97.5, -11, 102.2, 19.5 ], [ 102.2, 12.5, 104.8, 17.5 ], [ 102.2, -11, 117, 7.3 ], [ 117, -11, 141, 4.5 ], [ 113.5, 22.1, 114.5, 22.5 ],
+	[ 129.4, 30, 139, 41 ], [ 139, 34, 146, 45.7 ], [ 122.9, 24, 131.4, 30 ],
+	[ 112, -48, 180, -1 ],
+	[ 11.5, -35, 41, -17.5 ], [ 22, -17.5, 41, -13 ], [ 30.8, -13, 41, -1 ], [ 34, -5, 42, 4.5 ], [ 29.8, -1, 35, 4 ],
+	[ -78.5, 17.6, -76, 18.6 ], [ -79.5, 23.5, -72.7, 27.3 ], [ -62, 10, -60.5, 11.4 ], [ -61, 1, -54, 8.6 ],
+]
 
 func _ready():
 	print(TILE_SIZE)
@@ -68,6 +81,12 @@ func part_color(tags, part: String) -> Color:
 		return MATERIAL_COLORS.get(tags.get(part+":material", ""), UNKNOWN_COLOR)
 	return color
 
+func drives_on_left(lon: float, lat: float) -> bool:
+	for region in LEFT_DRIVING_REGIONS:
+		if lon > region[0] and lat > region[1] and lon < region[2] and lat < region[3]:
+			return true
+	return false
+
 func is_valid(f):
 	if !FileAccess.file_exists(f):
 		return false
@@ -89,6 +108,7 @@ func gen_twm(in_file, out_file, x, y):
 	var parser = XMLParser.new()
 	parser.open(in_file)
 	var nodes = { }
+	var node_tags = { }
 	var ways = { }
 	var building_relations = [ ]
 	var building_ways = { }
@@ -124,6 +144,7 @@ func gen_twm(in_file, out_file, x, y):
 					print("Duplicate node "+id)
 				nodes[id] = pos
 				stack.back().pos = pos
+				stack.back().id = id
 			elif name == "way":
 				stack.back().id = parser.get_named_attribute_value("id")
 				stack.back().nodes = [ ]
@@ -153,6 +174,10 @@ func gen_twm(in_file, out_file, x, y):
 				var k = parser.get_named_attribute_value("k")
 				var v = parser.get_named_attribute_value("v")
 				if stack[stack_size-2].has("pos"):
+					var id = stack[stack_size-2].id
+					if !node_tags.has(id):
+						node_tags[id] = { }
+					node_tags[id][k] = v
 					var pos = stack[stack_size-2].pos
 					if rect.has_point(pos):
 						if k == "natural" && v == "tree":
@@ -174,8 +199,6 @@ func gen_twm(in_file, out_file, x, y):
 					stack[stack.size()-2].type = "water"
 				elif k == "highway":
 					stack[stack.size()-2].type = "road"
-				elif k == "lanes":
-					stack[stack.size()-2].lanes = int(v)
 		elif type == XMLParser.NODE_ELEMENT_END:
 			pop_item = true
 		if pop_item:
@@ -202,17 +225,7 @@ func gen_twm(in_file, out_file, x, y):
 						if water_nodes.size() > 0:
 							water.append(water_nodes)
 				elif stack.back().type == "road":
-					var road_nodes = way_nodes
-					var visible = false
-					for n in road_nodes:
-						if rect.has_point(n):
-							visible = true
-							break
-					if visible:
-						var lanes = 1
-						if stack.back().has("lanes"):
-							lanes = stack.back().lanes
-						roads.append( { nodes = road_nodes, lanes = lanes } )
+					roads.append(ways[stack.back().id])
 			stack.pop_back()
 	for relation in building_relations:
 		add_building_relation(buildings, relation, ways, building_ways, nodes, rect)
@@ -242,13 +255,11 @@ func gen_twm(in_file, out_file, x, y):
 		for v in w:
 			out.store_float(v.x)
 			out.store_float(v.y)
-	out.store_16(roads.size())
-	for r in roads:
-		out.store_8(r.lanes)
-		out.store_16(r.nodes.size())
-		for v in r.nodes:
-			out.store_float(v.x)
-			out.store_float(v.y)
+	var position = tile2pos(x+0.5, y+0.5)
+	var network = RoadNetwork.build(roads, nodes, node_tags, rect, 1.0/cos(deg_to_rad(position.y)), drives_on_left(position.x, position.y))
+	# Center lines are yellow in the Americas and white almost everywhere else
+	network.yellow_center = position.x < -30
+	out.store_var(network)
 	store_list(out, trees)
 	store_list(out, rocks)
 	store_list(out, post_boxes)

@@ -1,0 +1,287 @@
+extends RefCounted
+
+# Turns the tags of an OSM way into its lanes from left to right, see NOTICE.md for origin and license
+
+enum { DRIVING, PARKING, SIDEWALK, SHOULDER, BIKING, BUS, SHARED_LEFT_TURN, CONSTRUCTION, LIGHT_RAIL, BUFFER, FOOTWAY, SHARED_USE }
+
+const PARKING_ORIENTATIONS = [ "parallel", "diagonal", "perpendicular" ]
+const SEPARATIONS = [ "bollard", "vertical_panel", "kerb", "separation_kerb", "planter", "tree_row", "grass_verge", "guard_rail", "jersey_barrier", "railing", "barred_area", "dashed_line", "solid_line" ]
+
+# Every lane has a type, a forward flag, a width in meters, a list of turns and a parking orientation
+static func parse(tags: Dictionary, drive_on_left: bool) -> Array:
+	var sides = _non_motorized_road(tags)
+	if sides != null:
+		_add_sidewalks_and_shoulders(sides, tags, drive_on_left)
+		return _apply_width(_assemble(sides, drive_on_left), tags)
+	sides = _create_driving_lanes(tags, drive_on_left)
+	if sides.driving_lane == CONSTRUCTION:
+		return _apply_width(_assemble(sides, drive_on_left), tags)
+	_add_bus_lanes(sides, tags, drive_on_left)
+	_add_bike_lanes(sides, tags, drive_on_left)
+	if sides.driving_lane == DRIVING:
+		_add_parking_lanes(sides, tags, drive_on_left)
+	_add_sidewalks_and_shoulders(sides, tags, drive_on_left)
+	_apply_turns(sides.forward, tags.get("turn:lanes:forward", ""), drive_on_left)
+	_apply_turns(sides.backward, tags.get("turn:lanes:backward", ""), drive_on_left)
+	var lanes = _assemble(sides, drive_on_left)
+	if sides.oneway:
+		_apply_turns(lanes, tags.get("turn:lanes", tags.get("turn", "")), false)
+	_apply_busway_lanes(lanes, tags, sides.oneway, drive_on_left)
+	return _apply_width(lanes, tags)
+
+# True for the part of the road between the curbs
+static func is_roadway(lane: Dictionary) -> bool:
+	return lane.type != SIDEWALK and lane.type != FOOTWAY
+
+static func _lane(type: int, forward: bool) -> Dictionary:
+	return { type = type, forward = forward, width = 0.0, turns = [ ], orientation = "" }
+
+static func _is(tags, key, values) -> bool:
+	return tags.has(key) and tags[key] in values
+
+static func _count(tags, key) -> int:
+	return int(tags[key]) if tags.has(key) and tags[key].is_valid_int() else -1
+
+# Sides are ordered from the center of the road outwards
+static func _assemble(sides, drive_on_left) -> Array:
+	var left = sides.forward if drive_on_left else sides.backward
+	var right = sides.backward if drive_on_left else sides.forward
+	left = left.duplicate()
+	left.reverse()
+	return left+right
+
+static func _non_motorized_road(tags):
+	var forward = [ ]
+	var backward = [ ]
+	if _is(tags, "highway", [ "cycleway" ]):
+		if _is(tags, "segregated", [ "no" ]):
+			forward.append(_lane(SHARED_USE, true))
+		else:
+			forward.append(_lane(BIKING, true))
+			if !_is(tags, "oneway", [ "yes" ]):
+				backward.append(_lane(BIKING, false))
+	elif _is(tags, "highway", [ "footway" ]) and _is(tags, "footway", [ "crossing", "sidewalk" ]):
+		forward.append(_lane(SIDEWALK, true))
+	elif _is(tags, "highway", [ "footway", "path", "pedestrian", "steps", "track" ]):
+		forward.append(_lane(SHARED_USE if _is(tags, "bicycle", [ "designated", "yes", "dismount" ]) else FOOTWAY, true))
+	if forward.is_empty():
+		return null
+	return { forward = forward, backward = backward, oneway = false, driving_lane = DRIVING }
+
+static func _create_driving_lanes(tags, drive_on_left) -> Dictionary:
+	var oneway = _is(tags, "oneway", [ "yes", "reversible", "-1" ]) or _is(tags, "junction", [ "roundabout", "circular" ]) or _is(tags, "highway", [ "motorway" ])
+	var center_turn = _is(tags, "lanes:both_ways", [ "1" ]) or _is(tags, "centre_turn_lane", [ "yes" ])
+	var total = _count(tags, "lanes")
+	# Odd totals include the center turn lane
+	if center_turn and total > 2 and total % 2 == 1:
+		total -= 1
+	var forward_count = _count(tags, "lanes:forward")
+	var backward_count = _count(tags, "lanes:backward")
+	if forward_count < 0 and tags.has("turn:lanes:forward"):
+		forward_count = tags["turn:lanes:forward"].split("|").size()
+	if backward_count < 0 and tags.has("turn:lanes:backward"):
+		backward_count = tags["turn:lanes:backward"].split("|").size()
+	if total < 0 and oneway and tags.has("turn:lanes"):
+		total = tags["turn:lanes"].split("|").size()
+	var extra_forward = 0
+	var extra_backward = 0
+	if !_is(tags, "access", [ "no" ]):
+		if _is(tags, "busway", [ "lane" ]) or _is(tags, "busway:both", [ "lane" ]):
+			extra_forward = 1
+			extra_backward = 1
+		if _is(tags, "busway:left" if drive_on_left else "busway:right", [ "lane" ]):
+			extra_forward = 1
+		if _is(tags, "busway:right" if drive_on_left else "busway:left", [ "lane" ]):
+			extra_backward = 1
+	# A narrow two way road where both directions share the only lane
+	var single = total == 1 and !oneway and forward_count < 0 and backward_count < 0
+	if forward_count < 0:
+		if total > 0:
+			if oneway or single:
+				forward_count = total
+			elif backward_count >= 0:
+				forward_count = max(total-backward_count, 1)
+			else:
+				forward_count = (total+1)/2
+		else:
+			forward_count = 1+extra_forward
+	if backward_count < 0:
+		if oneway or single:
+			backward_count = max(total-forward_count, 0)
+		elif total > 0:
+			backward_count = max(total-forward_count, 1)
+		else:
+			backward_count = 1+extra_backward
+	var driving_lane = DRIVING
+	if _is(tags, "access", [ "no" ]) and (_is(tags, "bus", [ "yes", "designated" ]) or _is(tags, "psv", [ "yes", "designated" ])):
+		driving_lane = BUS
+	elif tags.get("motor_vehicle:conditional", "").begins_with("no") and _is(tags, "bus", [ "yes" ]):
+		driving_lane = BUS
+	elif _is(tags, "highway", [ "construction" ]):
+		driving_lane = CONSTRUCTION
+	var forward = [ ]
+	var backward = [ ]
+	if center_turn:
+		forward.append(_lane(SHARED_LEFT_TURN, true))
+	for i in range(forward_count):
+		forward.append(_lane(driving_lane, true))
+	for i in range(backward_count):
+		backward.append(_lane(driving_lane, false))
+	return { forward = forward, backward = backward, oneway = oneway, driving_lane = driving_lane }
+
+static func _add_bus_lanes(sides, tags, drive_on_left):
+	var spec = tags.get("bus:lanes:forward", tags.get("psv:lanes:forward", ""))
+	if spec == "" and sides.oneway:
+		spec = tags.get("bus:lanes", tags.get("psv:lanes", ""))
+	_designate_bus_lanes(sides.forward, spec, drive_on_left)
+	_designate_bus_lanes(sides.backward, tags.get("bus:lanes:backward", tags.get("psv:lanes:backward", "")), drive_on_left)
+
+static func _designate_bus_lanes(side, spec, drive_on_left):
+	var parts = Array(spec.split("|"))
+	# Parts go from left to right, so driving on the left needs them from the center outwards
+	if drive_on_left:
+		parts.reverse()
+	var driving = side.filter(func(lane): return lane.type != SHARED_LEFT_TURN)
+	if parts.size() == driving.size():
+		for i in range(parts.size()):
+			if parts[i] == "designated":
+				driving[i].type = BUS
+
+static func _apply_busway_lanes(lanes, tags, oneway, drive_on_left):
+	var both = _is(tags, "busway:both", [ "lane" ]) or (_is(tags, "busway", [ "lane" ]) and !oneway)
+	var forwards_only = _is(tags, "busway", [ "lane" ]) and oneway
+	if both or _is(tags, "busway:left", [ "lane" ]) or (forwards_only and drive_on_left):
+		for lane in lanes:
+			if lane.type == DRIVING:
+				lane.type = BUS
+				break
+	if both or _is(tags, "busway:right", [ "lane" ]) or (forwards_only and !drive_on_left):
+		for i in range(lanes.size()-1, -1, -1):
+			if lanes[i].type == DRIVING:
+				lanes[i].type = BUS
+				break
+
+static func _add_bike_lanes(sides, tags, drive_on_left):
+	var forward = sides.forward
+	var backward = sides.backward
+	var two_way = _is(tags, "oneway:bicycle", [ "no" ])
+	if _is(tags, "cycleway", [ "lane", "track" ]):
+		forward.append(_lane(BIKING, true))
+		if !backward.is_empty():
+			backward.append(_lane(BIKING, false))
+	elif _is(tags, "cycleway:both", [ "lane", "track" ]):
+		forward.append(_lane(BIKING, true))
+		backward.append(_lane(BIKING, false))
+	else:
+		if _is(tags, "cycleway:right", [ "lane", "track" ]):
+			var contraflow = two_way or _is(tags, "cycleway:right:oneway", [ "no" ])
+			if drive_on_left:
+				if contraflow:
+					backward.append(_lane(BIKING, true))
+				backward.append(_lane(BIKING, false))
+			else:
+				if contraflow:
+					forward.append(_lane(BIKING, false))
+				forward.append(_lane(BIKING, true))
+		if _is(tags, "cycleway:left", [ "opposite_lane" ]) or _is(tags, "cycleway", [ "opposite_lane" ]):
+			if drive_on_left:
+				forward.append(_lane(BIKING, true))
+			else:
+				backward.append(_lane(BIKING, false))
+		if _is(tags, "cycleway:left", [ "lane", "opposite_track", "track" ]):
+			var contraflow = two_way or _is(tags, "cycleway:left:oneway", [ "no" ])
+			if drive_on_left:
+				if contraflow:
+					forward.append(_lane(BIKING, false))
+				forward.append(_lane(BIKING, true))
+			elif contraflow:
+				backward.append(_lane(BIKING, true))
+				backward.append(_lane(BIKING, false))
+			elif sides.oneway:
+				forward.push_front(_lane(BIKING, true))
+			else:
+				backward.append(_lane(BIKING, false))
+	_add_buffer(forward, tags.get("cycleway:right:separation:left", ""), true, 0)
+	_add_buffer(backward, tags.get("cycleway:left:separation:left", ""), false, 0)
+	_add_buffer(forward, tags.get("cycleway:left:separation:right", ""), true, 1)
+
+static func _add_buffer(side, separation, forward, offset):
+	if separation in SEPARATIONS:
+		for i in range(side.size()):
+			if side[i].type == BIKING:
+				side.insert(i+offset, _lane(BUFFER, forward))
+				return
+
+static func _add_parking_lanes(sides, tags, drive_on_left):
+	for side in [ "left", "right" ]:
+		var orientation = ""
+		for key in [ side, "both" ]:
+			if orientation == "" and _is(tags, "parking:lane:"+key, PARKING_ORIENTATIONS):
+				orientation = tags["parking:lane:"+key]
+			if orientation == "" and _is(tags, "parking:"+key, [ "lane", "street_side" ]):
+				orientation = tags.get("parking:"+key+":orientation", "parallel")
+		if orientation != "":
+			var on_forward_side = (side == "left") == drive_on_left
+			var lane = _lane(PARKING, on_forward_side or sides.oneway)
+			lane.orientation = orientation if orientation in PARKING_ORIENTATIONS else "parallel"
+			(sides.forward if on_forward_side else sides.backward).append(lane)
+
+static func _add_sidewalks_and_shoulders(sides, tags, drive_on_left):
+	var forward = sides.forward
+	var backward = sides.backward
+	# Sidewalks tagged on a footway don't make sense
+	if backward.is_empty() and forward.size() == 1 and forward[0].type in [ SHARED_USE, FOOTWAY, SIDEWALK ]:
+		return
+	var both = _is(tags, "sidewalk", [ "both" ]) or _is(tags, "sidewalk:both", [ "yes" ])
+	var left = both or _is(tags, "sidewalk", [ "left" ]) or _is(tags, "sidewalk:left", [ "yes" ])
+	var right = both or _is(tags, "sidewalk", [ "right" ]) or _is(tags, "sidewalk:right", [ "yes" ])
+	if left if drive_on_left else right:
+		forward.append(_lane(SIDEWALK, true))
+	if right if drive_on_left else left:
+		backward.append(_lane(SIDEWALK, false))
+	if _is(tags, "highway", [ "living_street" ]) and !left and !right:
+		forward.append(_lane(SHOULDER, true))
+		if !sides.oneway:
+			backward.append(_lane(SHOULDER, false))
+
+static func _apply_turns(lanes, value, reverse):
+	if value == "":
+		return
+	var parts = Array(value.split("|"))
+	if reverse:
+		parts.reverse()
+	var applicable = lanes.filter(func(lane): return lane.type == DRIVING or lane.type == BUS)
+	if parts.size() == applicable.size():
+		for i in range(parts.size()):
+			applicable[i].turns = Array(parts[i].split(";")).filter(func(turn): return turn != "" and turn != "none")
+
+static func _apply_width(lanes, tags) -> Array:
+	var highway = tags.get("highway", "").trim_suffix("_link")
+	for lane in lanes:
+		match lane.type:
+			DRIVING, BUS, SHARED_LEFT_TURN, CONSTRUCTION:
+				if highway in [ "motorway", "trunk" ]:
+					lane.width = 3.6
+				elif highway in [ "primary", "secondary" ]:
+					lane.width = 3.3
+				elif highway == "service":
+					lane.width = 3.0 if tags.get("service", "") == "parking_aisle" else 2.0
+				else:
+					lane.width = 3.0
+				if tags.get("service", "") == "" and lanes.size() == 1 and highway != "motorway":
+					lane.width = max(lane.width, 3.5)
+			PARKING:
+				lane.width = { parallel = 2.4, diagonal = 5.0, perpendicular = 5.2 }[lane.orientation]
+			BIKING, BUFFER:
+				lane.width = 1.5
+			SIDEWALK:
+				lane.width = 1.8
+			SHOULDER:
+				lane.width = 0.5
+			FOOTWAY:
+				lane.width = 2.0
+			SHARED_USE:
+				lane.width = 3.0
+			_:
+				lane.width = 3.0
+	return lanes

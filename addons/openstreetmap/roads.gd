@@ -1,0 +1,362 @@
+extends MeshInstance3D
+
+# Draws the road network of a tile with its lanes, markings, curbs, sidewalks and crossings
+
+const Network = preload("res://addons/openstreetmap/road_network.gd")
+const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
+
+@export var material : Material
+# Raise this when the ground of your scene hides the roads
+@export var base_height : float = 0.01
+@export var draw_markings : bool = true
+
+# The alpha of a color tells the shader how to texture it
+const PLAIN = 0.0
+const SLABS = 0.5
+const PAINT = 1.0
+
+const SURFACES = {
+	"asphalt": Color(0.23, 0.23, 0.24, PLAIN),
+	"concrete": Color(0.56, 0.55, 0.52, PLAIN),
+	"paving": Color(0.5, 0.45, 0.41, SLABS),
+	"unpaved": Color(0.5, 0.42, 0.31, PLAIN),
+}
+const SIDEWALK = Color(0.6, 0.59, 0.56, SLABS)
+const CURB = Color(0.72, 0.71, 0.68, PLAIN)
+const WHITE = Color(0.9, 0.9, 0.88, PAINT)
+const YELLOW = Color(0.93, 0.68, 0.12, PAINT)
+
+# Higher parts hide lower ones, and that's how streets cut through sidewalks
+const PATH_LAYER = 0.0
+const SIDEWALK_LAYER = 0.006
+const CURB_LAYER = 0.012
+const SERVICE_LAYER = 0.018
+const ROAD_LAYER = 0.024
+const JUNCTION_LAYER = 0.028
+const MARKING_LAYER = 0.034
+const BRIDGE_LAYER = 0.04
+
+const LINE_WIDTH = 0.12
+const ARROW_THROUGH = [ [ -0.09, 0.0, 0.09, 0.0, 0.09, 2.3, -0.09, 2.3 ], [ -0.4, 2.2, 0.4, 2.2, 0.0, 3.6 ] ]
+const ARROW_LEFT = [ [ -0.09, 0.0, 0.09, 0.0, 0.09, 1.5, -0.09, 1.3 ], [ -0.09, 1.3, 0.09, 1.5, -0.45, 2.3, -0.45, 1.8 ], [ -0.45, 1.45, -0.45, 2.65, -1.05, 2.05 ] ]
+const BIKE_FRAME = [ -0.35, 0.3, -0.12, 0.95, -0.12, 0.95, 0.2, 0.95, 0.2, 0.95, 0.35, 0.3, -0.12, 0.95, 0.0, 0.3, 0.0, 0.3, 0.2, 0.95, -0.35, 0.3, 0.0, 0.3, 0.2, 0.95, 0.16, 1.25, 0.16, 1.25, 0.32, 1.25, -0.12, 0.95, -0.16, 1.15, -0.26, 1.15, -0.06, 1.15 ]
+
+var vertices : PackedVector3Array
+var colors : PackedColorArray
+var uvs : PackedVector2Array
+var scale_factor = 1.0
+var height = 0.0
+
+func update_data(data):
+	var network = data.road_network
+	scale_factor = network.scale
+	vertices = PackedVector3Array()
+	colors = PackedColorArray()
+	uvs = PackedVector2Array()
+	for area in network.areas:
+		height = base_height+PATH_LAYER
+		var indexes = Geometry2D.triangulate_polygon(area.points)
+		for i in range(0, indexes.size(), 3):
+			add_triangle(area.points[indexes[i]], area.points[indexes[i+1]], area.points[indexes[i+2]], SURFACES[area.surface])
+	for piece in network.pieces:
+		add_piece(piece)
+		if draw_markings and piece.level != Network.PATH:
+			height = base_height+MARKING_LAYER+piece.layer*BRIDGE_LAYER
+			add_markings(piece, network.drive_on_left, network.yellow_center)
+	for junction in network.junctions:
+		add_junction(junction)
+	mesh = null
+	if vertices.is_empty():
+		return
+	var normals = PackedVector3Array()
+	normals.resize(vertices.size())
+	normals.fill(Vector3.UP)
+	var surface_array = []
+	surface_array.resize(Mesh.ARRAY_MAX)
+	surface_array[Mesh.ARRAY_VERTEX] = vertices
+	surface_array[Mesh.ARRAY_NORMAL] = normals
+	surface_array[Mesh.ARRAY_COLOR] = colors
+	surface_array[Mesh.ARRAY_TEX_UV] = uvs
+	mesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
+	mesh.surface_set_material(0, material)
+
+func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vector2.ZERO, uv_b = Vector2.ZERO, uv_c = Vector2.ZERO):
+	vertices.append(Vector3(a.x, height, a.y))
+	uvs.append(uv_a)
+	if (b-a).cross(c-a) > 0:
+		vertices.append(Vector3(b.x, height, b.y))
+		vertices.append(Vector3(c.x, height, c.y))
+		uvs.append(uv_b)
+		uvs.append(uv_c)
+	else:
+		vertices.append(Vector3(c.x, height, c.y))
+		vertices.append(Vector3(b.x, height, b.y))
+		uvs.append(uv_c)
+		uvs.append(uv_b)
+	for i in range(3):
+		colors.append(color)
+
+func add_line(a: Vector2, b: Vector2, width: float, color: Color):
+	var side = 0.5*width*(b-a).normalized().orthogonal()
+	add_triangle(a-side, a+side, b+side, color)
+	add_triangle(a-side, b+side, b-side, color)
+
+# Fills the piece between two lane edges, each with an extra offset
+func add_strip(piece, from: float, to: float, left: int, left_extra: float, right: int, right_extra: float, color: Color, needs_width = false):
+	var s = piece.s
+	for i in range(max(0, s.bsearch(from, false)-1), s.size()-1):
+		if s[i] >= to:
+			break
+		if !piece.visible[i] or s[i+1] <= from:
+			continue
+		var t0 = max(0.0, (from-s[i])/(s[i+1]-s[i]))
+		var t1 = min(1.0, (to-s[i])/(s[i+1]-s[i]))
+		var bounds0 = piece.bounds[i]
+		var bounds1 = piece.bounds[i+1]
+		# Lines beside a lane that has barely opened up would run into each other
+		if needs_width and min(bounds0[left+1]-bounds0[left], bounds0[left]-bounds0[left-1]) < 1.2*scale_factor:
+			continue
+		var p0 = piece.positions[i].lerp(piece.positions[i+1], t0)
+		var p1 = piece.positions[i].lerp(piece.positions[i+1], t1)
+		var n0 = piece.offsets[i].lerp(piece.offsets[i+1], t0)
+		var n1 = piece.offsets[i].lerp(piece.offsets[i+1], t1)
+		var l0 = lerp(bounds0[left], bounds1[left], t0)+left_extra
+		var l1 = lerp(bounds0[left], bounds1[left], t1)+left_extra
+		var r0 = lerp(bounds0[right], bounds1[right], t0)+right_extra
+		var r1 = lerp(bounds0[right], bounds1[right], t1)+right_extra
+		var u0 = lerp(s[i], s[i+1], t0)/scale_factor
+		var u1 = lerp(s[i], s[i+1], t1)/scale_factor
+		var v = (r0-l0)/scale_factor
+		add_triangle(p0+n0*l0, p0+n0*r0, p1+n1*r1, color, Vector2(u0, 0), Vector2(u0, v), Vector2(u1, v))
+		add_triangle(p0+n0*l0, p1+n1*r1, p1+n1*l1, color, Vector2(u0, 0), Vector2(u1, v), Vector2(u1, 0))
+
+func add_piece(piece):
+	# Tucks both ends under the junctions so that no ground shows through the seams
+	var start = max(0.0, piece.start_cut-0.4*scale_factor)
+	var end = min(piece.length, piece.length-piece.end_cut+0.4*scale_factor)
+	var bridge = base_height+piece.layer*BRIDGE_LAYER
+	var first = piece.roadway.x
+	var last = piece.roadway.y
+	var curb = Network.CURB_WIDTH*scale_factor
+	height = bridge+SIDEWALK_LAYER
+	if piece.level != Network.PATH:
+		if first > 0:
+			add_strip(piece, start, end, 0, 0.0, first, 0.0, SIDEWALK)
+		if last < piece.lanes.size():
+			add_strip(piece, start, end, last, 0.0, piece.lanes.size(), 0.0, SIDEWALK)
+		height = bridge+CURB_LAYER
+		if piece.curbs[0]:
+			add_strip(piece, start, end, first, -curb, first, 0.0, CURB)
+		if piece.curbs[1]:
+			add_strip(piece, start, end, last, 0.0, last, curb, CURB)
+		height = bridge+(ROAD_LAYER if piece.level == Network.ROAD else SERVICE_LAYER)
+	else:
+		height = bridge+PATH_LAYER
+	var color = SURFACES[piece.surface]
+	if piece.level == Network.PATH and piece.surface == "concrete":
+		color = SIDEWALK
+	add_strip(piece, start, end, first, 0.0, last, 0.0, color)
+
+func add_junction(junction):
+	var bridge = base_height+junction.layer*BRIDGE_LAYER
+	for corner in junction.corners:
+		height = bridge+(CURB_LAYER if corner.curb else SIDEWALK_LAYER)
+		for i in range(corner.inner.size()-1):
+			var color = CURB if corner.curb else SIDEWALK
+			add_triangle(corner.inner[i], corner.outer[i], corner.outer[i+1], color, Vector2(i, 0), Vector2(i, 1.8), Vector2(i+1, 1.8))
+			add_triangle(corner.inner[i], corner.outer[i+1], corner.inner[i+1], color, Vector2(i, 0), Vector2(i+1, 1.8), Vector2(i+1, 0))
+	height = bridge+JUNCTION_LAYER
+	var count = junction.outline.size()
+	for i in range(count):
+		add_triangle(junction.center, junction.outline[i], junction.outline[(i+1)%count], SURFACES[junction.surface])
+
+# Returns the stretches of a piece where lane markings aren't interrupted by crossings
+func marked_ranges(piece, from: float, to: float) -> Array:
+	var ranges = [ ]
+	var gaps = piece.gaps.duplicate()
+	gaps.sort_custom(func(a, b): return a.x < b.x)
+	for gap in gaps:
+		if gap.x > from:
+			ranges.append(Vector2(from, min(gap.x, to)))
+		from = max(from, gap.y)
+	if from < to:
+		ranges.append(Vector2(from, to))
+	return ranges
+
+# Draws along a lane edge, and a dash of zero makes the line solid
+func add_edge_line(piece, edge: int, offset: float, color: Color, from: float, to: float, dash = 0.0, gap = 0.0, width = LINE_WIDTH, needs_width = true):
+	offset *= scale_factor
+	var half = 0.5*width*scale_factor
+	var inner = edge > 0 and edge < piece.lanes.size() and needs_width
+	for r in marked_ranges(piece, from, to):
+		if dash == 0:
+			add_strip(piece, r.x, r.y, edge, offset-half, edge, offset+half, color, inner)
+			continue
+		var s = r.x
+		while s < r.y:
+			add_strip(piece, s, min(s+dash*scale_factor, r.y), edge, offset-half, edge, offset+half, color, inner)
+			s += (dash+gap)*scale_factor
+
+func add_markings(piece, drive_on_left: bool, yellow_center: bool):
+	var lanes = piece.lanes
+	var first = piece.roadway.x
+	var last = piece.roadway.y
+	var start = piece.mark_start
+	var end = piece.mark_end
+	for crossing in piece.crossings:
+		add_crossing(piece, crossing)
+	for stop in piece.stops:
+		add_stop_line(piece, stop)
+	if !piece.painted:
+		return
+	var center_color = YELLOW if yellow_center else WHITE
+	for edge in range(first+1, last):
+		add_lane_divider(piece, edge, lanes[edge-1], lanes[edge], start, end, center_color, yellow_center)
+	if piece.edge_lines:
+		add_edge_line(piece, first, 0.25, center_color if piece.oneway and !drive_on_left else WHITE, start, end)
+		add_edge_line(piece, last, -0.25, center_color if piece.oneway and drive_on_left else WHITE, start, end)
+	for i in range(first, last):
+		var lane = lanes[i]
+		if lane.type == Lanes.PARKING:
+			add_parking(piece, i, start, end)
+		elif lane.type == Lanes.BIKING:
+			for s in range(int(start+4*scale_factor), int(end-3*scale_factor), int(60*scale_factor)):
+				add_bike(piece, i, s)
+		elif lane.type == Lanes.BUFFER:
+			for s in range(int(start+2*scale_factor), int(end-2*scale_factor), int(3*scale_factor)):
+				add_line(lane_point(piece, i, s, 0.0), lane_point(piece, i, s+scale_factor, 1.0), 0.15*scale_factor, WHITE)
+		elif !lane.turns.is_empty():
+			for distance in [ 10.0, 32.0 ]:
+				if end-start > (distance+6.0)*scale_factor:
+					var s = end-distance*scale_factor if lane.forward else start+distance*scale_factor
+					add_turn_arrows(piece, i, s)
+
+func add_lane_divider(piece, edge, a, b, start, end, center_color, yellow_center):
+	var dash = 3.0
+	var gap = 6.0
+	if a.type == Lanes.BUFFER or b.type == Lanes.BUFFER:
+		add_edge_line(piece, edge, 0.0, WHITE, start, end)
+	elif a.type == Lanes.BIKING and b.type == Lanes.BIKING:
+		add_edge_line(piece, edge, 0.0, center_color, start, end, 1.0, 2.0)
+	elif a.type == Lanes.BIKING or b.type == Lanes.BIKING:
+		add_edge_line(piece, edge, 0.0, WHITE, start, end)
+	elif a.type == Lanes.PARKING or b.type == Lanes.PARKING or !piece.marked:
+		return
+	elif a.type == Lanes.SHARED_LEFT_TURN or b.type == Lanes.SHARED_LEFT_TURN:
+		var inside = 0.12 if b.type == Lanes.SHARED_LEFT_TURN else -0.12
+		add_edge_line(piece, edge, -inside, center_color, start, end)
+		add_edge_line(piece, edge, inside, center_color, start, end, dash, gap)
+	elif a.forward != b.forward:
+		if piece.busy:
+			add_edge_line(piece, edge, -0.12, center_color, start, end, 0.0, 0.0, LINE_WIDTH, false)
+			add_edge_line(piece, edge, 0.12, center_color, start, end, 0.0, 0.0, LINE_WIDTH, false)
+		else:
+			add_edge_line(piece, edge, 0.0, center_color, start, end, dash, gap, LINE_WIDTH, false)
+	elif a.type != b.type:
+		add_edge_line(piece, edge, 0.0, WHITE, start, end)
+	else:
+		# Turn lanes get a solid line where drivers shouldn't change lanes anymore
+		var solid = 0.0 if a.turns.is_empty() and b.turns.is_empty() else min(20.0*scale_factor, 0.5*(end-start))
+		if a.forward:
+			add_edge_line(piece, edge, 0.0, WHITE, start, end-solid, dash, gap)
+			add_edge_line(piece, edge, 0.0, WHITE, end-solid, end)
+		else:
+			add_edge_line(piece, edge, 0.0, WHITE, start+solid, end, dash, gap)
+			add_edge_line(piece, edge, 0.0, WHITE, start, start+solid)
+
+func is_visible_at(piece, s: float) -> bool:
+	return piece.visible[clampi(piece.s.bsearch(s)-1, 0, piece.visible.size()-1)] == 1
+
+# Returns a point in a lane where across goes from zero at its left edge to one at its right edge
+func lane_point(piece, lane: int, s: float, across: float) -> Vector2:
+	return Network.point_at(piece, s, lerp(edge_offset(piece, lane, s), edge_offset(piece, lane+1, s), across))
+
+func edge_offset(piece, edge: int, s: float) -> float:
+	var i = clampi(piece.s.bsearch(s)-1, 0, piece.s.size()-2)
+	return lerp(piece.bounds[i][edge], piece.bounds[i+1][edge], (s-piece.s[i])/(piece.s[i+1]-piece.s[i]))
+
+func add_crossing(piece, crossing):
+	var s = crossing.position
+	if !is_visible_at(piece, s):
+		return
+	var half = 0.5*Network.CROSSING_WIDTH*scale_factor
+	var from = max(0.0, s-half)
+	var to = min(piece.length, s+half)
+	var left = edge_offset(piece, piece.roadway.x, s)+0.2*scale_factor
+	var right = edge_offset(piece, piece.roadway.y, s)-0.2*scale_factor
+	if crossing.style == "lines":
+		for end in [ from, to ]:
+			add_line(Network.point_at(piece, end, left), Network.point_at(piece, end, right), 0.3*scale_factor, WHITE)
+		return
+	var count = max(1, roundi((right-left)/(1.1*scale_factor)))
+	for i in range(count):
+		var offset = lerp(left, right, (i+0.5)/count)
+		add_line(Network.point_at(piece, from, offset), Network.point_at(piece, to, offset), 0.5*scale_factor, WHITE)
+
+func add_stop_line(piece, stop):
+	if !is_visible_at(piece, stop.position):
+		return
+	for i in range(piece.roadway.x, piece.roadway.y):
+		var lane = piece.lanes[i]
+		if !(lane.type in [ Lanes.DRIVING, Lanes.BUS, Lanes.BIKING ]) or (lane.forward != stop.forward and !(piece.roadway.y-piece.roadway.x == 1)):
+			continue
+		var steps = 5 if stop.dashed else 1
+		for step in range(steps):
+			var from = float(step)/steps
+			var to = from+(0.6 if stop.dashed else 1.0)/steps
+			add_line(lane_point(piece, i, stop.position, from), lane_point(piece, i, stop.position, to), 0.45*scale_factor, WHITE)
+
+func add_parking(piece, lane: int, start: float, end: float):
+	var orientation = piece.lanes[lane].orientation
+	var spacing = { parallel = 6.0, diagonal = 3.8, perpendicular = 2.7 }[orientation]*scale_factor
+	var slant = 0.0
+	if orientation == "diagonal":
+		slant = 4.0*scale_factor*(-1 if piece.lanes[lane].forward else 1)
+	var curb = 0.0 if lane == piece.roadway.x else 1.0
+	for r in marked_ranges(piece, start+4*scale_factor, end-4*scale_factor):
+		var s = r.x
+		while s < r.y:
+			if is_visible_at(piece, s) and s+slant > 0 and s+slant < piece.length:
+				add_line(lane_point(piece, lane, s, curb), lane_point(piece, lane, s+slant, 1.0-curb), 0.1*scale_factor, WHITE)
+			s += spacing
+
+# Returns a transform from meters in a lane, with the direction of travel as y, to the tile
+func lane_transform(piece, lane: int, s: float) -> Transform2D:
+	var center = lane_point(piece, lane, s, 0.5)
+	var ahead = (lane_point(piece, lane, min(s+1.0, piece.length), 0.5)-center).normalized()
+	if !piece.lanes[lane].forward:
+		ahead = -ahead
+	return Transform2D(Vector2(-ahead.y, ahead.x)*scale_factor, ahead*scale_factor, center)
+
+func add_turn_arrows(piece, lane: int, s: float):
+	if !is_visible_at(piece, s):
+		return
+	var transform = lane_transform(piece, lane, s)
+	var turns = piece.lanes[lane].turns
+	if turns.has("through"):
+		add_shape(ARROW_THROUGH, transform, 1.0)
+	if turns.any(func(turn): return turn in [ "left", "slight_left", "sharp_left", "reverse" ]):
+		add_shape(ARROW_LEFT, transform, 1.0)
+	if turns.any(func(turn): return turn in [ "right", "slight_right", "sharp_right" ]):
+		add_shape(ARROW_LEFT, transform, -1.0)
+
+func add_shape(shape, transform: Transform2D, mirror: float):
+	for polygon in shape:
+		var points = [ ]
+		for i in range(0, polygon.size(), 2):
+			points.append(transform*Vector2(polygon[i]*mirror, polygon[i+1]))
+		for i in range(1, points.size()-1):
+			add_triangle(points[0], points[i], points[i+1], WHITE)
+
+func add_bike(piece, lane: int, s: float):
+	if !is_visible_at(piece, s):
+		return
+	# Stretched so that it reads well from a low viewpoint
+	var transform = lane_transform(piece, lane, s)*Transform2D(0.0, Vector2(1.2, 2.0), 0.0, Vector2.ZERO)
+	for i in range(0, BIKE_FRAME.size(), 4):
+		add_line(transform*Vector2(BIKE_FRAME[i], BIKE_FRAME[i+1]), transform*Vector2(BIKE_FRAME[i+2], BIKE_FRAME[i+3]), 0.07*scale_factor, WHITE)
+	for x in [ -0.35, 0.35 ]:
+		for i in range(10):
+			var center = Vector2(x, 0.3)
+			add_line(transform*(center+Vector2(0.24, 0).rotated(TAU*i/10)), transform*(center+Vector2(0.24, 0).rotated(TAU*(i+1)/10)), 0.07*scale_factor, WHITE)

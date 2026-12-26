@@ -29,32 +29,9 @@ func _draw():
 				draw_colored_polygon(piece, Color(0, 0, 0), empty_vec2_array, null) # Careful: antialiasing
 	if data.has("roads"):
 		for r in data.roads:
-			var width = max(1, r.width) * 0.5 + 1
-			var point_count = r.points.size()
-			var normals = PackedVector2Array()
-			for j in range(point_count):
-				normals.append(Vector2(0, 0))
-			for j in range(point_count-1):
-				var n = (r.points[j+1]-r.points[j]).rotated(0.5*PI).normalized()
-				normals[j] += n 
-				normals[j+1] += n
-			var a2
-			var n2
-			for j in range(point_count):
-				var polygon = PackedVector2Array()
-				var a1 = r.points[j]
-				var n1 = normals[j].normalized()*width
-				if j != 0:
-					polygon.append(a1-n1)
-					polygon.append(a1+n1)
-					polygon.append(a2+n2)
-					polygon.append(a2-n2)
-
-					if Geometry2D.triangulate_polygon(polygon).is_empty():
-						print("Polygon broken: ", polygon)
-					else:
-						draw_colored_polygon(polygon, Color(1, 0, 0), empty_vec2_array, null) # Careful: antialiasing
-				a2 = a1
-				n2 = n1
-			draw_circle(r.points[0], width, Color(1, 0, 0))
-			draw_circle(r.points[point_count-1], width, Color(1, 0, 0))
+			# Stays inside the road mesh to keep blurry splatmap edges out of sight
+			var width = max(0.5, 0.5*r.width-1)
+			for i in range(r.points.size()):
+				if i > 0:
+					draw_line(r.points[i-1], r.points[i], Color(1, 0, 0), 2*width)
+				draw_circle(r.points[i], width, Color(1, 0, 0))

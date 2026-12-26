@@ -1,7 +1,6 @@
 extends MeshInstance3D
 
 @export var material : Material
-@export var lane_width : float = 1.5
 @export var border_width : float = 0
 @export var road_height : float = 0.001
 
@@ -15,7 +14,6 @@ func update_data(data):
 	var roads_vertices = PackedVector3Array()
 	var roads_normals = PackedVector3Array()
 	for road in data.roads:
-		var lanes = road.width
 		var points = road.points
 		var normals = PackedVector2Array()
 		var point_count = points.size()
@@ -27,7 +25,7 @@ func update_data(data):
 			normals[j+1] += n
 		for j in range(point_count):
 			var a = points[j]
-			var n = normals[j].normalized()*(lane_width*lanes+border_width)
+			var n = normals[j].normalized()*(0.5*road.width+border_width)
 			if j == 0:
 				roads_vertices.append(Vector3(a.x+n.x, road_height, a.y+n.y))
 				roads_normals.append(Vector3(0, 1, 0))

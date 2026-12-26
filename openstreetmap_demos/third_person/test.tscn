@@ -8,8 +8,7 @@
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/simple/objects/fountain.tscn" id="6"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/simple/post_boxes.tscn" id="7"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/collider.tscn" id="8"]
-[ext_resource type="PackedScene" path="res://openstreetmap_demos/third_person/roads.tscn" id="9"]
-[ext_resource type="PackedScene" path="res://openstreetmap_demos/third_person/road_sides.tscn" id="10"]
+[ext_resource type="PackedScene" path="res://addons/openstreetmap/roads.tscn" id="9"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/third_person/grass.tscn" id="11"]
 [ext_resource type="PackedScene" uid="uid://bwn11q77t1244" path="res://openstreetmap_demos/demo_interface.tscn" id="12"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/third_person/player.tscn" id="13"]
@@ -45,7 +44,7 @@ environment = SubResource("2")
 
 [node name="Map" parent="." instance=ExtResource("2")]
 size = 0
-map_objects = [ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("9"), ExtResource("10"), ExtResource("11")]
+map_objects = [ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("9"), ExtResource("11")]
 
 [node name="DirectionalLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.325859, 0.945418, 0, -0.945418, 0.325859, 0, 39.6899, 0.910561)

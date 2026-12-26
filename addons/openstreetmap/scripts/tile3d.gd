@@ -121,20 +121,8 @@ func load_twm(twm_file_name, osm_file_name):
 	#
 	# Read and create roads
 	#
-	data.roads = []
-	var roads_count = file.get_16()
-	var roads_vertices = []
-	var roads_normals = []
-	for i in range(roads_count):
-		var lanes = file.get_8()
-		var line = PackedVector2Array()
-		var point_count = file.get_16()
-		for j in range(point_count):
-			var x = file.get_float()
-			var y = file.get_float()
-			var point = Vector2(x, y)
-			line.append(point)
-		data.roads.append( { width = SPLAT_SIZE*lanes/128, points = line } )
+	data.road_network = file.get_var()
+	data.roads = data.road_network.outlines
 	#
 	# Read and create trees, traffic_lights, postboxes and fountains
 	#
