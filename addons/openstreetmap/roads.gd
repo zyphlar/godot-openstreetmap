@@ -43,6 +43,8 @@ const MARKING_LAYER = 0.034
 const BRIDGE_LAYER = 0.04
 
 const LINE_WIDTH = 0.12
+# Markings are never further than this from the middle of their road, in meters
+const SLOPE_REACH = 12.0
 # Curbs and the sidewalks behind them are this many meters higher than the road, and nothing collides with them
 const CURB_HEIGHT = 0.12
 const CURB_FACE = Color(0.52, 0.51, 0.49, PLAIN)
@@ -57,6 +59,7 @@ var scale_factor = 1.0
 var height = 0.0
 # Set this to a raised piece, and everything that gets added follows its slope
 var slope_piece = null
+var slope_index = 0
 
 func update_data(data):
 	var network = data.road_network
@@ -85,6 +88,7 @@ func update_data(data):
 			add_triangle(area.points[indexes[i]], area.points[indexes[i+1]], area.points[indexes[i+2]], SURFACES[area.surface])
 	for piece in network.pieces:
 		slope_piece = piece if piece.is_raised else null
+		slope_index = 0
 		add_piece(piece)
 		if draw_markings and piece.level != Network.PATH:
 			height = base_height+MARKING_LAYER+piece.layer*BRIDGE_LAYER
@@ -131,17 +135,29 @@ func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vecto
 		colors.append(color)
 
 func slope_height(p: Vector2) -> float:
-	var nearest = INF
-	var result = 0.0
-	for i in range(slope_piece.positions.size()-1):
-		var a = slope_piece.positions[i]
-		var along = slope_piece.positions[i+1]-a
-		var t = clamp((p-a).dot(along)/along.length_squared(), 0.0, 1.0)
-		var distance = p.distance_squared_to(a+t*along)
-		if distance < nearest:
-			nearest = distance
-			result = lerp(slope_piece.heights[i], slope_piece.heights[i+1], t)
-	return result
+	var positions = slope_piece.positions
+	var last = positions.size()-2
+	# Neighboring points usually lie on the same segment, and the search only looks further when they don't
+	var i = min(slope_index, last)
+	var nearest = segment_distance(positions, i, p)
+	for step in [ -1, 1 ]:
+		while i+step >= 0 and i+step <= last and segment_distance(positions, i+step, p) < nearest:
+			i += step
+			nearest = segment_distance(positions, i, p)
+	if nearest > SLOPE_REACH*SLOPE_REACH*scale_factor*scale_factor:
+		for j in range(last+1):
+			if segment_distance(positions, j, p) < nearest:
+				i = j
+				nearest = segment_distance(positions, j, p)
+	slope_index = i
+	var a = positions[i]
+	var along = positions[i+1]-a
+	var t = clamp((p-a).dot(along)/along.length_squared(), 0.0, 1.0)
+	var offset = (p-a-t*along).dot(Network._normal(along.normalized()))
+	return lerp(slope_piece.heights[i]+offset*slope_piece.tilts[i], slope_piece.heights[i+1]+offset*slope_piece.tilts[i+1], t)
+
+func segment_distance(positions: PackedVector2Array, i: int, p: Vector2) -> float:
+	return p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, positions[i], positions[i+1]))
 
 func add_line(a: Vector2, b: Vector2, width: float, color: Color):
 	var side = 0.5*width*(b-a).normalized().orthogonal()
@@ -176,8 +192,10 @@ func add_strip(piece, from: float, to: float, left: int, left_extra: float, righ
 		var v = (r0-l0)/scale_factor
 		var h0 = lerp(piece.heights[i], piece.heights[i+1], t0)
 		var h1 = lerp(piece.heights[i], piece.heights[i+1], t1)
-		add_triangle(p0+n0*l0, p0+n0*r0, p1+n1*r1, color, Vector2(u0, 0), Vector2(u0, v), Vector2(u1, v), Vector3(h0, h0, h1))
-		add_triangle(p0+n0*l0, p1+n1*r1, p1+n1*l1, color, Vector2(u0, 0), Vector2(u1, v), Vector2(u1, 0), Vector3(h0, h1, h1))
+		var tilt0 = lerp(piece.tilts[i], piece.tilts[i+1], t0)
+		var tilt1 = lerp(piece.tilts[i], piece.tilts[i+1], t1)
+		add_triangle(p0+n0*l0, p0+n0*r0, p1+n1*r1, color, Vector2(u0, 0), Vector2(u0, v), Vector2(u1, v), Vector3(h0+l0*tilt0, h0+r0*tilt0, h1+r1*tilt1))
+		add_triangle(p0+n0*l0, p1+n1*r1, p1+n1*l1, color, Vector2(u0, 0), Vector2(u1, v), Vector2(u1, 0), Vector3(h0+l0*tilt0, h1+r1*tilt1, h1+l1*tilt1))
 
 func add_piece(piece):
 	# Tucks both ends under the junctions so that no ground shows through the seams
@@ -269,8 +287,8 @@ func add_curb_faces(piece, from: float, to: float, edge: int, outer: int, side: 
 			continue
 		var s0 = max(from, piece.s[i])
 		var s1 = min(to, piece.s[i+1])
-		var h0 = Network.height_at(piece, s0)
-		var h1 = Network.height_at(piece, s1)
+		var h0 = Network.height_at(piece, s0, piece.bounds[i][edge])
+		var h1 = Network.height_at(piece, s1, piece.bounds[i+1][edge])
 		add_face(lane_edge(piece, i, edge, s0, 0.0), lane_edge(piece, i, edge, s1, 0.0), h0, h1, top)
 		# The back shows behind the sidewalk, or behind the curb without one
 		var back = behind if edge == outer else 0.0
@@ -287,21 +305,32 @@ func add_junction(junction):
 		var rise = CURB_HEIGHT*scale_factor if corner.curb or corner.has_curb else 0.0
 		for i in range(corner.inner.size()-1):
 			var color = CURB if corner.curb else SIDEWALK
-			var h0 = corner.heights[i] if junction.is_raised else 0.0
-			var h1 = corner.heights[i+1] if junction.is_raised else 0.0
+			var h0 = corner.inner_heights[i] if junction.is_raised else 0.0
+			var h1 = corner.inner_heights[i+1] if junction.is_raised else 0.0
+			var outer0 = corner.outer_heights[i] if junction.is_raised else 0.0
+			var outer1 = corner.outer_heights[i+1] if junction.is_raised else 0.0
 			if rise > 0:
 				height = bridge
 				if corner.curb:
 					add_face(corner.inner[i], corner.inner[i+1], h0, h1, rise+CURB_LAYER)
-				add_face(corner.outer[i], corner.outer[i+1], h0, h1, rise+(CURB_LAYER if corner.curb else SIDEWALK_LAYER))
+				add_face(corner.outer[i], corner.outer[i+1], outer0, outer1, rise+(CURB_LAYER if corner.curb else SIDEWALK_LAYER))
 			height = bridge+rise+(CURB_LAYER if corner.curb else SIDEWALK_LAYER)
-			add_triangle(corner.inner[i], corner.outer[i], corner.outer[i+1], color, Vector2(i, 0), Vector2(i, 1.8), Vector2(i+1, 1.8), Vector3(h0, h0, h1))
-			add_triangle(corner.inner[i], corner.outer[i+1], corner.inner[i+1], color, Vector2(i, 0), Vector2(i+1, 1.8), Vector2(i+1, 0), Vector3(h0, h1, h1))
+			add_triangle(corner.inner[i], corner.outer[i], corner.outer[i+1], color, Vector2(i, 0), Vector2(i, 1.8), Vector2(i+1, 1.8), Vector3(h0, outer0, outer1))
+			add_triangle(corner.inner[i], corner.outer[i+1], corner.inner[i+1], color, Vector2(i, 0), Vector2(i+1, 1.8), Vector2(i+1, 0), Vector3(h0, outer1, h1))
 	height = bridge+JUNCTION_LAYER
 	var count = junction.outline.size()
+	var rings = junction.heights.size()-1 if junction.is_raised else 1
 	for i in range(count):
-		var raises = Vector3(junction.center_height, junction.heights[i], junction.heights[(i+1)%count]) if junction.is_raised else Vector3.ZERO
-		add_triangle(junction.center, junction.outline[i], junction.outline[(i+1)%count], SURFACES[junction.surface], Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, raises)
+		var j = (i+1)%count
+		for ring in range(rings):
+			var a = junction.center.lerp(junction.outline[i], float(ring)/rings)
+			var b = junction.center.lerp(junction.outline[i], (ring+1.0)/rings)
+			var c = junction.center.lerp(junction.outline[j], (ring+1.0)/rings)
+			var d = junction.center.lerp(junction.outline[j], float(ring)/rings)
+			var h = [ junction.heights[ring][i], junction.heights[ring+1][i], junction.heights[ring+1][j], junction.heights[ring][j] ] if junction.is_raised else [ 0.0, 0.0, 0.0, 0.0 ]
+			add_triangle(a, b, c, SURFACES[junction.surface], Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector3(h[0], h[1], h[2]))
+			if ring > 0:
+				add_triangle(a, c, d, SURFACES[junction.surface], Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector3(h[0], h[2], h[3]))
 
 # Returns the stretches of a piece where lane markings aren't interrupted by crossings
 func marked_ranges(piece, from: float, to: float) -> Array:

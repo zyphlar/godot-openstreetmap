@@ -17,6 +17,11 @@ const STEP = 4.0
 const CREST = 12.0
 const FOOT = 0.6
 const APPROACH = 230.0
+# Raise this to flatten the dips between two high points of a bridge even more
+const DIP_ROUNDS = 40
+const SMOOTH_ROUNDS = 8
+# Lower parts of a ramp keep their slope and reach the ground
+const HIGH = 2.0
 const REACH = 370.0
 # Stairs climb this much faster than roads
 const STAIRS = 10.0
@@ -71,6 +76,7 @@ static func build(ways: Dictionary, nodes: Dictionary, tile_size: float, scale: 
 		_add_ramp(graph, ramps, index, crossings[index], scale, false)
 	for index in levels:
 		levels[index] = max(levels[index], ramps[index])
+	_fill_dips(graph, levels, ramps)
 	# Stairs and paths that leave a bridge halfway still have to come down
 	for index in levels:
 		if levels[index] > ramps[index]+0.05 and graph.edges[index].any(func(edge): return !edge.is_bridge):
@@ -81,7 +87,7 @@ static func build(ways: Dictionary, nodes: Dictionary, tile_size: float, scale: 
 		var heights = PackedFloat32Array()
 		var is_raised = false
 		for index in samples.indexes:
-			var height = max(ramps[index], levels.get(index, 0.0)) if samples.is_bridge else ramps[index]
+			var height = levels.get(index, ramps[index]) if samples.is_bridge else ramps[index]
 			# Eases into the slope at the bottom of a ramp
 			height = height*height/(2.0*FOOT) if height < FOOT else height-0.5*FOOT
 			heights.append(height)
@@ -185,6 +191,37 @@ static func _bridge_levels(graph, bridges, scale) -> Dictionary:
 		queue = next.keys()
 	return levels
 
+# Roads run level from one high point to the next, and only their ends lead down
+static func _fill_dips(graph, levels, ramps):
+	var heights = { }
+	for index in range(ramps.size()):
+		if levels.has(index) or ramps[index] > HIGH:
+			heights[index] = max(levels.get(index, 0.0), ramps[index])
+	var neighbors = { }
+	for index in heights:
+		var bridges = graph.edges[index].filter(func(edge): return edge.is_bridge)
+		# Bridges end where only one part of them goes on
+		var is_end = levels.has(index) and bridges.filter(func(edge): return !edge.has("is_link")).size() < 2
+		var edges = bridges if levels.has(index) else graph.edges[index]
+		if !is_end and edges.size() > 1 and edges.all(func(edge): return heights.has(edge.to)):
+			neighbors[index] = edges.map(func(edge): return edge.to)
+	for round in range(DIP_ROUNDS+SMOOTH_ROUNDS):
+		var smooth = { }
+		for index in neighbors:
+			var sum = 0.0
+			for other in neighbors[index]:
+				sum += heights[other]
+			var height = 0.5*(heights[index]+sum/neighbors[index].size())
+			# The first rounds only raise dips, and the last ones round off the peaks too
+			if round >= DIP_ROUNDS or height > heights[index]:
+				smooth[index] = height
+		heights.merge(smooth, true)
+	for index in neighbors:
+		if levels.has(index):
+			levels[index] = heights[index]
+		else:
+			ramps[index] = heights[index]
+
 # Finds the points where bridges cross something, with the height they need there
 static func _crossings(graph, bridges, ways, bounds, nodes, scale) -> Dictionary:
 	var result = { }
@@ -207,6 +244,9 @@ static func _crossings(graph, bridges, ways, bounds, nodes, scale) -> Dictionary
 			for i in range(bridge.refs.size()-1):
 				var a = nodes[bridge.refs[i]]
 				var b = nodes[bridge.refs[i+1]]
+				if !bounds[id].intersects(Rect2(a, Vector2.ZERO).expand(b), true):
+					distance += a.distance_to(b)
+					continue
 				for j in range(other.refs.size()-1):
 					if other.refs[j] in [ bridge.refs[i], bridge.refs[i+1] ] or other.refs[j+1] in [ bridge.refs[i], bridge.refs[i+1] ]:
 						continue
