@@ -1,7 +1,6 @@
 """Prepares regions of the map from Geofabrik extracts, one at a time, and tells how long that takes."""
 
 import collections
-import hashlib
 import json
 import math
 import os
@@ -9,11 +8,9 @@ import shutil
 import subprocess
 import threading
 import time
-import urllib.request
 
-INDEX_URL = "https://download.geofabrik.de/index-v1.json"
-INDEX_FILE = "index.json"
-DOWNLOAD_TIMEOUT = 60
+from extracts import ExtractStore, Unavailable
+
 # Regions are tiles of this zoom level, which are 28 km wide in Oregon
 REGION_ZOOM = 10
 # Ways that cross a region without a point inside need some space around it
@@ -139,7 +136,7 @@ class Job:
 
 
 class Regions:
-    """Keeps extracts and regions in the cache, and prepares what's missing or old in the background."""
+    """Keeps regions in the cache, and prepares what's missing or old in the background."""
 
     def __init__(self, settings, cache, take, log, forget):
         self.settings = settings
@@ -150,6 +147,9 @@ class Regions:
         # Called with a region after its new version arrived
         self.forget = forget
         self.max_age = settings["MAP_MAX_AGE_HOURS"] * 3600
+        megabyte = 1000000
+        folder = settings["MAP_EXTRACTS"] or cache.folder / "extracts"
+        self.extracts = ExtractStore(folder, settings["MAP_EXTRACTS_MB"] * megabyte, settings["MAP_MIN_FREE_MB"] * megabyte, settings["MAP_MAX_EXTRACT_MB"] * megabyte, self.max_age, settings["MAP_USER_AGENT"], settings["MAP_INDEX_URL"], log)
         self.condition = threading.Condition()
         self.waiting = collections.deque()
         self.running = None
@@ -254,30 +254,44 @@ class Regions:
     def prepare(self, job):
         extracts = self.load_index().find(self.box(job.place, 0))
         folder = self.cache.new_folder(self.name(job.place))
-        names = [self.extract_name(extract) for extract in extracts]
+        parts, times = [], [time.time()]
         try:
-            with self.cache.hold(names):
-                for extract, name in zip(extracts, names):
-                    is_current = (self.cache.age(name, "map.osm.pbf") or self.max_age) < self.max_age
-                    job.sizes[extract.id] = self.cache.size(name) or USUAL_SIZE
-                    job.missing[extract.id] = 0 if is_current else job.sizes[extract.id]
-                job.uncut = list(extracts)
-                job.extracts = extracts
-                for extract, name in zip(extracts, names):
-                    if job.missing[extract.id]:
-                        self.renew_extract(job, extract, name)
-                created = min((time.time() - self.cache.age(name, "map.osm.pbf") for name in names), default=time.time())
-                parts = []
-                for extract, name in zip(extracts, names):
+            for extract in extracts:
+                job.sizes[extract.id] = self.extracts.size(extract.id) or USUAL_SIZE
+                job.missing[extract.id] = job.sizes[extract.id] if self.extracts.is_outdated(extract.id) else 0
+            job.uncut = list(extracts)
+            job.extracts = extracts
+            # Uses one after another, because a small folder can't hold all of them at once
+            for extract in extracts:
+                with self.extracts.use(extract.id, extract.name, extract.url, self.make_report(job, extract)) as (path, created):
+                    job.missing[extract.id] = 0
                     parts.append("part%d.osm.pbf" % len(parts))
-                    self.cut(job, extract, self.cache.folder / name / "map.osm.pbf", folder / parts[-1])
+                    times.append(created)
+                    self.cut(job, extract, path, folder / parts[-1])
             (folder / "parts.json").write_text(json.dumps(parts))
-            os.utime(folder / "parts.json", (created, created))
+            os.utime(folder / "parts.json", (min(times), min(times)))
             if not self.cache.adopt(self.name(job.place), folder):
                 raise Refused(503, 600, "The map server has no space left for new regions")
             self.forget(job.place)
+        except Unavailable as error:
+            raise Refused(503, error.wait, str(error))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+    def make_report(self, job, extract):
+        """Returns a function that keeps the remaining time of a job up to date during a download, also when another server downloads."""
+        start = []
+
+        def report(count, size):
+            now = time.monotonic()
+            start.extend([] if start else [now, count])
+            if size:
+                job.sizes[extract.id] = size
+                job.missing[extract.id] = max(0, size - count)
+            if now - start[0] > 2 and count > start[1]:
+                self.download_speed = (count - start[1]) / (now - start[0])
+
+        return report
 
     def cut(self, job, extract, source, output):
         job.cut_start = time.monotonic()
@@ -301,70 +315,9 @@ class Regions:
         x, y = place
         return latitude(y + 1 + margin), longitude(x - margin), latitude(y - margin), longitude(x + 1 + margin)
 
-    @staticmethod
-    def extract_name(extract):
-        return "extract_" + extract.id.replace("/", "-")
-
-    def renew_extract(self, job, extract, name):
-        try:
-            self.download_extract(job, extract, name)
-        except (OSError, Refused) as error:
-            if self.cache.age(name, "map.osm.pbf") is None:
-                raise
-            self.log("keeping an old extract, %s" % error)
-        job.missing[extract.id] = 0
-
-    def download_extract(self, job, extract, name):
-        folder = self.cache.new_folder(name)
-        try:
-            with self.open(extract.url) as answer:
-                size = int(answer.headers.get("Content-Length") or 0)
-                if size:
-                    job.sizes[extract.id] = job.missing[extract.id] = size
-                if size > self.settings["MAP_MAX_EXTRACT_MB"] * 1000000:
-                    raise Refused(503, 3600, "The map of %s is too large for the map server" % extract.name)
-                if not self.cache.make_room(size):
-                    raise Refused(503, 600, "The map server has no space left for the map of %s" % extract.name)
-                digest, count, start = hashlib.md5(), 0, time.monotonic()
-                with open(folder / "map.osm.pbf", "wb") as file:
-                    while data := answer.read(1 << 20):
-                        file.write(data)
-                        digest.update(data)
-                        count += len(data)
-                        job.missing[extract.id] = max(0, size - count)
-                        if time.monotonic() - start > 2:
-                            self.download_speed = count / (time.monotonic() - start)
-                url = answer.geturl()
-            if size and count != size:
-                raise OSError("a download ended early")
-            # The latest file redirects to one with a date, whose checksum stays valid during an update
-            with self.open(url + ".md5") as answer:
-                if answer.read(1000).split()[:1] != [digest.hexdigest().encode()]:
-                    raise OSError("a download is damaged")
-            if not self.cache.adopt(name, folder):
-                raise Refused(503, 600, "The map server has no space left for the map of %s" % extract.name)
-            self.log("downloaded an extract with %d MB in %.0f s" % (count // 1000000, time.monotonic() - start))
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
-
-    def open(self, url):
-        return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": self.settings["MAP_USER_AGENT"]}), timeout=DOWNLOAD_TIMEOUT)
-
     def load_index(self):
-        """Returns the list of extracts, which changes a few times each year."""
-        if self.index and time.time() - self.index_time < self.max_age:
-            return self.index
-        path = self.cache.folder / INDEX_FILE
-        if not path.is_file() or time.time() - path.stat().st_mtime > self.max_age:
-            try:
-                with self.open(self.settings["MAP_INDEX_URL"]) as answer:
-                    data = answer.read()
-                Extracts(data)
-                path.write_bytes(data)
-            except (OSError, ValueError, KeyError):
-                if not path.is_file():
-                    raise
-                self.log("can't renew the list of extracts")
-        self.index = Extracts(path.read_bytes())
-        self.index_time = time.time()
+        """Returns the list of extracts, and keeps it in memory because reading it takes a second."""
+        if not self.index or time.time() - self.index_time > self.max_age:
+            self.index = Extracts(self.extracts.load_index())
+            self.index_time = time.time()
         return self.index

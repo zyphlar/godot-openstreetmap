@@ -10,14 +10,14 @@ COPY server/cut_map.cpp /
 RUN g++ -std=c++17 -O2 -o /cut-map /cut_map.cpp -lz -lpthread && strip /cut-map
 
 FROM python:3.13-slim-trixie
-RUN useradd -u 1000 maps && install -d -o maps /cache
+RUN useradd -u 1000 maps && install -d -o maps /cache /extracts
 COPY --from=godot /usr/local/bin/godot /usr/local/bin/godot
 COPY --from=cutter /cut-map /usr/local/bin/cut-map
-COPY server/map_server.py server/geofabrik.py /app/
+COPY server/map_server.py server/geofabrik.py server/extracts.py /app/
 COPY server/converter /app/converter
 COPY addons/openstreetmap /app/addons/openstreetmap
 USER maps
-ENV MAP_HOST=0.0.0.0 MAP_CACHE=/cache MAP_GODOT=/usr/local/bin/godot PYTHONUNBUFFERED=1
-VOLUME /cache
+ENV MAP_HOST=0.0.0.0 MAP_CACHE=/cache MAP_EXTRACTS=/extracts MAP_GODOT=/usr/local/bin/godot PYTHONUNBUFFERED=1
+VOLUME /cache /extracts
 EXPOSE 8016
 CMD ["python3", "/app/map_server.py"]

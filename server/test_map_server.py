@@ -17,6 +17,7 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import extracts
 import geofabrik
 import map_server
 
@@ -202,7 +203,7 @@ class MapServerTest(unittest.TestCase):
         self.fail("the regions take too long")
 
     def make_old(self):
-        for path in self.server.maps.cache.folder.glob("*/*"):
+        for path in self.server.maps.cache.folder.glob("*/*.*"):
             os.utime(path, (0, 0))
         self.server.maps.regions.renewals.clear()
 
@@ -273,6 +274,18 @@ class MapServerTest(unittest.TestCase):
         self.start(MAP_VISITOR_REGIONS_PER_DAY=1)
         self.assertEqual([self.tile()[0], self.tile(NEXT_X)[0]], [200, 429])
 
+    def test_shares_extracts_with_other_servers(self):
+        with tempfile.TemporaryDirectory() as shared:
+            self.start(MAP_EXTRACTS=shared)
+            self.assertEqual(self.tile()[0], 200)
+            self.assertTrue((map_server.Path(shared) / "west.osm.pbf").exists())
+            self.assertFalse((self.server.maps.cache.folder / "extracts").exists())
+            url = self.geofabrik.server_address[1]
+            other = extracts.ExtractStore(shared, 10**9, 0, 10**9, 3600, "other")
+            with other.use("west", "West", "http://127.0.0.1:%d/west.pbf" % url) as (path, _):
+                self.assertEqual(path.read_bytes(), self.geofabrik.body)
+            self.assertEqual(len(self.geofabrik.downloads), 1)
+
     def test_limits_new_blocks(self):
         self.start(MAP_NEW_BLOCKS_PER_HOUR=1)
         self.assertEqual([self.tile(X)[0], self.tile(X + 1)[0], self.tile(X + 16)[0]], [200, 200, 429])
@@ -296,7 +309,7 @@ class MapServerTest(unittest.TestCase):
         for name in ["block_1", "block_2", "block_3"]:
             cache.write(name, {"x": b"x" * 40})
             cache.read("block_1", "x")
-        self.assertEqual(sorted(path.name for path in cache.folder.iterdir()), ["block_1", "block_3"])
+        self.assertEqual(sorted(path.name for path in cache.folder.glob("block_*")), ["block_1", "block_3"])
         with cache.hold(["block_1", "block_3"]):
             self.assertFalse(cache.write("block_4", {"x": b"x" * 40}))
         self.assertFalse(cache.write("block_4", {"x": b"x" * 101}))
@@ -307,13 +320,11 @@ class MapServerTest(unittest.TestCase):
         self.tile()
         cache = self.server.maps.cache
         cache.write("done_forgotten", {"x": b"x"})
-        self.tile(NEXT_X)
-        # The next block of the first region uses the region, and the next region used the extract
+        # The next block of a region uses the region
         self.tile(X + 8)
         restarted = map_server.Cache(cache.folder, 10**9, 0)
         for sizes in cache.sizes, restarted.sizes:
             order = list(sizes)
-            self.assertLess(order.index("done_forgotten"), order.index("extract_west"))
             self.assertLess(order.index("done_forgotten"), order.index("region_%d_%d" % REGION))
 
     def test_keeps_its_maps_when_others_fill_the_disk(self):
@@ -376,8 +387,8 @@ class MapServerTest(unittest.TestCase):
 
     def test_picks_the_fewest_extracts(self):
         features = [make_feature("", *extract) for extract in [("world", -180, -60, 180, 60), ("left", -180, -60, 0, 60), ("right", 0, -60, 180, 60), ("town", 10, 10, 20, 20)]]
-        extracts = geofabrik.Extracts(json.dumps({"features": features}))
-        names = lambda *box: sorted(extract.id for extract in extracts.find(box))
+        found = geofabrik.Extracts(json.dumps({"features": features}))
+        names = lambda *box: sorted(extract.id for extract in found.find(box))
         self.assertEqual([names(12, 12, 13, 13), names(12, -5, 13, 5), names(9, 9, 12, 12)], [["town"], ["left", "right"], ["right"]])
 
     def test_reads_settings_from_a_file(self):

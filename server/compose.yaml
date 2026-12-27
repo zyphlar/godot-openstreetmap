@@ -13,12 +13,16 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports: ["${MAP_PUBLISH:-127.0.0.1:8016}:8016"]
-    volumes: ["maps:/cache"]
+    volumes: ["maps:/cache", "extracts:/extracts"]
     env_file: [.env]
     # These belong to the inside of the container and win over .env
     environment:
       MAP_HOST: 0.0.0.0
       MAP_PORT: 8016
       MAP_CACHE: /cache
+      MAP_EXTRACTS: /extracts
 volumes:
   maps:
+  # The Overpass server of overpass-turbo uses the same name, and both share the extracts on one computer
+  extracts:
+    name: geofabrik-extracts

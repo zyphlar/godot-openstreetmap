@@ -27,7 +27,7 @@ Copy `env.example` in this folder to `.env` and change it first. Git ignores `.e
 
 **With systemd**, after building `cut-map` as above
 ```sh
-sudo install -D -t /opt/godot-osm-maps map_server.py geofabrik.py cut-map
+sudo install -D -t /opt/godot-osm-maps map_server.py geofabrik.py extracts.py cut-map
 sudo cp -r converter /opt/godot-osm-maps/
 sudo mkdir -p /opt/godot-osm-maps/addons
 sudo cp -r ../addons/openstreetmap /opt/godot-osm-maps/addons/
@@ -85,7 +85,8 @@ Change these in `.env` or with environment variables. `python3 map_server.py --h
 
 | Setting | Default | What it protects |
 | --- | --- | --- |
-| `MAP_CACHE_MB` | 6000 | Your disk. What nobody used for the longest time gets removed first. An extract takes 100 to 1000 MB, and a region 10 MB around a town or 120 MB in Paris. |
+| `MAP_CACHE_MB` | 3000 | Your disk. The maps that nobody used for the longest time get removed first. A region takes 10 MB around a town or 120 MB in Paris. |
+| `MAP_EXTRACTS_MB` | 3000 | Your disk. The same for extracts, which take 100 to 1000 MB each. |
 | `MAP_MIN_FREE_MB` | 2000 | Your disk. Maps still get served but not stored when less space is left. |
 | `MAP_NEW_REGIONS_PER_HOUR` | 12 | Geofabrik and your processor, from a single visitor who scans the map. Regions that are already stored don't count. |
 | `MAP_VISITOR_REGIONS_PER_DAY` | 30 | Other visitors, from one who uses up the regions of the day. |
@@ -104,6 +105,13 @@ The server prepares one region at a time. Visitors above a limit get status 429 
 
 The server doesn't log addresses or places. `/status` shows how much is stored, and how many regions and tiles wait.
 
+## Share extracts with other servers
+The Overpass server in the `server` folder of overpass-turbo works with the same extracts. On one computer both can share a folder, which saves the second download and the space for it. With Docker that happens on its own, because both use the volume `geofabrik-extracts`. Otherwise set `MAP_EXTRACTS` and `OVERPASS_EXTRACTS` to the same folder, and run both servers as the same user.
+
+- Use the same `MAP_EXTRACTS_MB` and `OVERPASS_EXTRACTS_MB`, because every server makes room by its own limit.
+- `extracts.py` has to be the same in both projects. It explains the files in the folder, such as the ones that remember when somebody used an extract.
+- The folder has to be on a disk of this computer, because locks may not work on network drives.
+
 ## Paths
 - `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML.
 - `/area/<relation>.osm.gz` has a complete multipolygon, such as a river, when it touches a stored region.
@@ -115,6 +123,7 @@ Tiles of a region that isn't ready get status 503 with JSON such as `{"region": 
 ## Test it
 ```sh
 MAP_CUTTER=./cut-map python3 test_map_server.py
+python3 test_extracts.py
 ```
 
 ## Credits

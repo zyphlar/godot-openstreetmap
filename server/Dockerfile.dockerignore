@@ -1,6 +1,7 @@
 *
 !server/map_server.py
 !server/geofabrik.py
+!server/extracts.py
 !server/cut_map.cpp
 !server/converter
 !addons/openstreetmap

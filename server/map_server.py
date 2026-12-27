@@ -24,6 +24,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+import extracts
 import geofabrik
 from geofabrik import REGION_ZOOM, Refused
 
@@ -31,7 +32,9 @@ SETTINGS = {
     "MAP_HOST": ("127.0.0.1", "address to listen on"),
     "MAP_PORT": (8016, "port to listen on"),
     "MAP_CACHE": ("cache", "folder for the stored maps, which must not hold anything else"),
-    "MAP_CACHE_MB": (6000, "the extracts and maps that nobody used for the longest time make room above this size"),
+    "MAP_CACHE_MB": (3000, "the maps that nobody used for the longest time make room above this size"),
+    "MAP_EXTRACTS": ("", "folder for the extracts from Geofabrik, which other servers can share, and without one it's a part of MAP_CACHE"),
+    "MAP_EXTRACTS_MB": (3000, "the extracts that nobody used for the longest time make room above this size"),
     "MAP_MIN_FREE_MB": (2000, "nothing new gets stored when the disk has less space than this"),
     "MAP_MAX_AGE_HOURS": (168, "older maps stay in use until a new version is ready"),
     "MAP_REQUESTS_PER_MINUTE": (240, "requests for each visitor"),
@@ -49,7 +52,7 @@ SETTINGS = {
     "MAP_TILES_PER_HOUR": (1500, "tiles to convert for each visitor"),
     "MAP_TILES_PER_DAY": (15000, "tiles to convert for all visitors together"),
     "MAP_CUTTER": ("cut-map", "the program made from cut_map.cpp"),
-    "MAP_INDEX_URL": (geofabrik.INDEX_URL, "list of the extracts"),
+    "MAP_INDEX_URL": (extracts.INDEX_URL, "list of the extracts"),
     "MAP_USER_AGENT": ("godot-openstreetmap-map-server", "name for Geofabrik, and adding a way to contact you is polite"),
 }
 
@@ -128,7 +131,7 @@ class RateLimit:
 
 
 class Cache:
-    """Keeps one folder for every extract, region, block, area and finished tile, and removes the least recently used ones."""
+    """Keeps one folder for every region, block, area and finished tile, and removes the least recently used ones."""
 
     def __init__(self, folder, max_bytes, min_free):
         self.folder = Path(folder)
@@ -144,7 +147,7 @@ class Cache:
         for path in self.folder.iterdir():
             if path.name.startswith(("new-", "tile_")):
                 shutil.rmtree(path, ignore_errors=True)
-            elif path.is_dir():
+            elif path.is_dir() and path.name != "extracts":
                 entries.append((path.stat().st_atime, path.name, sum(file.stat().st_size for file in path.iterdir())))
         for _, name, size in sorted(entries):
             self.sizes[name] = size
@@ -224,14 +227,9 @@ class Cache:
                 self.holds.subtract(names)
                 self.holds += collections.Counter()
 
-    def make_room(self, size):
-        """Removes what's needed for a new entry, or returns False when it can't fit."""
-        with self.lock:
-            return self._make_room(size, size)
-
-    def _make_room(self, size, extra):
-        """Extra is the part of the size that isn't on the disk yet."""
-        missing = max(self.total + size - self.max_bytes, self.min_free + extra - shutil.disk_usage(self.folder).free)
+    def _make_room(self, size):
+        """Removes what's needed for an entry that's already on the disk, or returns False when it can't fit."""
+        missing = max(self.total + size - self.max_bytes, self.min_free - shutil.disk_usage(self.folder).free)
         if missing > sum(bytes for name, bytes in self.sizes.items() if not self.holds[name]):
             return False
         for name in [name for name in self.sizes if not self.holds[name]]:
@@ -251,7 +249,7 @@ class Cache:
     def adopt(self, name, folder):
         size = sum(file.stat().st_size for file in folder.iterdir())
         with self.lock:
-            if not self._make_room(size - self.sizes.get(name, 0), 0):
+            if not self._make_room(size - self.sizes.get(name, 0)):
                 return False
             self._remove(name)
             folder.rename(self.folder / name)
@@ -679,7 +677,7 @@ class Handler(BaseHTTPRequestHandler):
             cache = self.server.maps.cache
             tiles = sum(name.startswith("done_") for name in list(cache.sizes))
             regions = self.server.maps.regions
-            status = {"regions": len(cache.names("region_")), "tiles": tiles, "waiting": len(self.server.finished.orders), "waiting_regions": len(regions.waiting) + (regions.running is not None), "megabytes": cache.total // 1000000}
+            status = {"regions": len(cache.names("region_")), "tiles": tiles, "waiting": len(self.server.finished.orders), "waiting_regions": len(regions.waiting) + (regions.running is not None), "megabytes": cache.total // 1000000, "megabytes_of_extracts": regions.extracts.total() // 1000000}
             return self.answer(200, json.dumps(status).encode(), "application/json")
         tile, area = TILE_PATH.fullmatch(path), AREA_PATH.fullmatch(path)
         finished, finished_list = FINISHED_PATH.fullmatch(path), FINISHED_LIST_PATH.fullmatch(path)
