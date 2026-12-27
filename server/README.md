@@ -1,22 +1,33 @@
 # Map server
-The game gets its maps from this server and never contacts OpenStreetMap itself. The server downloads small areas from [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) when somebody drives there for the first time, cuts them into tiles, and keeps them on disk for everyone else.
+The game gets its maps from this server and never contacts OpenStreetMap itself. The server downloads the free [Geofabrik extract](https://download.geofabrik.de/) of a state or country when somebody drives there for the first time, cuts a region of about 28 by 28 km out of it, and keeps both on disk for everyone else.
+
+That takes about a minute for a new state and 10 to 30 seconds for another region in it, and the game shows the time that's left. Everything inside of a region is ready after that. The server also prepares the next region before somebody reaches it.
 
 It can also convert tiles for the game, which is most of the work of loading a place. The server does that once with Godot, and phones only download the finished tile. That's optional, and the game converts every tile itself that the server hasn't finished.
 
-The server is a single Python file without dependencies, and needs Python 3.9 or newer. The converter also needs the Godot editor for Linux with the version of the project, but no graphics card or screen.
+The server needs Python 3.9 or newer without other packages, and `cut-map`, a small program that comes with it. The converter also needs the Godot editor for Linux with the version of the project, but no graphics card or screen.
 
 ## Try it on your own computer
 ```sh
-python3 server/map_server.py
+cp server/env.example server/.env
+docker compose -f server/compose.yaml up --build
 ```
-Then copy `env.example` in the main folder to `.env`, which points the game to this server. Add `MAP_GODOT=/path/to/godot` in front of the command to convert tiles as well.
+Then copy `env.example` in the main folder to `.env`, which points the game to this server.
+
+Without Docker, build `cut-map` first. The headers come from `libosmium2-dev` on Debian and Ubuntu, and `libosmium` on others.
+```sh
+sudo apt install g++ libosmium2-dev zlib1g-dev
+g++ -std=c++17 -O2 -o server/cut-map server/cut_map.cpp -lz -lpthread
+MAP_CUTTER=server/cut-map python3 server/map_server.py
+```
+Add `MAP_GODOT=/path/to/godot` in front of the command to convert tiles as well.
 
 ## Install it
 Copy `env.example` in this folder to `.env` and change it first. Git ignores `.env`, and it's the place for everything that belongs to your installation. Behind a reverse proxy, set `MAP_TRUST_PROXY=1`. Then pick one of these and add the reverse proxy below.
 
-**With systemd**
+**With systemd**, after building `cut-map` as above
 ```sh
-sudo install -D map_server.py /opt/godot-osm-maps/map_server.py
+sudo install -D -t /opt/godot-osm-maps map_server.py geofabrik.py cut-map
 sudo cp -r converter /opt/godot-osm-maps/
 sudo mkdir -p /opt/godot-osm-maps/addons
 sudo cp -r ../addons/openstreetmap /opt/godot-osm-maps/addons/
@@ -25,7 +36,7 @@ sudo install -m 644 godot-osm-maps.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now godot-osm-maps
 ```
-Set `MAP_GODOT` in `.env` to the Godot editor to convert tiles, and put it in a place that every user can read, such as `/opt/godot-osm-maps/godot`. Export templates don't work.
+Set `MAP_CUTTER=/opt/godot-osm-maps/cut-map` in `.env`. Set `MAP_GODOT` to the Godot editor to convert tiles, and put it in a place that every user can read, such as `/opt/godot-osm-maps/godot`. Export templates don't work.
 
 **With Docker**
 ```sh
@@ -74,30 +85,38 @@ Change these in `.env` or with environment variables. `python3 map_server.py --h
 
 | Setting | Default | What it protects |
 | --- | --- | --- |
-| `MAP_CACHE_MB` | 2000 | Your disk. The maps that nobody used for the longest time get removed first. A town center takes about 1 MB for 1.7 by 1.7 km. |
+| `MAP_CACHE_MB` | 6000 | Your disk. What nobody used for the longest time gets removed first. An extract takes 100 to 1000 MB, and a region 10 MB around a town or 120 MB in Paris. |
 | `MAP_MIN_FREE_MB` | 2000 | Your disk. Maps still get served but not stored when less space is left. |
-| `MAP_NEW_AREAS_PER_HOUR` | 60 | Overpass, from a single visitor who scans the map. Areas that are already stored don't count. |
-| `MAP_DOWNLOADS_PER_DAY` | 2000 | Overpass, from all visitors together. |
+| `MAP_NEW_REGIONS_PER_HOUR` | 12 | Geofabrik and your processor, from a single visitor who scans the map. Regions that are already stored don't count. |
+| `MAP_NEW_REGIONS_PER_DAY` | 200 | Geofabrik and your processor, from all visitors together. |
+| `MAP_NEW_BLOCKS_PER_HOUR` | 300 | Your processor, from a single visitor. A block has 8 by 8 tiles, and takes about a second. |
+| `MAP_MAX_EXTRACT_MB` | 1500 | Your disk. Only a few countries without smaller extracts are larger. |
+| `MAP_MAX_NODES` | 15000000 | Your memory. Paris needs about 350 MB. |
 | `MAP_CONVERTERS` | 1 | Your processor and memory. Every converter keeps one core busy while tiles wait. |
 | `MAP_TILES_PER_HOUR` | 1500 | Your processor, from a single visitor. Devices convert the tiles above this number. |
 | `MAP_TILES_PER_DAY` | 15000 | Your processor, from all visitors together. |
 | `MAP_REQUESTS_PER_MINUTE` | 240 | Your connection, from a single visitor. |
 | `MAP_MAX_CONNECTIONS` | 64 | Memory. |
-| `MAP_MAX_AGE_HOURS` | 24 | Nothing, but older maps get downloaded again when somebody asks for them. They stay in use while Overpass is unavailable. |
+| `MAP_MAX_AGE_HOURS` | 168 | Geofabrik. Older maps stay in use while the server prepares new ones, or when Geofabrik is unavailable. |
 
-Only one download from Overpass runs at a time, and the server pauses when Overpass asks for it. Visitors above a limit get status 429 or 503 with a `Retry-After` header, and the game waits that long. Put a way to contact you into `MAP_USER_AGENT` when the server is public.
+The server prepares one region at a time. Visitors above a limit get status 429 or 503 with a `Retry-After` header, and the game waits that long. Put a way to contact you into `MAP_USER_AGENT` when the server is public.
 
-The server doesn't log addresses or places. `/status` shows how much is stored, and how many tiles wait for the converter.
+The server doesn't log addresses or places. `/status` shows how much is stored, and how many regions and tiles wait.
 
 ## Paths
 - `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML.
-- `/area/<relation>.osm.gz` has a complete multipolygon, such as a river.
+- `/area/<relation>.osm.gz` has a complete multipolygon, such as a river, when it touches a stored region.
 - `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place and a 0 for the others, row by row. The format is the `TWM_VERSION` with a 1 for literal buildings, such as `42-1`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
 
+Tiles of a region that isn't ready get status 503 with JSON such as `{"region": "Oregon", "seconds": 42}`, and the list of finished tiles has the same under `preparing`. A region that can't be prepared has a `problem` with a text for the player.
+
 ## Test it
 ```sh
-python3 test_map_server.py
+MAP_CUTTER=./cut-map python3 test_map_server.py
 ```
+
+## Credits
+`cut_map.cpp` reads the extracts with [libosmium](https://osmcode.org/libosmium/) and [protozero](https://github.com/mapbox/protozero), under the Boost Software License and the BSD License. [Geofabrik](https://download.geofabrik.de/) offers the extracts for free.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License.

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Serves OpenStreetMap data for the game in small tiles, and keeps what it gets from Overpass on disk.
+"""Serves OpenStreetMap data for the game in small tiles, which it cuts out of Geofabrik extracts and keeps on disk.
 
-Also converts tiles for the game when MAP_GODOT names a Godot program. Needs Python 3.9 or newer and no other packages. See README.md for how to install it, and SETTINGS for what can be changed in the .env file or with environment variables.
+Also converts tiles for the game when MAP_GODOT names a Godot program. Needs Python 3.9 or newer and the program made from cut_map.cpp. See README.md for how to install it, and SETTINGS for what can be changed in the .env file or with environment variables.
 """
 
 import collections
+import contextlib
 import gzip
 import hashlib
 import ipaddress
@@ -20,24 +21,25 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import xml.etree.ElementTree as ElementTree
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+
+import geofabrik
+from geofabrik import REGION_ZOOM, Refused
 
 SETTINGS = {
     "MAP_HOST": ("127.0.0.1", "address to listen on"),
     "MAP_PORT": (8016, "port to listen on"),
     "MAP_CACHE": ("cache", "folder for the stored maps, which must not hold anything else"),
-    "MAP_CACHE_MB": (2000, "the maps that nobody used for the longest time make room above this size"),
+    "MAP_CACHE_MB": (6000, "the extracts and maps that nobody used for the longest time make room above this size"),
     "MAP_MIN_FREE_MB": (2000, "nothing new gets stored when the disk has less space than this"),
-    "MAP_MAX_AGE_HOURS": (24, "older maps get downloaded again when somebody asks for them"),
+    "MAP_MAX_AGE_HOURS": (168, "older maps stay in use until a new version is ready"),
     "MAP_REQUESTS_PER_MINUTE": (240, "requests for each visitor"),
-    "MAP_NEW_AREAS_PER_HOUR": (60, "requests for each visitor that need a download from Overpass"),
-    "MAP_DOWNLOADS_PER_DAY": (2000, "downloads from Overpass for all visitors together"),
-    "MAP_MAX_DOWNLOAD_MB": (100, "larger answers from Overpass get refused"),
+    "MAP_NEW_REGIONS_PER_HOUR": (12, "regions to prepare for each visitor"),
+    "MAP_NEW_REGIONS_PER_DAY": (200, "regions to prepare for all visitors together"),
+    "MAP_NEW_BLOCKS_PER_HOUR": (300, "blocks of tiles to cut out of the regions for each visitor"),
+    "MAP_MAX_EXTRACT_MB": (1500, "larger extracts from Geofabrik don't get downloaded"),
+    "MAP_MAX_NODES": (15000000, "largest region to prepare, and a dense metro area has about this many nodes"),
     "MAP_MAX_CONNECTIONS": (64, "connections at the same time"),
     "MAP_TRUST_PROXY": (0, "set to 1 behind a reverse proxy to read the visitor from the last X-Forwarded-For address"),
     "MAP_GODOT": ("", "Godot program that converts tiles for the game, and without one every device converts its own"),
@@ -45,14 +47,18 @@ SETTINGS = {
     "MAP_CONVERTERS": (1, "tiles to convert at the same time, and each one keeps a processor core busy"),
     "MAP_TILES_PER_HOUR": (1500, "tiles to convert for each visitor"),
     "MAP_TILES_PER_DAY": (15000, "tiles to convert for all visitors together"),
-    "MAP_OVERPASS_URL": ("https://overpass-api.de/api/interpreter", "server to download from"),
-    "MAP_USER_AGENT": ("godot-openstreetmap-map-server", "name for the Overpass server, and adding a way to contact you is polite"),
+    "MAP_CUTTER": ("cut-map", "the program made from cut_map.cpp"),
+    "MAP_INDEX_URL": (geofabrik.INDEX_URL, "list of the extracts"),
+    "MAP_USER_AGENT": ("godot-openstreetmap-map-server", "name for Geofabrik, and adding a way to contact you is polite"),
 }
 
-# The game asks for tiles of one zoom level, and downloads cover a block of them to keep their number low
+# The game asks for tiles of one zoom level, and a block of them gets cut together because that takes as long as one
 TILE_ZOOM = 16
-BLOCK_ZOOM = 14
+BLOCK_ZOOM = 13
 SPLIT = 1 << (TILE_ZOOM - BLOCK_ZOOM)
+REGION_TILES = 1 << (TILE_ZOOM - REGION_ZOOM)
+# Regions get prepared before visitors reach them, at this many tiles from their border
+TILES_AHEAD = 6
 
 TILE_PATH = re.compile(r"/%d/(\d{1,5})/(\d{1,5})\.osm\.gz" % TILE_ZOOM)
 AREA_PATH = re.compile(r"/area/(\d{1,12})\.osm\.gz")
@@ -62,15 +68,13 @@ FINISHED_PATH = re.compile(r"/tile/(\d{1,4}-\d)/%d/(\d{1,5})/(\d{1,5})\.twm\.gz"
 FINISHED_LIST_PATH = re.compile(r"/tiles/(\d{1,4}-\d)/%d/(\d{1,5})/(\d{1,5})/([0-8])\.json" % TILE_ZOOM)
 FINISHED_FILE = "tile.twm.gz"
 
-UPSTREAM_TIMEOUT = 45
-# Visitors wait this long for a download that somebody else is ahead of
+# Visitors wait this long for a block that somebody else is ahead of
 QUEUE_TIMEOUT = 40
+CUTTER_TIMEOUT = 120
 CONNECTION_TIMEOUT = 60
+# Browsers ask for a tile again after this many seconds
+BROWSER_AGE = 86400
 MAX_VISITORS = 20000
-# Relations with these tags get downloaded together
-AREA_KEYS = {"natural", "water", "waterway", "landuse", "leisure", "amenity", "golf"}
-MAX_AREAS = 60
-MAX_KNOWN_AREAS = 50000
 # Tiles that wait for a converter, and the oldest orders make room for new ones
 MAX_ORDERS = 600
 CONVERTER_TIMEOUT = 180
@@ -100,15 +104,6 @@ def read_settings(environment):
     return {key: type(default)(environment.get(key, default)) for key, (default, _) in SETTINGS.items()}
 
 
-class Refused(Exception):
-    """Tells the visitor to come back later."""
-
-    def __init__(self, status, wait, reason):
-        super().__init__(reason)
-        self.status = status
-        self.wait = max(1, int(math.ceil(wait)))
-
-
 class RateLimit:
     """Allows a number of events in a period for every key, and they become available again bit by bit."""
 
@@ -132,7 +127,7 @@ class RateLimit:
 
 
 class Cache:
-    """Keeps one folder for every download and removes the least recently used ones."""
+    """Keeps one folder for every extract, region, block, area and finished tile, and removes the least recently used ones."""
 
     def __init__(self, folder, max_bytes, min_free):
         self.folder = Path(folder)
@@ -141,10 +136,12 @@ class Cache:
         self.lock = threading.Lock()
         self.sizes = collections.OrderedDict()
         self.total = 0
+        # Counts who needs a folder right now
+        self.holds = collections.Counter()
         self.folder.mkdir(parents=True, exist_ok=True)
         entries = []
         for path in self.folder.iterdir():
-            if path.name.startswith("new-"):
+            if path.name.startswith(("new-", "tile_")):
                 shutil.rmtree(path, ignore_errors=True)
             elif path.is_dir():
                 entries.append((path.stat().st_atime, path.name, sum(file.stat().st_size for file in path.iterdir())))
@@ -167,6 +164,18 @@ class Cache:
             return data, age
         except OSError:
             return None
+
+    def touch(self, name):
+        """Counts as using an entry without reading it."""
+        path = self.folder / name
+        with self.lock:
+            if name not in self.sizes:
+                return
+            self.sizes.move_to_end(name)
+        try:
+            os.utime(path, (time.time(), path.stat().st_mtime))
+        except OSError:
+            pass
 
     def age(self, name, file):
         """Returns the seconds since the content was new, or None."""
@@ -191,23 +200,77 @@ class Cache:
             for name in [name for name in self.sizes if name.startswith(prefix) and not name.startswith(wanted)]:
                 self._remove(name)
 
-    def write(self, name, files):
-        size = sum(len(data) for data in files.values())
-        if size > self.max_bytes or shutil.disk_usage(self.folder).free - size < self.min_free:
-            return False
-        new = self.folder / ("new-%s-%d" % (name, threading.get_ident()))
-        shutil.rmtree(new, ignore_errors=True)
-        new.mkdir()
-        for file, data in files.items():
-            (new / file).write_bytes(data)
+    def size(self, name):
         with self.lock:
+            return self.sizes.get(name, 0)
+
+    def names(self, prefix):
+        """Returns the most recently used ones first."""
+        with self.lock:
+            return [name for name in reversed(self.sizes) if name.startswith(prefix)]
+
+    @contextlib.contextmanager
+    def hold(self, names):
+        """Keeps folders from making room for others, and counts as using them."""
+        for name in names:
+            self.touch(name)
+        with self.lock:
+            self.holds.update(names)
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.holds.subtract(names)
+                self.holds += collections.Counter()
+
+    def make_room(self, size):
+        """Removes what's needed for a new entry, or returns False when it can't fit."""
+        with self.lock:
+            return self._make_room(size, size)
+
+    def _make_room(self, size, extra):
+        """Extra is the part of the size that isn't on the disk yet."""
+        missing = max(self.total + size - self.max_bytes, self.min_free + extra - shutil.disk_usage(self.folder).free)
+        if missing > sum(bytes for name, bytes in self.sizes.items() if not self.holds[name]):
+            return False
+        for name in [name for name in self.sizes if not self.holds[name]]:
+            if missing <= 0:
+                break
+            missing -= self.sizes[name]
             self._remove(name)
-            while self.sizes and self.total + size > self.max_bytes:
-                self._remove(next(iter(self.sizes)))
-            new.rename(self.folder / name)
+        return True
+
+    def new_folder(self, name):
+        """Returns an empty folder to fill, which adopt() turns into an entry."""
+        folder = self.folder / ("new-%s-%d" % (name, threading.get_ident()))
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+        return folder
+
+    def adopt(self, name, folder):
+        size = sum(file.stat().st_size for file in folder.iterdir())
+        with self.lock:
+            if not self._make_room(size - self.sizes.get(name, 0), 0):
+                return False
+            self._remove(name)
+            folder.rename(self.folder / name)
             self.sizes[name] = size
             self.total += size
         return True
+
+    def write(self, name, files):
+        folder = self.new_folder(name)
+        try:
+            for file, data in files.items():
+                (folder / file).write_bytes(data)
+            return self.adopt(name, folder)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def remove(self, names):
+        with self.lock:
+            for name in names:
+                self._remove(name)
 
     def _remove(self, name):
         if name in self.sizes:
@@ -215,222 +278,150 @@ class Cache:
             shutil.rmtree(self.folder / name, ignore_errors=True)
 
 
-def tile_corner(x, y, zoom):
-    n = 1 << zoom
-    return x / n * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
-
-
-def tile_position(lon, lat, zoom):
-    n = 1 << zoom
-    return n * (lon / 360 + 0.5), n * (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) * 0.5
-
-
-def block_query(x, y):
-    west, north = tile_corner(x, y, BLOCK_ZOOM)
-    east, south = tile_corner(x + 1, y + 1, BLOCK_ZOOM)
-    return (
-        "[out:xml][timeout:30][maxsize:268435456][bbox:%.7f,%.7f,%.7f,%.7f];" % (south, west, north, east)
-        + "way->.w;node(if:count_tags()>0)->.n;rel(bw.w)[type=multipolygon]->.r;(.w;.n;node(w.w);.r;);out qt;"
-    )
-
-
-def area_query(ids):
-    return "[out:xml][timeout:30][maxsize:268435456];rel(id:%s)[type=multipolygon]->.r;way(r.r)->.w;(.r;.w;node(w.w););out qt;" % ",".join(ids)
-
-
-def parse(data):
-    """Returns the elements of a complete Overpass answer."""
-    try:
-        root = ElementTree.fromstring(data)
-    except ElementTree.ParseError:
-        raise Refused(503, 60, "Overpass sent no map")
-    if root.tag != "osm" or root.find("remark") is not None:
-        raise Refused(503, 60, "Overpass ran out of time or memory")
-    return root
-
-
-def pack(elements):
-    root = ElementTree.Element("osm", version="0.6", generator="godot-openstreetmap map server")
-    ElementTree.SubElement(root, "note").text = "Map data from OpenStreetMap contributors, openstreetmap.org/copyright, available under the Open Database License"
-    root.extend(elements)
-    for element in root.iter():
-        element.tail = None
-        if element.tag != "note":
-            element.text = None
-    return gzip.compress(ElementTree.tostring(root, encoding="utf-8", xml_declaration=True), 6)
-
-
-def split_block(root, block_x, block_y):
-    """Cuts a block into files for its tiles, with everything that touches a tile."""
-    first_x, first_y = block_x * SPLIT, block_y * SPLIT
-    tiles = {(first_x + i, first_y + j): (set(), [], []) for i in range(SPLIT) for j in range(SPLIT)}
-    nodes, positions = {}, {}
-    for node in root.iter("node"):
-        id = node.get("id")
-        nodes[id] = node
-        positions[id] = tile_position(float(node.get("lon")), float(node.get("lat")), TILE_ZOOM)
-        tile = tuple(int(math.floor(value)) for value in positions[id])
-        if tile in tiles and node.find("tag") is not None:
-            tiles[tile][0].add(id)
-    tiles_of_way = {}
-    for way in root.iter("way"):
-        refs = [nd.get("ref") for nd in way.iter("nd") if nd.get("ref") in positions]
-        touched = set()
-        for a, b in zip(refs, refs[1:] or refs):
-            touched |= tiles_on_segment(positions[a], positions[b]) & tiles.keys()
-        tiles_of_way[way.get("id")] = touched
-        for tile in touched:
-            tiles[tile][0].update(refs)
-            tiles[tile][1].append(way)
-    for relation in root.iter("relation"):
-        for tile in set().union(*(tiles_of_way.get(member.get("ref"), ()) for member in relation.iter("member") if member.get("type") == "way")):
-            tiles[tile][2].append(relation)
-    return {"%d_%d.osm.gz" % tile: pack([nodes[id] for id in sorted(ids)] + ways + relations) for tile, (ids, ways, relations) in tiles.items()}
-
-
-def split_areas(root, ids):
-    """Cuts an answer into a file for every relation, and unknown ones get an empty file."""
-    nodes = {node.get("id"): node for node in root.iter("node")}
-    ways = {way.get("id"): way for way in root.iter("way")}
-    relations = {relation.get("id"): relation for relation in root.iter("relation")}
-    result = {}
-    for id in ids:
-        elements = []
-        if id in relations:
-            members = [ways[ref] for ref in dict.fromkeys(member.get("ref") for member in relations[id].iter("member") if member.get("type") == "way") if ref in ways]
-            refs = dict.fromkeys(nd.get("ref") for way in members for nd in way.iter("nd"))
-            elements = [nodes[ref] for ref in refs if ref in nodes] + members + [relations[id]]
-        result["area_" + id] = {"area.osm.gz": pack(elements)}
-    return result
-
-
-def incomplete_areas(root):
-    """Lists the land and water that reaches out of a block, because the game asks for the rest of it next."""
-    ways = {way.get("id") for way in root.iter("way")}
-    return [
-        relation.get("id")
-        for relation in root.iter("relation")
-        if any(tag.get("k") in AREA_KEYS for tag in relation.iter("tag")) and any(member.get("type") == "way" and member.get("ref") not in ways for member in relation.iter("member"))
-    ]
-
-
-def tiles_on_segment(a, b):
-    """Returns the tiles that a line passes, and a few more next to a diagonal don't matter."""
-    steps = max(1, int(math.ceil(4 * max(abs(b[0] - a[0]), abs(b[1] - a[1])))))
-    if steps > 4 * 64:
-        return {(x, y) for x in _range(a[0], b[0]) for y in _range(a[1], b[1])} if steps < 4 * 1024 else set()
-    points = [(a[0] + (b[0] - a[0]) * i / steps, a[1] + (b[1] - a[1]) * i / steps) for i in range(steps + 1)]
-    return {tile for p, q in zip(points, points[1:]) for tile in ((x, y) for x in _range(p[0], q[0]) for y in _range(p[1], q[1]))}
-
-
-def _range(a, b):
-    return range(int(math.floor(min(a, b))), int(math.floor(max(a, b))) + 1)
+EMPTY_MAP = gzip.compress(b'<osm version="0.6" generator="godot-openstreetmap map server"></osm>')
 
 
 class Maps:
-    """Finds maps in the cache, and downloads one missing block at a time."""
+    """Cuts blocks of tiles out of prepared regions, one at a time."""
 
     def __init__(self, settings):
         self.settings = settings
         megabyte = 1000000
         self.cache = Cache(settings["MAP_CACHE"], settings["MAP_CACHE_MB"] * megabyte, settings["MAP_MIN_FREE_MB"] * megabyte)
-        self.new_areas = RateLimit(settings["MAP_NEW_AREAS_PER_HOUR"], 3600)
-        self.downloads = RateLimit(settings["MAP_DOWNLOADS_PER_DAY"], 86400)
-        self.upstream = threading.Lock()
-        self.resume_time = 0.0
-        self.siblings = collections.OrderedDict()
+        self.new_blocks = RateLimit(settings["MAP_NEW_BLOCKS_PER_HOUR"], 3600)
+        self.new_regions = RateLimit(settings["MAP_NEW_REGIONS_PER_HOUR"], 3600)
+        self.all_regions = RateLimit(settings["MAP_NEW_REGIONS_PER_DAY"], 86400)
+        self.cutter = threading.Lock()
+        self.regions = geofabrik.Regions(settings, self.cache, self.take_region, log, self.forget)
+        if not shutil.which(settings["MAP_CUTTER"]):
+            log("the program %s is missing, see README.md" % settings["MAP_CUTTER"])
+
+    def take_region(self, visitor):
+        wait = self.new_regions.take(visitor) if visitor else 0
+        if wait > 0:
+            raise Refused(429, wait, "too many new regions for one visitor")
+        wait = self.all_regions.take("all")
+        if wait > 0:
+            raise Refused(503, wait, "no more regions today")
+
+    def forget(self, region):
+        """Removes what came from the last version of a region."""
+        blocks = REGION_TILES // SPLIT
+        names = ["block_%d_%d" % (region[0] * blocks + i, region[1] * blocks + j) for i in range(blocks) for j in range(blocks)]
+        with self.cutter:
+            self.cache.remove(names + ["area_%d" % id for id in self.list_areas(self.regions.name(region))])
+
+    def look_ahead(self, x, y, visitor):
+        """Prepares the regions around a tile, and returns what the game shows about the one that it's in, or None when it's ready."""
+        result = None
+        center = (x // REGION_TILES, y // REGION_TILES)
+        corners = {((x + i) // REGION_TILES, (y + j) // REGION_TILES) for i in (-TILES_AHEAD, 0, TILES_AHEAD) for j in (-TILES_AHEAD, 0, TILES_AHEAD)}
+        for region in sorted(corners, key=lambda place: place != center):
+            if 0 <= min(region) and max(region) < 1 << REGION_ZOOM:
+                try:
+                    self.regions.get(region, visitor)
+                except Refused as refusal:
+                    if region == center:
+                        result = refusal.details
+        return result
+
+    def is_ready(self, x, y):
+        return self.cache.size("block_%d_%d" % (x // SPLIT, y // SPLIT)) > 0 or self.cache.size(self.regions.name((x // REGION_TILES, y // REGION_TILES))) > 0
 
     def get_tile(self, x, y, visitor):
-        block = (x // SPLIT, y // SPLIT)
-        name = "tile_%d_%d" % block
-
-        def split(root):
-            areas = [id for id in incomplete_areas(root) if self.cache.read("area_" + id, "area.osm.gz") is None]
-            for i in range(0, len(areas), MAX_AREAS):
-                for id in areas[i:i + MAX_AREAS]:
-                    self.siblings[id] = areas[i:i + MAX_AREAS]
-            while len(self.siblings) > MAX_KNOWN_AREAS:
-                self.siblings.popitem(last=False)
-            return {name: split_block(root, *block)}
-
-        return self.get(name, "%d_%d.osm.gz" % (x, y), visitor, lambda: block_query(*block), split)
-
-    def get_area(self, id, visitor):
-        # A group that turns out to be too large isn't asked for twice
-        ids = []
-
-        def query():
-            ids.extend(self.siblings.get(id, [id]))
-            for other in ids:
-                self.siblings.pop(other, None)
-            return area_query(ids)
-
-        return self.get("area_" + id, "area.osm.gz", visitor, query, lambda root: split_areas(root, ids))
-
-    def get(self, name, file, visitor, query, split):
+        block, region, file = (x // SPLIT, y // SPLIT), (x // REGION_TILES, y // REGION_TILES), "%d_%d.osm.gz" % (x, y)
+        name = "block_%d_%d" % block
         found = self.cache.read(name, file)
-        if found and found[1] < self.settings["MAP_MAX_AGE_HOURS"] * 3600:
+        if found:
+            if found[1] > self.regions.max_age:
+                try:
+                    self.regions.get(region, visitor)
+                except Refused:
+                    # An old map is better than none
+                    pass
             return found[0]
-        try:
-            return self.download(name, file, visitor, query, split)
-        except Refused:
-            # An old map is better than none
-            if found:
-                return found[0]
-            raise
-
-    def download(self, name, file, visitor, query, split):
-        wait = self.resume_time - time.monotonic()
-        if wait > 0:
-            raise Refused(503, wait, "Overpass is busy")
-        if not self.upstream.acquire(timeout=QUEUE_TIMEOUT):
-            raise Refused(503, 10, "too many downloads")
-        try:
+        source = self.regions.get(region, visitor)
+        with self.wait_for_cutter():
             # Somebody else may have waited for the same block
             found = self.cache.read(name, file)
-            if found and found[1] < UPSTREAM_TIMEOUT + QUEUE_TIMEOUT:
+            if found:
                 return found[0]
-            wait = self.resume_time - time.monotonic()
-            if wait > 0:
-                raise Refused(503, wait, "Overpass is busy")
-            wait = self.new_areas.take(visitor)
-            if wait > 0:
-                raise Refused(429, wait, "too many new areas for one visitor")
-            wait = self.downloads.take("all")
-            if wait > 0:
-                raise Refused(503, wait, "no more downloads today")
-            entries = split(parse(self.fetch(query())))
-            for entry, files in entries.items():
-                if not self.cache.write(entry, files):
-                    log("no space to store a map")
-                    break
-            return entries[name][file]
-        except Refused as refusal:
-            if refusal.status == 503 and self.resume_time < time.monotonic():
-                self.resume_time = time.monotonic() + min(refusal.wait, 60)
-            raise
-        finally:
-            self.upstream.release()
+            self.take_block(visitor)
+            return self.cut(source, name, ["tiles", BLOCK_ZOOM, *block], file)
 
-    def fetch(self, query):
-        request = urllib.request.Request(
-            self.settings["MAP_OVERPASS_URL"], urllib.parse.urlencode({"data": query}).encode(), {"User-Agent": self.settings["MAP_USER_AGENT"], "Accept-Encoding": "gzip"}
-        )
-        limit = self.settings["MAP_MAX_DOWNLOAD_MB"] * 1000000
+    def get_area(self, id, visitor):
+        """Returns None for areas outside of the prepared regions."""
+        found = self.cache.read("area_" + id, "area.osm.gz")
+        if found:
+            return found[0]
+        with self.wait_for_cutter():
+            source = next((name for name in self.cache.names("region_") if int(id) in self.list_areas(name)), None)
+            if not source:
+                return None
+            self.take_block(visitor)
+            return self.cut(source, "area_" + id, ["area", id], "area.osm.gz")
+
+    @contextlib.contextmanager
+    def wait_for_cutter(self):
+        if not self.cutter.acquire(timeout=QUEUE_TIMEOUT):
+            raise Refused(503, 10, "too many blocks are waiting")
+        try:
+            yield
+        finally:
+            self.cutter.release()
+
+    def take_block(self, visitor):
+        wait = self.new_blocks.take(visitor)
+        if wait > 0:
+            raise Refused(429, wait, "too many new blocks for one visitor")
+
+    def list_areas(self, region):
+        """Returns the ids of the areas that a region has completely."""
+        return {int(line) for path in (self.cache.folder / region).glob("*.areas") for line in path.read_text().split()}
+
+    def cut(self, region, name, command, wanted):
+        """Stores a block or an area together with the areas that belong to it, and returns the wanted file."""
+        folder = self.cache.new_folder("cut")
         start = time.monotonic()
         try:
-            with urllib.request.urlopen(request, timeout=UPSTREAM_TIMEOUT) as answer:
-                body = gzip.GzipFile(fileobj=answer) if answer.headers.get("Content-Encoding") == "gzip" else answer
-                data = body.read(limit + 1)
-        except urllib.error.HTTPError as error:
-            wait = error.headers.get("Retry-After", "")
-            raise Refused(503, int(wait) if wait.isdigit() else 15, "Overpass answered %d" % error.code)
-        except (OSError, EOFError) as error:
-            raise Refused(503, 30, "Overpass can't be reached, %s" % error)
-        if len(data) > limit:
-            raise Refused(503, 60, "the answer from Overpass is too large")
-        log("downloaded %d kB in %.1f s" % (len(data) // 1000, time.monotonic() - start))
-        return data
+            with self.cache.hold([region]):
+                source = self.cache.folder / region
+                try:
+                    age = (source / "parts.json").stat().st_mtime
+                    parts = [source / part for part in json.loads((source / "parts.json").read_text())]
+                except OSError:
+                    raise Refused(503, 1, "a region made room for another one")
+                if parts:
+                    result = subprocess.run(list(map(str, [self.settings["MAP_CUTTER"], *command, folder, *parts])), env={**os.environ, **geofabrik.SMALL_QUEUES}, stderr=subprocess.PIPE, text=True, timeout=CUTTER_TIMEOUT)
+                    if result.returncode:
+                        log("the cutter stopped with %d, %s" % (result.returncode, result.stderr[-300:]))
+                        raise Refused(503, 60, "the cutter failed")
+                elif command[0] == "tiles":
+                    # The open sea has no extracts
+                    _, _, x, y = command
+                    for i in range(SPLIT * SPLIT):
+                        (folder / ("%d_%d.osm.gz" % (x * SPLIT + i % SPLIT, y * SPLIT + i // SPLIT))).write_bytes(EMPTY_MAP)
+            data = None
+            for path in list(folder.iterdir()):
+                os.utime(path, (age, age))
+                if path.name.startswith("area_"):
+                    area = path.name.split(".")[0]
+                    moved = self.cache.new_folder(area)
+                    path.rename(moved / "area.osm.gz")
+                    if area == name:
+                        data = (moved / "area.osm.gz").read_bytes()
+                    if not self.cache.adopt(area, moved):
+                        shutil.rmtree(moved)
+                elif path.name == wanted:
+                    data = path.read_bytes()
+            if command[0] == "tiles" and not self.cache.adopt(name, folder):
+                log("no space to store a block")
+            log("cut a block in %.1f s" % (time.monotonic() - start))
+            return data
+        except subprocess.TimeoutExpired:
+            raise Refused(503, 60, "the cutter takes too long")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 class Converter:
@@ -578,7 +569,7 @@ class FinishedTiles:
                 for x in range(center_x - rings, center_x + rings + 1):
                     age = self.cache.age(self.name(x, y), FINISHED_FILE)
                     result += "0" if age is None else "1"
-                    if (age is None or age > self.max_age) and 0 < x < (1 << TILE_ZOOM) - 1 and 0 < y < (1 << TILE_ZOOM) - 1:
+                    if (age is None or age > self.max_age) and self.maps.is_ready(x, y) and 0 < x < (1 << TILE_ZOOM) - 1 and 0 < y < (1 << TILE_ZOOM) - 1:
                         self.order((x, y), max(abs(x - center_x), abs(y - center_y)), visitor)
             while len(self.orders) > MAX_ORDERS:
                 del self.orders[max(self.orders, key=lambda place: self.orders[place][0])]
@@ -607,7 +598,9 @@ class FinishedTiles:
             try:
                 self.finish(converter, *place, visitor)
             except Refused as refusal:
-                log("can't convert a tile yet, %s" % refusal)
+                # Tiles at the border of a region wait for the next one, and the game asks again
+                if not refusal.details:
+                    log("can't convert a tile yet, %s" % refusal)
             except Exception as error:
                 # One strange map must not end the thread
                 log("the converter failed, %s" % type(error).__name__)
@@ -625,7 +618,7 @@ class FinishedTiles:
         found = self.cache.read(name, "source.json")
         source = json.loads(found[0]) if found else {"areas": []}
         for id in source["areas"]:
-            files["area_%s.osm" % id] = self.maps.get_area(id, visitor)
+            files["area_%s.osm" % id] = self.maps.get_area(id, visitor) or EMPTY_MAP
         if found and source["digest"] == self.digest(files):
             return self.cache.renew(name, FINISHED_FILE)
         start = time.monotonic()
@@ -633,7 +626,7 @@ class FinishedTiles:
         missing = [id for id in areas if "area_%s.osm" % id not in files]
         if tile is None and missing:
             for id in missing:
-                files["area_%s.osm" % id] = self.maps.get_area(id, visitor)
+                files["area_%s.osm" % id] = self.maps.get_area(id, visitor) or EMPTY_MAP
             start = time.monotonic()
             tile, areas = converter.convert(x, y, files)
         if tile is None:
@@ -683,7 +676,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/status":
             cache = self.server.maps.cache
             tiles = sum(name.startswith("done_") for name in list(cache.sizes))
-            status = {"areas": len(cache.sizes) - tiles, "tiles": tiles, "waiting": len(self.server.finished.orders), "megabytes": cache.total // 1000000}
+            regions = self.server.maps.regions
+            status = {"regions": len(cache.names("region_")), "tiles": tiles, "waiting": len(self.server.finished.orders), "waiting_regions": len(regions.waiting) + (regions.running is not None), "megabytes": cache.total // 1000000}
             return self.answer(200, json.dumps(status).encode(), "application/json")
         tile, area = TILE_PATH.fullmatch(path), AREA_PATH.fullmatch(path)
         finished, finished_list = FINISHED_PATH.fullmatch(path), FINISHED_LIST_PATH.fullmatch(path)
@@ -696,16 +690,21 @@ class Handler(BaseHTTPRequestHandler):
             elif area:
                 data = self.server.maps.get_area(area[1], self.visitor())
             elif finished_list and finished_list[1] == self.server.finished.format:
-                states = self.server.finished.list(*map(int, finished_list.groups()[1:]), self.visitor())
-                return self.answer(200, json.dumps({"tiles": states}).encode(), "application/json", {"Cache-Control": "no-store"})
+                x, y, rings = map(int, finished_list.groups()[1:])
+                preparing = self.server.maps.look_ahead(x, y, self.visitor())
+                answer = {"tiles": self.server.finished.list(x, y, rings, self.visitor()), **({"preparing": preparing} if preparing else {})}
+                return self.answer(200, json.dumps(answer).encode(), "application/json", {"Cache-Control": "no-store"})
             else:
                 data = self.server.finished.read(int(finished[2]), int(finished[3])) if finished and finished[1] == self.server.finished.format else None
-                if data is None:
-                    return self.answer(404, b"Not found\n", headers={"Cache-Control": "no-store"})
+            if data is None:
+                return self.answer(404, b"Not found\n", headers={"Cache-Control": "no-store"})
         except Refused as refusal:
+            headers = {"Retry-After": str(refusal.wait), "Cache-Control": "no-store"}
+            if refusal.details:
+                return self.answer(refusal.status, json.dumps(refusal.details).encode(), "application/json", headers)
             log("refused a request, %s" % refusal)
-            return self.answer(refusal.status, b"Try again later\n", headers={"Retry-After": str(refusal.wait)})
-        self.answer(200, data, "application/gzip", {"Cache-Control": "public, max-age=%d" % (self.server.maps.settings["MAP_MAX_AGE_HOURS"] * 3600)})
+            return self.answer(refusal.status, b"Try again later\n", headers=headers)
+        self.answer(200, data, "application/gzip", {"Cache-Control": "public, max-age=%d" % BROWSER_AGE})
 
     def visitor(self):
         address = self.client_address[0]
@@ -752,6 +751,7 @@ class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     def server_close(self):
         super().server_close()
         self.finished.close()
+        self.maps.regions.close()
 
     def process_request(self, request, client_address):
         if not self.connections.acquire(blocking=False):

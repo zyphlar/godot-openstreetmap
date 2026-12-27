@@ -8,3 +8,6 @@
 
 # Settings of this installation
 .env
+
+# Built from server/cut_map.cpp
+server/cut-map

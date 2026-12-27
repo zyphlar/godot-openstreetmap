@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Tests the map server against a made up Overpass server. Run it with python3 test_map_server.py."""
+"""Tests the map server against a made up Geofabrik server. Build cut-map as README.md explains, and run this with MAP_CUTTER=./cut-map python3 test_map_server.py."""
 
 import gzip
+import hashlib
 import json
+import math
+import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -13,22 +17,91 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import geofabrik
 import map_server
 
+CUTTER = os.environ.get("MAP_CUTTER", "cut-map")
 X, Y = 11649, 23653
+REGION = X // map_server.REGION_TILES, Y // map_server.REGION_TILES
+# Tiles from here to the east are in another region
+NEXT_X = (REGION[0] + 1) * map_server.REGION_TILES
 
 
-def make_map():
-    """One road through two tiles, a lamp, and a lake that belongs to a relation."""
-    lon, lat = map_server.tile_corner(X + 0.5, Y + 0.5, 16)
-    east = map_server.tile_corner(X + 1.5, Y + 0.5, 16)[0]
+# -- a small writer for the format of the extracts
+
+
+def number(value):
+    result = b""
+    while value > 127:
+        result += bytes([value & 127 | 128])
+        value >>= 7
+    return result + bytes([value])
+
+
+def signed(value):
+    return number(value * 2 if value >= 0 else -value * 2 - 1)
+
+
+def field(key, value):
+    return number(key << 3 | 2) + number(len(value)) + value if isinstance(value, bytes) else number(key << 3) + number(value)
+
+
+def differences(values):
+    return b"".join(signed(value - last) for value, last in zip(values, [0, *values]))
+
+
+def make_extract(xml):
+    strings, groups = [b""], b""
+
+    def index(text):
+        if text.encode() not in strings:
+            strings.append(text.encode())
+        return number(strings.index(text.encode()))
+
+    for element in ElementTree.fromstring(xml):
+        if element.tag not in ("node", "way", "relation"):
+            continue
+        id, tags = int(element.get("id")), element.findall("tag")
+        content = field(1, id * 2 if element.tag == "node" else id) + field(2, b"".join(index(tag.get("k")) for tag in tags)) + field(3, b"".join(index(tag.get("v")) for tag in tags))
+        if element.tag == "node":
+            content += b"".join(number(key << 3) + signed(round(float(element.get(name)) * 1e7)) for key, name in ((8, "lat"), (9, "lon")))
+        elif element.tag == "way":
+            content += field(8, differences([int(nd.get("ref")) for nd in element.findall("nd")]))
+        else:
+            members = element.findall("member")
+            content += field(8, b"".join(index(member.get("role")) for member in members)) + field(9, differences([int(member.get("ref")) for member in members]))
+            content += field(10, b"".join(number(["node", "way", "relation"].index(member.get("type"))) for member in members))
+        groups += field(2, field({"node": 1, "way": 3, "relation": 4}[element.tag], content))
+    result = b""
+    for type, block in (b"OSMHeader", field(4, b"OsmSchema-V0.6")), (b"OSMData", field(1, b"".join(field(1, text) for text in strings)) + groups):
+        blob = field(1, block) + field(2, len(block))
+        header = field(1, type) + field(3, len(blob))
+        result += len(header).to_bytes(4, "big") + header + blob
+    return result
+
+
+def place(x, y):
+    lon, lat = tile_corner(x, y)
+    return f'lat="{lat:.7f}" lon="{lon:.7f}"'
+
+
+def tile_corner(x, y):
+    n = 1 << map_server.TILE_ZOOM
+    return x / n * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
+
+
+def make_map(nodes="", ways="", relations=""):
+    """One road through two tiles, a lamp, and a lake whose outline continues far away in another region."""
     return (
-        '<osm version="0.6"><note>x</note><meta osm_base="now"/>'
-        f'<node id="1" lat="{lat}" lon="{lon}"/><node id="2" lat="{lat}" lon="{east}"/>'
-        f'<node id="3" lat="{lat}" lon="{lon}"><tag k="highway" v="street_lamp"/></node>'
+        '<osm version="0.6">'
+        f'<node id="1" {place(X + 0.5, Y + 0.5)}/><node id="2" {place(X + 1.5, Y + 0.5)}/>'
+        f'<node id="3" {place(X + 0.5, Y + 0.5)}><tag k="highway" v="street_lamp"/></node>'
+        f'<node id="4" {place(NEXT_X + 20.5, Y + 0.5)}/><node id="5" {place(NEXT_X + 21.5, Y + 0.5)}/>{nodes}'
         '<way id="10"><nd ref="1"/><nd ref="2"/><tag k="name" v="A &amp; B"/></way>'
-        '<relation id="20"><member type="way" ref="10" role="outer"/><tag k="type" v="multipolygon"/></relation></osm>'
-    ).encode()
+        f'<way id="12"><nd ref="4"/><nd ref="5"/></way>{ways}'
+        '<relation id="20"><member type="way" ref="10" role="outer"/><member type="way" ref="12" role="outer"/><tag k="natural" v="water"/><tag k="type" v="multipolygon"/></relation>'
+        f"{relations}</osm>"
+    )
 
 
 # Answers like Godot does, asks for one area and writes how many maps it got
@@ -49,30 +122,43 @@ for line in sys.stdin:
 """
 
 
-class Overpass(BaseHTTPRequestHandler):
-    def do_POST(self):
-        self.rfile.read(int(self.headers["Content-Length"]))
-        self.server.count += 1
-        time.sleep(self.server.delay)
-        self.send_response(self.server.status)
-        for key, value in self.server.headers.items():
-            self.send_header(key, value)
+class Geofabrik(BaseHTTPRequestHandler):
+    def do_GET(self):
+        server = self.server
+        status, body = 200, b""
+        if self.path == "/index.json":
+            body = json.dumps({"features": [make_feature("http://127.0.0.1:%d" % server.server_address[1], *extract) for extract in server.extracts]}).encode()
+        elif self.path.endswith(".pbf"):
+            server.downloads.append(self.path)
+            time.sleep(server.delay)
+            status, body = server.status, server.body
+        elif self.path.endswith(".md5"):
+            body = (server.digest or hashlib.md5(server.body).hexdigest()).encode() + b"  file"
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(self.server.body)
+        self.wfile.write(body)
 
     def log_message(self, *_):
         pass
 
 
+def make_feature(url, id, west, south, east, north):
+    ring = [[west, south], [east, south], [east, north], [west, north], [west, south]]
+    return {"properties": {"id": id, "name": id.title(), "urls": {"pbf": "%s/%s.pbf" % (url, id)}}, "geometry": {"type": "Polygon", "coordinates": [ring]}}
+
+
+@unittest.skipUnless(shutil.which(CUTTER), "set MAP_CUTTER to the program made from cut_map.cpp")
 class MapServerTest(unittest.TestCase):
     def start(self, **settings):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
-        self.overpass = ThreadingHTTPServer(("127.0.0.1", 0), Overpass)
-        self.overpass.count, self.overpass.delay, self.overpass.status, self.overpass.headers, self.overpass.body = 0, 0, 200, {}, make_map()
-        self.run_server(self.overpass)
-        self.settings = map_server.read_settings({"MAP_PORT": "0", "MAP_CACHE": self.folder.name + "/cache", "MAP_MIN_FREE_MB": "0", **{key: str(value) for key, value in settings.items()}})
-        self.settings["MAP_OVERPASS_URL"] = "http://127.0.0.1:%d/" % self.overpass.server_address[1]
+        self.geofabrik = ThreadingHTTPServer(("127.0.0.1", 0), Geofabrik)
+        self.geofabrik.downloads, self.geofabrik.delay, self.geofabrik.status, self.geofabrik.digest, self.geofabrik.body = [], 0, 200, None, make_extract(make_map())
+        self.geofabrik.extracts = [("west", -130, 40, -110, 50)]
+        self.run_server(self.geofabrik)
+        self.settings = map_server.read_settings({"MAP_PORT": "0", "MAP_CUTTER": CUTTER, "MAP_CACHE": self.folder.name + "/cache", "MAP_MIN_FREE_MB": "0", **{key: str(value) for key, value in settings.items()}})
+        self.settings["MAP_INDEX_URL"] = "http://127.0.0.1:%d/index.json" % self.geofabrik.server_address[1]
         self.server = map_server.Server(self.settings)
         self.run_server(self.server)
 
@@ -81,7 +167,7 @@ class MapServerTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
 
-    def get(self, path, **headers):
+    def ask(self, path, **headers):
         request = urllib.request.Request("http://127.0.0.1:%d%s" % (self.server.server_address[1], path), headers={key.replace("_", "-"): value for key, value in headers.items()})
         try:
             with urllib.request.urlopen(request, timeout=10) as answer:
@@ -89,117 +175,206 @@ class MapServerTest(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, error.read(), error.headers
 
-    def tile(self, x=X, y=Y, **headers):
-        return self.get("/16/%d/%d.osm.gz" % (x, y), **headers)
+    def get(self, path, **headers):
+        """Asks again while a region gets prepared, like the game does."""
+        for _ in range(500):
+            answer = self.ask(path, **headers)
+            if answer[0] != 503 or b"seconds" not in answer[1]:
+                break
+            time.sleep(0.01)
+        return answer
 
-    def test_splits_a_block_into_tiles(self):
+    def path(self, x=X, y=Y):
+        return "/16/%d/%d.osm.gz" % (x, y)
+
+    def tile(self, x=X, y=Y, **headers):
+        return self.get(self.path(x, y), **headers)
+
+    def ids(self, data):
+        return sorted(element.tag + element.get("id") for element in ElementTree.fromstring(gzip.decompress(data)) if element.get("id"))
+
+    def wait_for_regions(self):
+        regions = self.server.maps.regions
+        for _ in range(500):
+            if not regions.waiting and not regions.running:
+                return
+            time.sleep(0.01)
+        self.fail("the regions take too long")
+
+    def make_old(self):
+        for path in self.server.maps.cache.folder.glob("*/*"):
+            os.utime(path, (0, 0))
+        self.server.maps.regions.renewals.clear()
+
+    def test_cuts_tiles_out_of_an_extract(self):
         self.start()
-        contents = {}
-        for x in range(X, X + 3):
-            status, data, _ = self.tile(x)
-            self.assertEqual(status, 200)
-            root = ElementTree.fromstring(gzip.decompress(data))
-            contents[x] = sorted(element.tag + element.get("id") for element in root if element.get("id"))
+        contents = {x: self.ids(self.tile(x)[1]) for x in range(X, X + 3)}
         self.assertEqual(contents[X], ["node1", "node2", "node3", "relation20", "way10"])
         self.assertEqual(contents[X + 1], ["node1", "node2", "relation20", "way10"])
         self.assertEqual(contents[X + 2], [])
-        self.assertEqual(self.overpass.count, 1)
+        root = ElementTree.fromstring(gzip.decompress(self.tile()[1]))
+        self.assertEqual([(tag.get("k"), tag.get("v")) for tag in root.find("way").iter("tag")], [("name", "A & B")])
+        self.assertEqual("%s %s" % (root.find("node").get("lat"), root.find("node").get("lon")), place(X + 0.5, Y + 0.5).replace("lat=", "").replace("lon=", "").replace('"', ""))
+        self.assertEqual(self.geofabrik.downloads, ["/west.pbf"])
 
-    def test_people_who_ask_together_share_a_download(self):
+    def test_tells_how_long_a_region_takes(self):
         self.start()
-        self.overpass.delay = 0.3
+        self.geofabrik.delay = 0.3
+        status, data, headers = self.ask(self.path())
+        self.assertEqual((status, headers["Content-Type"], headers["Cache-Control"]), (503, "application/json", "no-store"))
+        self.assertGreater(json.loads(data)["seconds"], 0)
+        time.sleep(0.15)
+        self.assertEqual(json.loads(self.ask(self.path())[1])["region"], "West")
+        self.assertLessEqual(int(headers["Retry-After"]), 5)
+        self.assertEqual(self.tile()[0], 200)
+
+    def test_people_who_ask_together_share_a_region(self):
+        self.start()
+        self.geofabrik.delay = 0.2
         results = []
         threads = [threading.Thread(target=lambda: results.append(self.tile()[0])) for _ in range(8)]
         [thread.start() for thread in threads]
         [thread.join() for thread in threads]
         self.assertEqual(results, [200] * 8)
-        self.assertEqual(self.overpass.count, 1)
+        self.assertEqual(len(self.geofabrik.downloads), 1)
 
-    def test_strange_paths_never_reach_overpass(self):
+    def test_neighboring_regions_share_an_extract(self):
         self.start()
-        for path in ["/", "/wp-login.php", "/16/1/99999.osm.gz", "/16/70000/1.osm.gz", "/15/1/1.osm.gz", "/16/1/../../x", "/16/-1/1.osm.gz", "/area/x.osm.gz", "/16/1/1.osm.gz/x"]:
-            self.assertEqual(self.get(path)[0], 404, path)
-        self.assertEqual(self.overpass.count, 0)
+        self.assertEqual([self.tile()[0], self.tile(NEXT_X)[0]], [200, 200])
+        self.assertEqual(len(self.geofabrik.downloads), 1)
+        self.assertEqual(json.loads(self.ask("/status")[1])["regions"], 2)
 
-    def test_limits_new_areas_but_not_stored_ones(self):
-        self.start(MAP_NEW_AREAS_PER_HOUR=2)
-        statuses = [self.tile(X + 4 * i)[0] for i in range(4)]
+    def test_joins_extracts_at_a_border(self):
+        self.start()
+        middle = tile_corner(X + 1, Y)[0]
+        self.geofabrik.extracts = [("west", -130, 40, middle, 50), ("east", middle, 40, -110, 50)]
+        self.assertEqual(self.ids(self.tile()[1]), ["node1", "node2", "node3", "relation20", "way10"])
+        self.assertEqual(sorted(self.geofabrik.downloads), ["/east.pbf", "/west.pbf"])
+
+    def test_the_open_sea_is_empty(self):
+        self.start()
+        self.assertEqual([self.ids(self.tile(X + i, 32768)[1]) for i in range(3)], [[], [], []])
+        self.assertEqual(self.geofabrik.downloads, [])
+
+    def test_strange_paths_never_reach_geofabrik(self):
+        self.start()
+        for path in ["/", "/wp-login.php", "/16/1/99999.osm.gz", "/16/70000/1.osm.gz", "/15/1/1.osm.gz", "/16/1/../../x", "/16/-1/1.osm.gz", "/area/x.osm.gz", "/area/20.osm.gz", "/16/1/1.osm.gz/x"]:
+            self.assertEqual(self.get(path)[0], 404, path)
+        self.assertEqual(self.geofabrik.downloads, [])
+
+    def test_limits_new_regions_but_not_stored_ones(self):
+        self.start(MAP_NEW_REGIONS_PER_HOUR=2)
+        statuses = [self.tile(X + 64 * i)[0] for i in range(4)]
         self.assertEqual(statuses, [200, 200, 429, 429])
-        self.assertGreater(int(self.tile(X + 8)[2]["Retry-After"]), 60)
+        self.assertGreater(int(self.tile(X + 128)[2]["Retry-After"]), 60)
         self.assertEqual(self.tile(X)[0], 200)
-        self.assertEqual(self.overpass.count, 2)
+
+    def test_limits_new_blocks(self):
+        self.start(MAP_NEW_BLOCKS_PER_HOUR=1)
+        self.assertEqual([self.tile(X)[0], self.tile(X + 1)[0], self.tile(X + 16)[0]], [200, 200, 429])
 
     def test_limits_requests_for_each_visitor_behind_a_proxy(self):
         self.start(MAP_REQUESTS_PER_MINUTE=3, MAP_TRUST_PROXY=1)
         # Visitors can write the first addresses themselves
-        self.assertEqual([self.tile(X_Forwarded_For="9.9.9.%d, 1.1.1.1" % i)[0] for i in range(4)], [200, 200, 200, 429])
-        self.assertEqual(self.tile(X_Forwarded_For="2.2.2.2")[0], 200)
-        self.assertEqual([self.tile(X_Forwarded_For="2001:db8::%d" % i)[0] for i in range(4)], [200, 200, 200, 429])
+        self.assertEqual([self.ask("/x", X_Forwarded_For="9.9.9.%d, 1.1.1.1" % i)[0] for i in range(4)], [404, 404, 404, 429])
+        self.assertEqual(self.ask("/x", X_Forwarded_For="2.2.2.2")[0], 404)
+        self.assertEqual([self.ask("/x", X_Forwarded_For="2001:db8::%d" % i)[0] for i in range(4)], [404, 404, 404, 429])
 
-    def test_limits_downloads_for_everyone(self):
-        self.start(MAP_DOWNLOADS_PER_DAY=1, MAP_TRUST_PROXY=1)
+    def test_limits_regions_for_everyone(self):
+        self.start(MAP_NEW_REGIONS_PER_DAY=1, MAP_TRUST_PROXY=1)
         self.assertEqual(self.tile(X, X_Forwarded_For="1.1.1.1")[0], 200)
-        self.assertEqual(self.tile(X + 4, X_Forwarded_For="2.2.2.2")[0], 503)
-        self.assertEqual(self.overpass.count, 1)
+        self.assertEqual(self.tile(NEXT_X, X_Forwarded_For="2.2.2.2")[0], 503)
 
     def test_removes_the_least_recently_used_maps(self):
         self.start()
-        self.tile(X)
-        size = self.server.maps.cache.total
-        self.server.maps.cache.max_bytes = int(2.5 * size)
-        self.tile(X + 4)
-        self.tile(X)
+        cache = self.server.maps.cache
+        cache.max_bytes = 100
+        for name in ["block_1", "block_2", "block_3"]:
+            cache.write(name, {"x": b"x" * 40})
+            cache.read("block_1", "x")
+        self.assertEqual(sorted(path.name for path in cache.folder.iterdir()), ["block_1", "block_3"])
+        with cache.hold(["block_1", "block_3"]):
+            self.assertFalse(cache.write("block_4", {"x": b"x" * 40}))
+        self.assertFalse(cache.write("block_4", {"x": b"x" * 101}))
+        self.assertEqual((sorted(cache.sizes), cache.total), (["block_1", "block_3"], 80))
+
+    def test_places_in_use_stay_longer_than_forgotten_ones(self):
+        self.start()
+        self.tile()
+        cache = self.server.maps.cache
+        cache.write("done_forgotten", {"x": b"x"})
+        self.tile(NEXT_X)
+        # The next block of the first region uses the region, and the next region used the extract
         self.tile(X + 8)
-        self.assertLessEqual(self.server.maps.cache.total, 2.5 * size)
-        self.assertEqual(sorted(path.name for path in self.server.maps.cache.folder.iterdir()), ["tile_2912_5913", "tile_2914_5913"])
+        restarted = map_server.Cache(cache.folder, 10**9, 0)
+        for sizes in cache.sizes, restarted.sizes:
+            order = list(sizes)
+            self.assertLess(order.index("done_forgotten"), order.index("extract_west"))
+            self.assertLess(order.index("done_forgotten"), order.index("region_%d_%d" % REGION))
 
-    def test_serves_without_storing_when_the_disk_is_full(self):
+    def test_keeps_its_maps_when_others_fill_the_disk(self):
         self.start()
-        self.server.maps.cache.min_free = 1 << 62
         self.assertEqual(self.tile()[0], 200)
-        self.assertEqual(list(self.server.maps.cache.folder.iterdir()), [])
+        names = sorted(self.server.maps.cache.sizes)
+        self.server.maps.cache.min_free = 1 << 62
+        self.assertEqual(self.tile(X + 16)[0], 200)
+        self.tile(NEXT_X)
+        self.wait_for_regions()
+        self.assertIn("no space", json.loads(self.ask(self.path(NEXT_X))[1])["problem"])
+        self.assertEqual(sorted(self.server.maps.cache.sizes), names)
 
-    def test_waits_when_overpass_is_busy(self):
-        self.start()
-        self.overpass.status, self.overpass.headers = 429, {"Retry-After": "7"}
-        status, _, headers = self.tile()
-        self.assertEqual((status, headers["Retry-After"]), (503, "7"))
-        self.assertEqual(self.tile(X + 4)[0], 503)
-        self.assertEqual(self.overpass.count, 1)
+    def test_tells_when_a_region_is_too_large(self):
+        self.start(MAP_MAX_NODES=1)
+        self.tile()
+        status, data, headers = self.ask(self.path())
+        self.assertEqual((status, "too large" in json.loads(data)["problem"], int(headers["Retry-After"]) > 60), (503, True, True))
+        self.start(MAP_MAX_EXTRACT_MB=0)
+        self.tile()
+        self.assertIn("map of West is too large", json.loads(self.ask(self.path())[1])["problem"])
 
-    def test_refuses_incomplete_answers(self):
+    def test_refuses_damaged_downloads(self):
         self.start()
-        self.overpass.body = b'<osm version="0.6"><remark>runtime error: Query timed out</remark></osm>'
+        self.geofabrik.digest = "0" * 32
         self.assertEqual(self.tile()[0], 503)
         self.assertEqual(self.server.maps.cache.total, 0)
 
-    def test_old_maps_get_renewed_or_stay_when_overpass_is_down(self):
-        self.start(MAP_MAX_AGE_HOURS=1)
-        self.assertEqual(self.tile()[0], 200)
-        file = self.server.maps.cache.folder / "tile_2912_5913" / ("%d_%d.osm.gz" % (X, Y))
-        map_server.os.utime(file, (0, 0))
-        self.assertEqual(self.tile()[0], 200)
-        self.assertEqual(self.overpass.count, 2)
-        map_server.os.utime(file, (0, 0))
-        self.overpass.status = 504
-        self.assertEqual(self.tile()[0], 200)
+    def test_old_maps_get_renewed_or_stay_when_geofabrik_is_down(self):
+        self.start()
+        self.tile()
+        self.make_old()
+        self.geofabrik.status = 504
+        self.assertEqual(self.ids(self.tile(X + 2)[1]), [])
+        self.wait_for_regions()
+        self.assertEqual(self.tile(X + 2)[0], 200)
+        self.make_old()
+        self.geofabrik.status, self.geofabrik.body = 200, make_extract(make_map(nodes=f'<node id="6" {place(X + 2.5, Y + 0.5)}><tag k="a" v="b"/></node>'))
+        # The old map stays until the new one is ready
+        self.assertEqual(self.ids(self.ask(self.path(X + 2))[1]), [])
+        self.wait_for_regions()
+        self.assertEqual(self.ids(self.tile(X + 2)[1]), ["node6"])
+        self.assertEqual(len(self.geofabrik.downloads), 3)
 
     def test_finds_stored_maps_after_a_restart(self):
         self.start()
         self.tile()
         again = map_server.Cache(self.settings["MAP_CACHE"], 10**9, 0)
-        self.assertEqual((again.total, list(again.sizes)), (self.server.maps.cache.total, ["tile_2912_5913"]))
+        self.assertEqual((again.total, sorted(again.sizes)), (self.server.maps.cache.total, sorted(self.server.maps.cache.sizes)))
 
-    def test_downloads_the_areas_of_a_block_together(self):
+    def test_serves_whole_areas(self):
         self.start()
-        relation = '<relation id="%d"><member type="way" ref="10" role="outer"/><member type="way" ref="99" role="outer"/><tag k="natural" v="water"/><tag k="type" v="multipolygon"/></relation>'
-        self.overpass.body = make_map().replace(b"</osm>", (relation % 21 + relation % 22).encode() + b"</osm>")
         self.tile()
-        for id in ["21", "22", "21"]:
-            status, data, _ = self.get("/area/%s.osm.gz" % id)
-            root = ElementTree.fromstring(gzip.decompress(data))
-            self.assertEqual((status, [relation.get("id") for relation in root.iter("relation")]), (200, [id]))
-        self.assertEqual(self.overpass.count, 2)
+        for name in ["", "area_20"]:
+            # Areas that made room for others get cut again
+            self.server.maps.cache.remove([name])
+            status, data, headers = self.get("/area/20.osm.gz")
+            self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (200, "*"))
+            self.assertEqual(self.ids(data), ["node1", "node2", "node4", "node5", "relation20", "way10", "way12"])
+
+    def test_picks_the_fewest_extracts(self):
+        features = [make_feature("", *extract) for extract in [("world", -180, -60, 180, 60), ("left", -180, -60, 0, 60), ("right", 0, -60, 180, 60), ("town", 10, 10, 20, 20)]]
+        extracts = geofabrik.Extracts(json.dumps({"features": features}))
+        names = lambda *box: sorted(extract.id for extract in extracts.find(box))
+        self.assertEqual([names(12, 12, 13, 13), names(12, -5, 13, 5), names(9, 9, 12, 12)], [["town"], ["left", "right"], ["right"]])
 
     def test_reads_settings_from_a_file(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -231,7 +406,10 @@ class MapServerTest(unittest.TestCase):
 
     def test_converts_the_tiles_around_a_place(self):
         self.start_converter()
-        self.assertEqual(self.finished(1), "0" * 9)
+        answer = json.loads(self.ask("/tiles/7-1/16/%d/%d/1.json" % (X + 1, Y + 1))[1])
+        self.assertEqual((answer["tiles"], answer["preparing"]["seconds"] > 0), ("0" * 9, True))
+        self.wait_for_regions()
+        self.assertEqual(json.loads(self.ask("/tiles/7-1/16/%d/%d/1.json" % (X + 1, Y + 1))[1]), {"tiles": "0" * 9})
         self.wait_for_tiles()
         self.assertEqual(self.finished(1), "1" * 9)
         status, data, _ = self.get("/tile/7-1/16/%d/%d.twm.gz" % (X + 1, Y + 1))
@@ -249,12 +427,14 @@ class MapServerTest(unittest.TestCase):
 
     def test_limits_the_tiles_of_a_visitor(self):
         self.start_converter(MAP_TILES_PER_HOUR=4)
+        self.tile()
         self.finished(1)
         self.wait_for_tiles()
         self.assertEqual(self.finished(1).count("1"), 4)
 
     def test_gives_up_on_tiles_that_crash_the_converter(self):
         self.start_converter("crash")
+        self.tile()
         self.finished()
         self.wait_for_tiles()
         self.assertEqual(self.finished(), "0")
@@ -262,16 +442,17 @@ class MapServerTest(unittest.TestCase):
 
     def test_old_tiles_stay_when_their_maps_did_not_change(self):
         self.start_converter()
+        self.tile()
         self.finished()
         self.wait_for_tiles()
-        cache = self.server.maps.cache
-        file = cache.folder / self.server.finished.name(X + 1, Y + 1) / map_server.FINISHED_FILE
-        for change, is_new in [(b"", False), (b'<node id="4" lat="1" lon="1"><tag k="a" v="b"/></node>', False), (b'<way id="11"><nd ref="1"/><nd ref="2"/></way>', True)]:
-            for path in cache.folder.glob("*/*"):
-                map_server.os.utime(path, (0, 0))
+        file = self.server.maps.cache.folder / self.server.finished.name(X + 1, Y + 1) / map_server.FINISHED_FILE
+        for change, is_new in [({}, False), ({"nodes": f'<node id="6" {place(X + 30, Y)}><tag k="a" v="b"/></node>'}, False), ({"ways": '<way id="11"><nd ref="1"/><nd ref="2"/></way>'}, True)]:
+            self.make_old()
+            self.geofabrik.body = make_extract(make_map(**change))
+            self.finished()
+            self.wait_for_regions()
             file.write_bytes(b"old")
-            map_server.os.utime(file, (0, 0))
-            self.overpass.body = make_map().replace(b"</osm>", change + b"</osm>")
+            os.utime(file, (0, 0))
             self.assertEqual(self.finished(), "1")
             self.wait_for_tiles()
             self.assertEqual(file.read_bytes() != b"old", is_new)
@@ -280,16 +461,10 @@ class MapServerTest(unittest.TestCase):
     def test_removes_tiles_of_other_versions(self):
         self.start_converter()
         cache = self.server.maps.cache
-        for name in ["done_6-1_1_1", "done_7-1_1_1", "tile_1_1"]:
+        for name in ["done_6-1_1_1", "done_7-1_1_1", "block_1_1"]:
             cache.write(name, {"x": b"x"})
         cache.keep_only("done_", "done_7-1_")
-        self.assertEqual(sorted(cache.sizes), ["done_7-1_1_1", "tile_1_1"])
-
-    def test_serves_whole_areas(self):
-        self.start()
-        status, data, headers = self.get("/area/20.osm.gz")
-        self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (200, "*"))
-        self.assertIsNotNone(ElementTree.fromstring(gzip.decompress(data)).find("relation"))
+        self.assertEqual(sorted(cache.sizes), ["block_1_1", "done_7-1_1_1"])
 
 
 if __name__ == "__main__":

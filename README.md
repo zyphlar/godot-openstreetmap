@@ -5,7 +5,7 @@ Rendering 3d scenes from openstreetmap data...
 
 ## Setup
 1. Copy `env.example` to `.env`. Git ignores `.env`, and it holds what differs between installations.
-2. Set `MAP_SERVER_URL` in it to the address of a map server. Start one on your own computer with `python3 server/map_server.py`, which is what `env.example` expects, or [install one](server/README.md) for everybody who plays your game.
+2. Set `MAP_SERVER_URL` in it to the address of a map server. [Start one](server/README.md) on your own computer, which is what `env.example` expects, or install one for everybody who plays your game.
 
 Exported apps contain the address that's in `.env` during the export, and nothing else from that file. The OpenStreetMap plugin does that, so keep it turned on in the project settings. An environment variable with the same name wins over the file.
 
