@@ -191,12 +191,26 @@ func drives_on_left(lon: float, lat: float) -> bool:
 			return true
 	return false
 
+# Stored maps stay compressed because browsers keep all of them in memory
+static func unpack(data: PackedByteArray) -> PackedByteArray:
+	if data.size() > 2 and data[0] == 0x1f and data[1] == 0x8b:
+		return data.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	return data
+
+static func read_file(file: String) -> PackedByteArray:
+	return unpack(FileAccess.get_file_as_bytes(file))
+
+static func open_map(file: String) -> XMLParser:
+	var parser = XMLParser.new()
+	var data = read_file(file)
+	if !data.is_empty():
+		parser.open_buffer(data)
+	return parser
+
 func is_valid(f):
 	if !FileAccess.file_exists(f):
 		return false
-	var parser = XMLParser.new()
-	if parser.open(f) != OK:
-		return false
+	var parser = open_map(f)
 	while parser.read() == 0:
 		var type = parser.get_node_type()
 		if type == XMLParser.NODE_ELEMENT:
@@ -235,7 +249,7 @@ func existing_neighbors(x: int, y: int) -> int:
 
 func has_bridges(file: String) -> bool:
 	if !bridge_files.has(file):
-		bridge_files[file] = FileAccess.get_file_as_string(file).contains('k="bridge"')
+		bridge_files[file] = read_file(file).get_string_from_ascii().contains('k="bridge"')
 	return bridge_files[file]
 
 # Only knows the maps that arrived in this session
@@ -276,8 +290,7 @@ func read_map(in_file: String, x: int, y: int) -> Dictionary:
 
 func parse_map(in_file: String, x: int, y: int) -> Dictionary:
 	var map = { file = in_file, x = x, y = y, nodes = { }, node_tags = { }, ways = { }, relations = [ ] }
-	var parser = XMLParser.new()
-	parser.open(in_file)
+	var parser = open_map(in_file)
 	var id = ""
 	var tags = { }
 	var refs = [ ]
@@ -416,8 +429,7 @@ func units_per_meter(y: int) -> float:
 func area_rings(id: String, x: int, y: int) -> Dictionary:
 	if !area_cache.has(id):
 		# Rivers span many tiles, and geographic coordinates serve all of them
-		var parser = XMLParser.new()
-		parser.open(area_file(id))
+		var parser = open_map(area_file(id))
 		var nodes = { }
 		var ways = { }
 		var refs = [ ]

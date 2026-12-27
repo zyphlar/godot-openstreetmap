@@ -17,7 +17,7 @@ var quiet_time = 0
 var renewed = [ ]
 # Tells which files that arrived in this session contain bridges
 var bridge_files = { }
-# Maps get unpacked outside the main thread
+# Maps get checked outside the main thread
 var save_task = -1
 var saved_request = null
 var save_result = { }
@@ -177,7 +177,7 @@ func finish_request(request, is_downloaded: bool, headers: PackedStringArray, pr
 const NEW = ".new"
 const NOT_A_MAP = "not a map"
 
-# Moves an unpacked map to its place, and browsers get it from memory because their storage fails when a file disappears while it saves
+# Moves a checked map to its place, and browsers get it from memory because their storage fails when a file disappears while it saves
 func put(answer: Dictionary):
 	if answer.has("data"):
 		write(answer.file, answer.data)
@@ -188,20 +188,22 @@ static func write(file: String, data: PackedByteArray) -> bool:
 	var output = FileAccess.open(file, FileAccess.WRITE)
 	return output != null and output.store_buffer(data)
 
-# Unpacks a finished download next to its file, and pages or incomplete answers that aren't map data stay invalid
+# Checks a finished download and stores it next to its file, and pages or incomplete answers that aren't map data stay invalid
 func save(file: String, answer: Dictionary):
-	var data = FileAccess.get_file_as_bytes("user://http_download")
-	if data.size() > 2 and data[0] == 0x1f and data[1] == 0x8b:
-		data = data.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	var packed = FileAccess.get_file_as_bytes("user://http_download")
+	var data = osm.unpack(packed)
 	var start = data.slice(0, 300).get_string_from_utf8()
 	var end = data.slice(max(0, data.size()-600)).get_string_from_utf8()
 	if !start.contains("<osm") or !end.contains("</osm>"):
 		return
-	var old_data = FileAccess.get_file_as_bytes(file) if FileAccess.file_exists(file) else PackedByteArray()
+	if packed.size() == data.size():
+		# Browsers unpack some answers on their own
+		packed = data.compress(FileAccess.COMPRESSION_GZIP)
+	var old_data = osm.read_file(file) if FileAccess.file_exists(file) else PackedByteArray()
 	answer.file = file
 	if OS.has_feature("web"):
-		answer.data = data
-	elif !write(file+NEW, data):
+		answer.data = packed
+	elif !write(file+NEW, packed):
 		return
 	answer.is_changed = data != old_data
 	answer.has_bridges = [ data, old_data ].any(func(bytes): return bytes.get_string_from_ascii().contains('k="bridge"'))
