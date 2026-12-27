@@ -18,7 +18,7 @@ func answer(content: Dictionary):
 
 # The server puts the maps in place first, and an answer with areas asks for more of them
 func convert_tile(job) -> Dictionary:
-	osm.forget_maps(job.new_files)
+	osm.forget_maps(job.new_files, job.is_changed)
 	var x = int(job.x)
 	var y = int(job.y)
 	var file = osm.map_file(x, y)

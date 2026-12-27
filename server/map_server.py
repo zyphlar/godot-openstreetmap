@@ -437,6 +437,8 @@ class Converter:
         self.process = None
         self.folder = None
         self.files = collections.OrderedDict()
+        # The latest content of all files, also of those that made room for others
+        self.digests = {}
         self.count = 0
 
     def start(self):
@@ -464,6 +466,7 @@ class Converter:
     def stop(self):
         process, self.process = self.process, None
         self.files.clear()
+        self.digests.clear()
         if process:
             process.kill()
             process.wait()
@@ -491,13 +494,15 @@ class Converter:
     def convert(self, x, y, files):
         """Returns the finished tile or None, and the areas that Godot needs besides the given files."""
         self.start()
-        new_files = []
+        new_files, is_changed = [], False
         for name, data in files.items():
             digest = hashlib.sha256(data).digest()
             if self.files.get(name) != digest:
                 (self.maps / name).write_bytes(data)
                 new_files.append("user://tiles3d/osm/" + name)
             self.files[name] = digest
+            is_changed = is_changed or self.digests.get(name, digest) != digest
+            self.digests[name] = digest
             self.files.move_to_end(name)
         while len(self.files) > max(MAX_CONVERTER_FILES, len(files)):
             name, _ = self.files.popitem(last=False)
@@ -506,7 +511,7 @@ class Converter:
         output = Path(self.folder.name) / "tile.twm"
         output.unlink(missing_ok=True)
         try:
-            self.process.stdin.write(json.dumps({"x": x, "y": y, "new_files": new_files, "output": str(output)}).encode() + b"\n")
+            self.process.stdin.write(json.dumps({"x": x, "y": y, "new_files": new_files, "is_changed": is_changed, "output": str(output)}).encode() + b"\n")
             self.process.stdin.flush()
             answer = self.read_answer()
         except OSError:
@@ -589,6 +594,7 @@ class FinishedTiles:
         self.orders[place] = ((-self.number, distance), visitor)
 
     def work(self, converter):
+        last = (0, 0)
         while self.is_open:
             with self.condition:
                 if not self.orders and not self.condition.wait_for(lambda: self.orders or not self.is_open, CONVERTER_IDLE):
@@ -596,7 +602,8 @@ class FinishedTiles:
                     continue
                 if not self.is_open:
                     break
-                place = min(self.orders, key=lambda place: self.orders[place][0])
+                # Tiles beside the last one are faster, because the converter remembers what they share
+                place = last = min(self.orders, key=lambda place: (self.orders[place][0], abs(place[0] - last[0]) + abs(place[1] - last[1])))
                 _, visitor = self.orders.pop(place)
                 self.running.add(place)
             try:

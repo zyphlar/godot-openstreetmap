@@ -407,9 +407,11 @@ func replace_map(renewed: Dictionary):
 	for tile in [ Vector2i.ZERO ]+(NEIGHBORS if renewed.has_bridges else [ ]):
 		DirAccess.remove_absolute(twm_file(int(place[2])+tile.x, int(place[3])+tile.y))
 
-# Call this after files changed on disk, and only while no job runs
-func forget_maps(files: Array):
+# Call this after files changed on disk, and only while no job runs. Files that came or went without a change keep the heights
+func forget_maps(files: Array, is_changed: bool = true):
 	recent_maps = recent_maps.filter(func(map): return !files.has(map.file))
+	if is_changed:
+		Elevation.forget_corners()
 	for file in files:
 		bridge_files.erase(file)
 		area_cache.erase(file.get_file().trim_prefix("area_").get_basename())
@@ -442,6 +444,7 @@ func clear_storage():
 	for name in stored_files():
 		DirAccess.remove_absolute(name)
 	recent_maps.clear()
+	Elevation.forget_corners()
 	bridge_files.clear()
 	area_cache.clear()
 	http.failed.clear()
@@ -568,7 +571,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale)
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)
-	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels)
+	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y))
 	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings)
 	for list in [ trees, rocks, post_boxes, fountains ]:
 		for i in range(list.size()-1, -1, -1):

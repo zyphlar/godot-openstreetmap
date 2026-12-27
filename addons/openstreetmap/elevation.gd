@@ -143,7 +143,7 @@ static func _box(way, nodes) -> Rect2:
 # Returns distances and heights along every way that leaves the ground in or near a tile, by way id
 # A tile only knows its neighbors, but high bridges reach farther. Tiles that share a corner get the same heights from the four maps around it, and each tile blends the heights of its corners
 # Pass a bit mask of the CELLS that every way was found in
-static func build_tile(ways: Dictionary, nodes: Dictionary, cells: Dictionary, size: float, scale: float, tunnel_ids: Dictionary) -> Dictionary:
+static func build_tile(ways: Dictionary, nodes: Dictionary, cells: Dictionary, size: float, scale: float, tunnel_ids: Dictionary, place: Vector2i) -> Dictionary:
 	var views = [ ]
 	for corner in CORNERS:
 		var mask = 0
@@ -154,7 +154,7 @@ static func build_tile(ways: Dictionary, nodes: Dictionary, cells: Dictionary, s
 		for id in ways:
 			if cells[id] & mask != 0:
 				own[id] = ways[id]
-		views.append(build(own, nodes, Rect2(size*Vector2(corner-Vector2i.ONE), 2.0*size*Vector2.ONE), scale, tunnel_ids))
+		views.append(_build_corner(place+corner, own, tunnel_ids, build.bind(own, nodes, Rect2(size*Vector2(corner-Vector2i.ONE), 2.0*size*Vector2.ONE), scale, tunnel_ids)))
 	var result = { }
 	for id in ways:
 		var profiles = views.map(func(view): return view.get(id))
@@ -163,6 +163,35 @@ static func build_tile(ways: Dictionary, nodes: Dictionary, cells: Dictionary, s
 			if Array(profile.heights).max() > 0.02 or Cuttings.is_cut(profile.heights):
 				result[id] = profile
 	return result
+
+# Four tiles share every corner, and jobs that need the same one wait for the first
+const MAX_RECENT_CORNERS = 40
+static var recent_corners = { }
+static var corner_lock = Mutex.new()
+
+# Call this after maps changed
+static func forget_corners():
+	corner_lock.lock()
+	recent_corners.clear()
+	corner_lock.unlock()
+
+static func _build_corner(place: Vector2i, ways: Dictionary, tunnel_ids: Dictionary, method: Callable) -> Dictionary:
+	var ids = ways.keys()
+	ids.sort()
+	# Tiles at the edge of the stored maps may know fewer ways
+	var key = [ place, hash(ids), hash(ids.map(func(id): return tunnel_ids.get(id))) ]
+	corner_lock.lock()
+	var entry = recent_corners.get(key, { lock = Mutex.new() })
+	recent_corners.erase(key)
+	recent_corners[key] = entry
+	if recent_corners.size() > MAX_RECENT_CORNERS:
+		recent_corners.erase(recent_corners.keys()[0])
+	corner_lock.unlock()
+	entry.lock.lock()
+	if !entry.has("profiles"):
+		entry.profiles = method.call()
+	entry.lock.unlock()
+	return entry.profiles
 
 # Every corner counts fully beside it and not at all on the opposite sides of the tile
 static func _blend(profiles: Array, way, nodes, size: float) -> Dictionary:
