@@ -55,6 +55,7 @@ static func artwork_faces(data) -> PackedVector3Array:
 				faces.append(Vector3(corner[0].x, corner[1], corner[0].y))
 	return faces
 
+# Walls end at the eave because roads on bridges may pass above low buildings
 static func wall_faces(buildings: Array) -> PackedVector3Array:
 	var faces = PackedVector3Array()
 	for b in buildings:
@@ -64,7 +65,7 @@ static func wall_faces(buildings: Array) -> PackedVector3Array:
 		for polygon in [ b.points ]+b.holes:
 			var p1 = polygon[-1]
 			for p2 in polygon:
-				var corners = [ Vector3(p1.x, 0, p1.y), Vector3(p1.x, 10, p1.y), Vector3(p2.x, 0, p2.y), Vector3(p2.x, 10, p2.y) ]
+				var corners = [ Vector3(p1.x, b.bottom, p1.y), Vector3(p1.x, b.eave, p1.y), Vector3(p2.x, b.bottom, p2.y), Vector3(p2.x, b.eave, p2.y) ]
 				for i in [ 0, 1, 2, 1, 3, 2 ]:
 					faces.append(corners[i])
 				p1 = p2
