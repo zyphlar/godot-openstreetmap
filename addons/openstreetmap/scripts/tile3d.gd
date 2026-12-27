@@ -85,7 +85,7 @@ func refresh():
 	var twm_file_name = osm.twm_file(x, y)
 	get_parent().queue_job({ tile = self, x = x, y = y, osm_x = osm_x, osm_y = osm_y, twm_file_name = twm_file_name, osm_file_name = osm.map_file(osm_x, osm_y), old_data = data })
 
-# Runs outside the main thread, and only one at a time because the converter remembers the last maps
+# Runs outside the main thread, and several of these may run at the same time
 static func run_job(job):
 	var is_complete = true
 	job.neighbors = osm.existing_neighbors(job.x, job.y)
@@ -161,7 +161,7 @@ static func read_twm(twm_file_name) -> Dictionary:
 	file.close()
 	return result
 
-# Draws one map object per frame, and starts with those that cars and people stand on
+# Draws one map object per frame, and starts with those that cars and people stand on. Loading screens get the whole tile at once
 func show_data(new_data, built_objects = { }):
 	data = new_data
 	set_state("Loading")
@@ -173,7 +173,7 @@ func show_data(new_data, built_objects = { }):
 			c.show_built(built_objects[c.scene_file_path])
 		else:
 			c.update_data(data)
-		if !(c is CollisionObject3D):
+		if !(c is CollisionObject3D) and !get_parent().is_loading:
 			await get_tree().process_frame
 			if !is_same(data, new_data) or !is_inside_tree():
 				return

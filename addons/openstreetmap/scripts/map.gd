@@ -15,6 +15,17 @@ const TRAFFIC = "res://addons/openstreetmap/traffic.tscn"
 @export var show_tile_states: bool = false
 
 # Roads may change their height in between, and everything that stands on them has to follow
+# Jumps to another place load all tiles around it at full speed, and games can hide and pause everything until that's done
+signal loading_started
+signal loading_finished
+var is_loading = false
+var loading_time = 0.0
+# Tiles wait this many seconds for their neighbors, and visible tiles for the hidden ones
+const NEIGHBOR_PATIENCE = 20.0
+const HIDDEN_PATIENCE = 12.0
+const MAX_JOBS = 3
+var max_jobs = count_jobs()
+
 signal redraw_started
 signal redraw_finished
 
@@ -37,6 +48,7 @@ var traffic = null
 func _ready():
 	if osm.traffic:
 		traffic = load(TRAFFIC).instantiate()
+		traffic.process_mode = PROCESS_MODE_PAUSABLE
 		add_child(traffic)
 	http.downloaded.connect(check_neighbors)
 	for d in [ "user://tiles3d", "user://tiles3d/osm", "user://tiles3d/twm" ]:
@@ -44,28 +56,35 @@ func _ready():
 			DirAccess.make_dir_absolute(d)
 	# Browsers without threads let every tile build its own meshes, one in each frame
 	if !OS.has_feature("nothreads"):
-		for o in map_objects:
-			var builder = o.instantiate()
-			if builder.has_method("build"):
-				builders.append(builder)
-			else:
-				builder.free()
+		builder_sets.append(make_builders())
+
+func make_builders() -> Array:
+	var builders = [ ]
+	for o in map_objects:
+		var builder = o.instantiate()
+		if builder.has_method("build"):
+			builders.append(builder)
+		else:
+			builder.free()
+	return builders
 
 func _exit_tree():
 	http.cancel()
 	jobs.clear()
 	http.downloaded.disconnect(check_neighbors)
-	if running_job != null:
-		running_job.is_canceled = true
-	osm.leftovers.append_array(builders)
-	builders = [ ]
+	for job in running_jobs:
+		job.is_canceled = true
+		osm.leftovers.append_array(job.builders)
+	for builders in builder_sets:
+		osm.leftovers.append_array(builders)
+	builder_sets = [ ]
 	osm.is_busy()
 
-# Tiles that wait for their data, and one of them loads at a time
+# Tiles that wait for their data, and several of them load at a time behind a loading screen
 var jobs = [ ]
-var running_job = null
-# One of each map object that can build its mesh outside the main thread, and they never enter the scene
-var builders = [ ]
+var running_jobs = [ ]
+# Every job borrows one of each map object that can build its mesh outside the main thread, and they never enter the scene
+var builder_sets = [ ]
 
 # Covers the visible tiles, and the hidden ones behind the closest borders
 func is_needed(tile) -> bool:
@@ -80,46 +99,109 @@ func is_ahead(tile_x: int, tile_y: int) -> bool:
 	return (tile_x == x+ahead.x*(size+1) and abs(tile_y-y) <= size) or (tile_y == y+ahead.y*(size+1) and abs(tile_x-x) <= size)
 
 func queue_job(job):
-	if !(jobs+[ running_job ]).any(func(other): return other != null and other.tile == job.tile and other.x == job.x and other.y == job.y):
+	if !(jobs+running_jobs).any(func(other): return other.tile == job.tile and other.x == job.x and other.y == job.y):
 		jobs.append(job)
 
-func _process(_delta):
+func _process(delta):
 	download_next()
-	if osm.is_busy():
-		return
-	if running_job != null:
-		var job = running_job
-		running_job = null
+	var finished = running_jobs.find_custom(func(job): return job.task == -1 or !osm.is_running(job.task))
+	if finished != -1:
+		var job = running_jobs.pop_at(finished)
+		builder_sets.append(job.builders)
 		job.tile.finish_job(job)
 	jobs = jobs.filter(func(job): return is_needed(job.tile) and job.tile.x == job.x and job.tile.y == job.y)
 	if jobs.is_empty():
 		work_quietly()
-	var next = jobs.find_custom(func(job): return is_in_view(job.x, job.y) and is_ready(job))
-	if next == -1:
-		next = jobs.find_custom(is_ready)
-	if next != -1:
-		running_job = jobs.pop_at(next)
-		running_job.builders = builders
-		running_job.is_canceled = false
-		# Tiles may be gone before their job ends, and their script stays
-		var run = Callable(running_job.tile.get_script(), "run_job").bind(running_job)
-		if OS.has_feature("nothreads"):
-			run.call()
-		else:
-			osm.start_job(run)
+	# Jobs of a scene that closed may still write the same files
+	if osm.is_busy() and osm.tasks.size() > running_jobs.size():
+		return
+	while running_jobs.size() < get_max_jobs():
+		var next = jobs.find_custom(func(job): return is_in_view(job.x, job.y) and is_ready(job))
+		if next == -1:
+			next = jobs.find_custom(is_ready)
+		if next == -1:
+			break
+		start_job(jobs.pop_at(next))
+	if is_loading:
+		loading_time += delta
+		if is_loaded():
+			is_loading = false
+			quiet_downloads.append_array(outdated_maps)
+			outdated_maps = [ ]
+			loading_finished.emit()
+
+func get_max_jobs() -> int:
+	return max_jobs if is_loading else 1
+
+# Godot counts at most two cores in browsers
+static func count_jobs() -> int:
+	if OS.has_feature("nothreads"):
+		return 1
+	var cores = OS.get_processor_count()
+	if OS.has_feature("web"):
+		cores = int(JavaScriptBridge.eval("navigator.hardwareConcurrency || 2", true))
+	return clampi(cores-1, 1, MAX_JOBS)
+
+func start_job(job):
+	job.builders = builder_sets.pop_back() if !builder_sets.is_empty() or OS.has_feature("nothreads") else make_builders()
+	if job.builders == null:
+		job.builders = [ ]
+	job.is_canceled = false
+	job.task = -1
+	running_jobs.append(job)
+	# Tiles may be gone before their job ends, and their script stays
+	var run = Callable(job.tile.get_script(), "run_job").bind(job)
+	if OS.has_feature("nothreads"):
+		run.call()
+	else:
+		job.task = osm.start_job(run, is_loading)
+
+# Starts over when the center jumps again
+func start_loading():
+	loading_time = 0.0
+	if !is_loading:
+		is_loading = true
+		loading_started.emit()
+
+# Hidden tiles get some extra time, and new places without stored maps may take too long for them
+func is_loaded() -> bool:
+	if count_missing_tiles() > 0:
+		visible_time = loading_time
+		return false
+	var is_done = jobs.is_empty() and running_jobs.is_empty() and unprepared_tiles.is_empty() and !is_expecting_maps()
+	return is_done or loading_time-visible_time > HIDDEN_PATIENCE
+
+# When the last visible tile arrived, in seconds of loading
+var visible_time = 0.0
+
+# Returns a number from 0 to 1 that counts maps and tiles
+func get_loading_progress() -> float:
+	var total = tiles_to_load()
+	var maps = (2*(size+rings_ahead)+1)*(2*(size+rings_ahead)+1)
+	var ready_tiles = tiles.filter(func(t): return is_needed(t) and !t.data.is_empty()).size()
+	return clamp(0.25*(maps-quiet_downloads.size())/maps+0.75*ready_tiles/total, 0.0, 1.0)
+
+func tiles_to_load() -> int:
+	return (2*size+1)*(2*size+1)+(2*(2*size+1) if build_ahead else 0)
 
 # Tiles that may have new neighbors, and maps that would be good to have
 var unchecked_tiles = [ ]
 var quiet_downloads = [ ]
+var outdated_maps = [ ]
+
+# Counts the maps that came in since the scene started
+var arrived_maps = 0
 
 func check_neighbors(_file = ""):
+	arrived_maps += 1
 	unchecked_tiles = tiles.duplicate()
 	if x != null:
 		plan_hidden_tiles()
 
 # Does one small thing in a frame while no tile is waiting, because file access takes long on phones
 func work_quietly():
-	if !http.renewed.is_empty():
+	# Running jobs may still read the old map
+	if !http.renewed.is_empty() and running_jobs.is_empty() and !is_loading:
 		replace_map(http.renewed.pop_front())
 	elif !unprepared_tiles.is_empty() and http.is_idle():
 		prepare_tile(unprepared_tiles.pop_front())
@@ -131,13 +213,26 @@ func work_quietly():
 
 # Also goes on while a tile gets converted, and looks at one file in a frame
 func download_next():
-	if quiet_downloads.is_empty() or !http.can_download_quietly() or osm.map_server == "":
-		return
-	var next = quiet_downloads.pop_front()
-	if !FileAccess.file_exists(next.file) or osm.is_outdated(next.file):
+	while !quiet_downloads.is_empty() and http.can_download_quietly():
+		look_for_map(quiet_downloads.pop_front())
+		if quiet_downloads.is_empty():
+			plan_hidden_tiles()
+		if !is_loading:
+			break
+
+func look_for_map(next):
+	if !FileAccess.file_exists(next.file):
 		http.download_quietly(next.url, next.file)
-	if quiet_downloads.is_empty():
-		plan_hidden_tiles()
+	elif osm.is_outdated(next.file):
+		if is_loading:
+			# Newer copies can wait until the game runs
+			outdated_maps.append(next)
+		else:
+			http.download_quietly(next.url, next.file)
+
+# False when nothing is missing, and also after a failure stops the quiet downloads
+func is_expecting_maps() -> bool:
+	return http.is_downloading_quietly() or (!quiet_downloads.is_empty() and http.can_download_quietly())
 
 func replace_map(renewed: Dictionary):
 	osm.replace_map(renewed)
@@ -190,6 +285,9 @@ func get_free_tile():
 # Looks for newer copies of the maps in view, and gets the rings around them ready for the next borders
 func plan_quiet_downloads():
 	quiet_downloads = [ ]
+	outdated_maps = [ ]
+	if osm.map_server == "":
+		return
 	for ring in range(size+rings_ahead+1):
 		for tile_x in range(x-ring, x+ring+1):
 			for tile_y in range(y-ring, y+ring+1):
@@ -201,8 +299,14 @@ func renew_areas(ids: Array):
 		if !quiet_downloads.any(func(other): return other.file == osm.area_file(id)):
 			quiet_downloads.append({ url = osm.area_url(id), file = osm.area_file(id) })
 
-# Tiles with bridges need their neighbors, and only the one in the center doesn't wait for them
+# Tiles with bridges need their neighbors, and only the one in the center doesn't wait for them while the game runs
 func is_ready(job) -> bool:
+	if is_loading and loading_time < NEIGHBOR_PATIENCE and is_expecting_maps():
+		# File access is slow, and only new maps change the answer
+		if job.get("checked_maps", -1) != arrived_maps:
+			job.checked_maps = arrived_maps
+			job.has_neighbors = osm.existing_neighbors(job.x, job.y) == ALL_NEIGHBORS
+		return job.has_neighbors
 	return http.is_idle() or (job.x == x and job.y == y) or !osm.is_near_bridges(job.x, job.y)
 
 func set_reference_position(p):
@@ -251,12 +355,15 @@ func set_center(p):
 				else:
 					tile.resume_loading()
 		needed_tiles.sort_custom(tile_order)
+		var is_jump = needed_tiles.size() == (2*size+1)*(2*size+1)
 		for t in needed_tiles:
 			get_free_tile().set_tile(t.x, t.y)
 		for t in tiles:
 			t.visible = is_in_view(t.x, t.y)
 		check_neighbors()
 		plan_quiet_downloads()
+		if is_jump:
+			start_loading()
 	for t in tiles:
 		t.set_center(p-Vector2(t.position.x, t.position.z))
 

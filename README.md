@@ -27,6 +27,8 @@ The game never downloads from OpenStreetMap itself. A map server does it once fo
 
 The map node also downloads the maps around the visible ones, and builds the hidden tiles behind the borders that the center moves to. `rings_ahead` and `build_ahead` on the map change that, and phones with little memory do better without `build_ahead`.
 
+A jump to another place loads everything around it at full speed, with up to three tiles at a time. The map emits `loading_started` and `loading_finished` around that, and the demos pause the game and hide the 3D view behind a loading screen in between. `get_loading_progress()` returns how far it is, from 0 to 1.
+
 Maps stay on the device. Those older than a day get downloaded again while their area is open, and the stored ones stay in use until then and without internet. Set `osm.max_map_age_hours` to change that, and 0 keeps them forever.
 
 ## Downloads on the web

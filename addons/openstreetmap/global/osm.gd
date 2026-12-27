@@ -90,7 +90,7 @@ const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 
 # The maps that were read last, because tiles also need the maps of their neighbors
 var recent_maps = [ ]
-const MAX_RECENT_MAPS = 10
+const MAX_RECENT_MAPS = 16
 # Remembers which map files contain bridges
 var bridge_files = { }
 const NEIGHBORS = [ Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1) ]
@@ -114,26 +114,36 @@ func _init():
 func _exit_tree():
 	finish_job()
 
-# The background job that converts a tile, and only one runs at a time because the converter remembers the last maps
-var task = -1
+# Background jobs that convert tiles
+var tasks = [ ]
+# Jobs share the maps that the converter remembers, and hold this while they look for one
+var map_lock = Mutex.new()
+var area_lock = Mutex.new()
 # Nodes that a job still uses after their scene closed
 var leftovers = [ ]
 
-func start_job(run: Callable):
-	task = WorkerThreadPool.add_task(run)
+# Returns an id for is_running, and urgent jobs may use every core that the engine gives them
+func start_job(run: Callable, is_urgent: bool = false) -> int:
+	tasks.append(WorkerThreadPool.add_task(run, is_urgent))
+	return tasks.back()
 
-# Scenes don't wait for their job when they close, so check this before starting the next one
+func is_running(task: int) -> bool:
+	is_busy()
+	return tasks.has(task)
+
+# Scenes don't wait for their jobs when they close, so check this before starting the first one
 func is_busy() -> bool:
-	if task != -1 and WorkerThreadPool.is_task_completed(task):
-		WorkerThreadPool.wait_for_task_completion(task)
-		task = -1
-	if task == -1:
+	for task in tasks.duplicate():
+		if WorkerThreadPool.is_task_completed(task):
+			WorkerThreadPool.wait_for_task_completion(task)
+			tasks.erase(task)
+	if tasks.is_empty():
 		for node in leftovers:
 			node.free()
 		leftovers.clear()
-	return task != -1
+	return !tasks.is_empty()
 
-# Call this before anything that a running job can't handle, such as deleting its files
+# Call this before anything that running jobs can't handle, such as deleting its files
 func finish_job():
 	while is_busy():
 		# Jobs that write text wait for the main thread, and this answers them
@@ -248,9 +258,12 @@ func existing_neighbors(x: int, y: int) -> int:
 	return mask
 
 func has_bridges(file: String) -> bool:
+	map_lock.lock()
 	if !bridge_files.has(file):
 		bridge_files[file] = read_file(file).get_string_from_ascii().contains('k="bridge"')
-	return bridge_files[file]
+	var result = bridge_files[file]
+	map_lock.unlock()
+	return result
 
 # Only knows the maps that arrived in this session
 func is_near_bridges(x: int, y: int) -> bool:
@@ -278,15 +291,19 @@ func bridge_neighbors(map: Dictionary) -> int:
 
 # Reads everything the converters need from an OSM file, with nodes in units from the corner of a tile
 func read_map(in_file: String, x: int, y: int) -> Dictionary:
-	for map in recent_maps:
-		if map.file == in_file and map.x == x and map.y == y:
-			recent_maps.erase(map)
-			recent_maps.push_front(map)
-			return map
-	recent_maps.push_front(parse_map(in_file, x, y))
+	map_lock.lock()
+	var index = recent_maps.find_custom(func(map): return map.file == in_file and map.x == x and map.y == y)
+	var entry = recent_maps.pop_at(index) if index != -1 else { file = in_file, x = x, y = y, lock = Mutex.new() }
+	recent_maps.push_front(entry)
 	if recent_maps.size() > MAX_RECENT_MAPS:
 		recent_maps.pop_back()
-	return recent_maps[0]
+	map_lock.unlock()
+	# Jobs that need the same map wait for the first one, and the others go on
+	entry.lock.lock()
+	if !entry.has("map"):
+		entry.map = parse_map(in_file, x, y)
+	entry.lock.unlock()
+	return entry.map
 
 func parse_map(in_file: String, x: int, y: int) -> Dictionary:
 	var map = { file = in_file, x = x, y = y, nodes = { }, node_tags = { }, ways = { }, relations = [ ] }
@@ -427,6 +444,7 @@ func units_per_meter(y: int) -> float:
 
 # Returns the outer and inner rings of a downloaded relation in units from the corner of a tile
 func area_rings(id: String, x: int, y: int) -> Dictionary:
+	area_lock.lock()
 	if !area_cache.has(id):
 		# Rivers span many tiles, and geographic coordinates serve all of them
 		var parser = open_map(area_file(id))
@@ -451,9 +469,11 @@ func area_rings(id: String, x: int, y: int) -> Dictionary:
 		area_cache[id] = { }
 		for role in members:
 			area_cache[id][role] = BuildingParts.assemble_rings(members[role]).map(func(ring): return ring.slice(1).map(func(ref): return nodes[ref]))
+	var area = area_cache[id]
+	area_lock.unlock()
 	var rings = { }
-	for role in area_cache[id]:
-		rings[role] = area_cache[id][role].map(func(ring): return PackedVector2Array(ring.map(func(p): return pos_in_tile(p[0], p[1], x, y))))
+	for role in area:
+		rings[role] = area[role].map(func(ring): return PackedVector2Array(ring.map(func(p): return pos_in_tile(p[0], p[1], x, y))))
 	return rings
 
 # Returns false when a download is missing and the tile should be converted again another time

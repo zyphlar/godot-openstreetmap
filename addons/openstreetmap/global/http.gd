@@ -26,6 +26,8 @@ signal downloaded(file)
 var wait_timer = Timer.new()
 
 func _ready():
+	# Maps also arrive while the game is paused
+	process_mode = PROCESS_MODE_ALWAYS
 	wait_timer.one_shot = true
 	wait_timer.timeout.connect(process_queue)
 	add_child(wait_timer)

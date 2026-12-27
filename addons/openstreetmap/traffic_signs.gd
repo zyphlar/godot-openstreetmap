@@ -53,6 +53,7 @@ const LETTERS = {
 
 # Many signs share a name, and all tiles share these triangles
 static var texts = { }
+static var text_lock = Mutex.new()
 
 var vertices : PackedVector3Array
 var normals : PackedVector3Array
@@ -223,7 +224,10 @@ func add_no_entry_sign(stack: int, is_american: bool):
 
 # Returns the triangles of a text and its width, centered on the origin
 static func get_text(text: String) -> Dictionary:
-	if !texts.has(text):
+	text_lock.lock()
+	var known = texts.get(text)
+	text_lock.unlock()
+	if known == null:
 		var text_mesh = TextMesh.new()
 		text_mesh.text = text
 		text_mesh.font_size = 32
@@ -241,8 +245,11 @@ static func get_text(text: String) -> Dictionary:
 			corner_normals.append(surface_array[Mesh.ARRAY_NORMAL][i])
 			left = min(left, corner.x)
 			right = max(right, corner.x)
-		texts[text] = { vertices = corners, normals = corner_normals, width = right-left }
-	return texts[text]
+		known = { vertices = corners, normals = corner_normals, width = right-left }
+		text_lock.lock()
+		texts[text] = known
+		text_lock.unlock()
+	return known
 
 # Shortens names the way American signs do, but keeps names like North Street from losing their only word
 static func abbreviate(street_name: String) -> String:
