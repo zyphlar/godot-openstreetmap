@@ -86,7 +86,11 @@ func _ready():
 	if is_phone():
 		start()
 
+# Phones start right away, and computers do after the first touch
+var is_started = false
+
 func start():
+	is_started = true
 	visible = true
 	scale_interface(get_window())
 	# The scene around the interface has to be ready first
@@ -108,7 +112,7 @@ func _physics_process(_delta):
 # The location form needs the space of the controls
 func set_enabled(is_enabled: bool):
 	release_all()
-	visible = is_enabled
+	visible = is_enabled and is_started
 
 func release_all():
 	touches.clear()
@@ -126,7 +130,7 @@ func _notification(what):
 func _input(event):
 	if event is InputEventScreenTouch:
 		if !visible:
-			if !owner.is_phone_layout:
+			if !is_started:
 				start()
 			return
 		if event.pressed and is_on_control(event.position):
