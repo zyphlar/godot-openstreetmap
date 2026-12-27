@@ -120,7 +120,7 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 	var boxes = { }
 	var uses = { }
 	for way in ways.values():
-		if (way.tags.has("highway") or way.tags.get("railway", "") in RAILWAYS) and way.refs.size() > 1 and !(way.tags.get("highway", "") in RoadNetwork.HIDDEN) and (way.tags.get("tunnel", "no") in [ "no", "" ] or tunnel_ids.has(way.id)) and way.tags.get("indoor", "no") != "yes":
+		if (way.tags.has("highway") or way.tags.get("railway", "") in RAILWAYS) and way.refs.size() > 1 and !(way.tags.get("highway", "") in RoadNetwork.HIDDEN) and (way.tags.get("tunnel", "no") in [ "no", "" ] or is_bridge(way.tags) or tunnel_ids.has(way.id)) and way.tags.get("indoor", "no") != "yes":
 			boxes[way.id] = _box(way, nodes)
 			for ref in way.refs:
 				uses[ref] = uses.get(ref, 0)+1
