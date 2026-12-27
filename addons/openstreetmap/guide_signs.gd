@@ -9,7 +9,9 @@ const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd"
 const DISTANCE = 30.0
 const MIN_SPACE = 60.0
 const CLEARANCE = 11.0
-const POST_DISTANCES = [ 0.8, 2.5, 4.5, 7.0 ]
+const POST_DISTANCES = [ 0.8, 2.5, 4.5, 7.0, 9.0, 11.0, 13.0, 15.0 ]
+# Posts on a bridge stand on the edge of a deck, which may be the one of an exit beside it
+const DECK_POST_DISTANCES = [ 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0 ]
 const MAX_PLACES = 3
 # Mappers write this for lanes that lead nowhere special
 const NO_PLACES = [ "", "none" ]
@@ -76,8 +78,8 @@ static func signs_at(ends: Array, node_tags: Dictionary, scale: float, is_free: 
 				var posts = [ ]
 				for side in [ -1.0, 1.0 ]:
 					var edge = edges.x if side < 0 else edges.y
-					for extra in POST_DISTANCES if height < scale else [ 0.5 ]:
-						if is_free.call(position+(edge+side*extra)*scale*Vector2(-direction.y, direction.x)):
+					for extra in POST_DISTANCES if height < scale else DECK_POST_DISTANCES:
+						if is_free.call(position+(edge+side*extra)*scale*Vector2(-direction.y, direction.x), height):
 							posts.append(edge+side*extra)
 							break
 				if posts.is_empty():

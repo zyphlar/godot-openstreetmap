@@ -1027,7 +1027,7 @@ static func _add_one_way_signs(network, ends, center, pieces, scale, drive_on_le
 # Every tile adds the signs for the splits inside of it, even when they stand in a neighbor
 static func _add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale):
 	var signs = [ ]
-	var is_free = func(position): return !_is_on_road(position, pieces, network.junctions)
+	var is_free = func(position, height): return !_is_on_road(position, pieces, network.junctions, height, 3.0*scale)
 	var is_open = func(position, height, own):
 		return !raised.any(func(piece):
 			if is_same(piece, own) or !piece.area.has_point(position):
@@ -1086,8 +1086,9 @@ static func _add_free_sign(network, kind, places, direction, road, pieces, scale
 			network.signs.append(result)
 			return
 
-static func _is_on_road(position, pieces, junctions) -> bool:
-	if junctions.any(func(junction): return Geometry2D.is_point_in_polygon(position, junction.outline)):
+# Pass a height to leave out the roads that run far above or below it
+static func _is_on_road(position, pieces, junctions, height = null, reach = 0.0) -> bool:
+	if junctions.any(func(junction): return (height == null or abs(junction.get("center_height", 0.0)-height) < reach) and Geometry2D.is_point_in_polygon(position, junction.outline)):
 		return true
 	for piece in pieces:
 		# Signs may stand on a sidewalk but not on a bike path
@@ -1108,7 +1109,7 @@ static func _is_on_road(position, pieces, junctions) -> bool:
 			var s = offset.dot(along)
 			if s > 0 and s < along.length_squared():
 				var across = offset.dot(_normal(along.normalized()))
-				if across > left and across < right:
+				if across > left and across < right and (height == null or abs(_height_near(piece, position)-height) < reach):
 					return true
 	return false
 

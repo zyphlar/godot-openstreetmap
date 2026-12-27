@@ -12,13 +12,6 @@ Assume that houses without a mapped roof have a gray pitched roof. Put this behi
 - Mapped roof shapes and colors still win.
 - The setting changes the finished tiles of the map server. Add it to `finished_format()` and raise `TWM_VERSION`.
 
-## Sign pole in an exit near Macadam Avenue in Portland
-The overhead sign for "405 North, 26 West, City Center" and "5 North to 84, Seattle" has a pole in the middle of the exit. The barricade beside the road also disappears there.
-
-- The split is probably the one on northbound I-5 at 45.49865,-122.67320, where way 30474373 begins (tile 10436/23446).
-- `signs_at` in `guide_signs.gd` is the first place to look. When no post position is free, it places both posts half a meter beside the road without another check. A longer gantry, a single post or a spot farther ahead of the split could solve it.
-- Check whether the barricade ends because of the junction shape or because two decks overlap (`_deck_overlap` in `road_network.gd`).
-
 ## Advance signs ahead of highway exits
 Exits and splits only have a sign about 30 meters ahead (`DISTANCE` in `guide_signs.gd`), which leaves no room to change lanes. Add advance signs like those in the MUTCD, chapter 2E. The section numbers and distances below come from the Texas edition of 2025, which follows the federal 11th edition.
 
