@@ -6,6 +6,8 @@ extends MeshInstance3D
 @export var text_material : Material
 @export var dark_text_material : Material
 
+const Text = preload("res://addons/openstreetmap/letters.gd")
+
 const POLE = Color(0.42, 0.44, 0.45)
 const HOUSING = Color(0.09, 0.09, 0.08)
 const SIGN_RED = Color(0.72, 0.06, 0.08)
@@ -50,10 +52,6 @@ const LETTERS = {
 	"W": [ 0, 0, 0.25, 1, 0.5, 0.3, 0.75, 1, 1, 0 ],
 	"Y": [ 0, 0, 0.5, 0.5, 1, 0, 0.5, 0.5, 0.5, 1 ],
 }
-
-# Many signs share a name, and all tiles share these triangles
-static var texts = { }
-static var text_lock = Mutex.new()
 
 var vertices : PackedVector3Array
 var normals : PackedVector3Array
@@ -223,34 +221,6 @@ func add_no_entry_sign(stack: int, is_american: bool):
 		add_words("ENTER", front+Vector3(0, -0.45*radius, 0.006), Vector2(0.065, 0.12), SIGN_WHITE)
 
 # Returns the triangles of a text and its width, centered on the origin
-static func get_text(text: String) -> Dictionary:
-	text_lock.lock()
-	var known = texts.get(text)
-	text_lock.unlock()
-	if known == null:
-		var text_mesh = TextMesh.new()
-		text_mesh.text = text
-		text_mesh.font_size = 32
-		text_mesh.pixel_size = 0.017
-		text_mesh.depth = 0.0
-		text_mesh.curve_step = 5.0
-		var surface_array = text_mesh.get_mesh_arrays()
-		var corners = PackedVector3Array()
-		var corner_normals = PackedVector3Array()
-		var left = 0.0
-		var right = 0.0
-		for i in surface_array[Mesh.ARRAY_INDEX]:
-			var corner = surface_array[Mesh.ARRAY_VERTEX][i]
-			corners.append(corner)
-			corner_normals.append(surface_array[Mesh.ARRAY_NORMAL][i])
-			left = min(left, corner.x)
-			right = max(right, corner.x)
-		known = { vertices = corners, normals = corner_normals, width = right-left }
-		text_lock.lock()
-		texts[text] = known
-		text_lock.unlock()
-	return known
-
 # Shortens names the way American signs do, but keeps names like North Street from losing their only word
 static func abbreviate(street_name: String) -> String:
 	var words = Array(street_name.split(" ", false))
@@ -273,7 +243,7 @@ func add_name_sign(text: Letters, name_sign, units_per_meter: float, is_american
 		if i == 0:
 			var height = NAME_HEIGHT+BLADE_HEIGHT*name_sign.names.size()
 			add_box(Vector3(0, 0.5*height, 0), Vector3(0.07, height, 0.07), POLE)
-		var letters = get_text(abbreviate(name_sign.names[i]) if is_american else name_sign.names[i])
+		var letters = Text.get_text(abbreviate(name_sign.names[i]) if is_american else name_sign.names[i])
 		var width = letters.width+0.4
 		var center = Vector3(0.5*width-0.1, NAME_HEIGHT+(i+0.5)*(BLADE_HEIGHT+0.03), 0)
 		add_box(center, Vector3(width, BLADE_HEIGHT, 0.08), NAME_GREEN if is_american else NAME_BLUE)
@@ -324,7 +294,7 @@ func get_guide_rows(panel, is_american: bool) -> Array:
 	rows = rows.filter(func(row): return !row.is_empty())
 	for row in rows:
 		for item in row:
-			item.letters = get_text(item.text)
+			item.letters = Text.get_text(item.text)
 			item.width = GUIDE_TEXT_SIZE*item.letters.width+(0.4 if item.shield != "" else 0.0)
 	return rows
 
@@ -359,7 +329,7 @@ func add_guide_sign(text: Letters, dark_text: Letters, guide, is_american: bool)
 		var middle = Vector3(panel.center, GUIDE_HEIGHT+0.5*panel.size.y, 0)
 		add_guide_plate(middle, panel.size, color)
 		if panel.exit != "":
-			var exit_letters = get_text(("EXIT " if is_american else "")+panel.exit)
+			var exit_letters = Text.get_text(("EXIT " if is_american else "")+panel.exit)
 			var size = Vector2(GUIDE_TEXT_SIZE*exit_letters.width+0.4, ROW_HEIGHT+0.15)
 			var side = sign(panel.arrows[0]) if panel.arrows[0] != PI else 1.0
 			var place = middle+Vector3(side*0.5*(panel.size.x-size.x), 0.5*(panel.size.y+size.y), 0)

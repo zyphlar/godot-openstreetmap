@@ -146,7 +146,7 @@ func is_busy() -> bool:
 # Call this before anything that running jobs can't handle, such as deleting its files
 func finish_job():
 	while is_busy():
-		# Jobs that write text wait for the main thread, and this answers them
+		# Jobs that create meshes may wait for the main thread, and this answers them
 		RenderingServer.force_sync()
 		OS.delay_msec(1)
 
