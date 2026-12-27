@@ -10,6 +10,8 @@ const HEADERS = [ "User-Agent: godot-openstreetmap" ]
 const FIRST_WAIT = 4.0
 const MAX_WAIT = 60.0
 var resume_time = 0
+# The region that the map server gets ready for these downloads, with the end_time that it expects, or the problem that it has
+var preparation = { }
 # Quiet downloads fetch maps before anyone needs them, and stop for a while after one fails
 const QUIET_PAUSE = 600.0
 var quiet_time = 0
@@ -45,7 +47,36 @@ func _ready():
 
 # Interfaces can tell people that the download continues later
 func is_waiting() -> bool:
-	return !queue.is_empty() and Time.get_ticks_msec() < resume_time
+	return !queue.is_empty() and Time.get_ticks_msec() < get_resume_time()
+
+# Requests for a region that isn't ready wait on their own, and the others go on
+func get_resume_time() -> int:
+	return max(resume_time, queue.map(func(request): return request.resume_time).min())
+
+func is_preparing() -> bool:
+	return preparation.has("end_time")
+
+# Pass what the map server answers about a region, or null when it's ready
+func set_preparation(details):
+	preparation = { }
+	if details is Dictionary and details.has("seconds"):
+		preparation = { region = str(details.get("region", "this region")), end_time = Time.get_ticks_msec()+int(1000*float(details.seconds)) }
+	elif details is Dictionary and details.has("problem"):
+		preparation = { problem = str(details.problem) }
+
+# Interfaces show this while the center of the map is missing
+func get_preparation_text() -> String:
+	if preparation.has("problem"):
+		return preparation.problem
+	if !is_preparing():
+		return ""
+	var seconds = 0.001*(preparation.end_time-Time.get_ticks_msec())
+	var time = "almost ready"
+	if seconds > 90:
+		time = "about %d minutes left" % ceili(seconds/60)
+	elif seconds > 5:
+		time = "about %d seconds left" % (5*ceili(seconds/5))
+	return "Preparing the map of %s, %s" % [ preparation.region, time ]
 
 # True when nothing arrives soon that anyone waits for
 func is_idle() -> bool:
@@ -75,9 +106,11 @@ func _exit_tree():
 
 func process_queue():
 	if is_waiting():
-		wait_timer.start(0.001*(resume_time-Time.get_ticks_msec())+0.05)
+		wait_timer.start(0.001*(get_resume_time()-Time.get_ticks_msec())+0.05)
 	elif !downloading and save_task == -1:
-		while !queue.is_empty():
+		while !queue.is_empty() and !is_waiting():
+			var next = queue.find_custom(func(request): return request.resume_time <= Time.get_ticks_msec())
+			queue.push_front(queue.pop_at(next))
 			var request = queue.front()
 			set_download_file("user://http_download")
 			# Browsers set their own name
@@ -106,7 +139,7 @@ func add_request(url: String, file: String, actions: Array, is_optional: bool, i
 			e.is_quiet = e.is_quiet and is_quiet
 			found = true
 	if !found:
-		queue.append({ url = url, file = file, is_optional = is_optional, is_quiet = is_quiet, tries = 0, actions = actions })
+		queue.append({ url = url, file = file, is_optional = is_optional, is_quiet = is_quiet, tries = 0, resume_time = 0, actions = actions })
 	process_queue()
 
 # Calls the method with the JSON of the answer or null, and a newer question replaces an older one
@@ -144,7 +177,12 @@ func _on_HTTPRequest_completed(result, response_code, headers, body):
 	if queue.is_empty():
 		return
 	var request = queue.front()
-	if result == RESULT_SUCCESS and response_code == 200:
+	var details = get_details(headers, body) if result == RESULT_SUCCESS and response_code == 503 else null
+	if !request.is_quiet:
+		set_preparation(details)
+	if details != null:
+		wait_for_region(request, details, get_wait(headers, 1))
+	elif result == RESULT_SUCCESS and response_code == 200:
 		saved_request = request
 		save_result = { is_valid = false }
 		if OS.has_feature("nothreads"):
@@ -154,6 +192,26 @@ func _on_HTTPRequest_completed(result, response_code, headers, body):
 			save_task = WorkerThreadPool.add_task(save.bind(request.file, save_result))
 	else:
 		finish_request(request, false, headers, NOT_A_MAP if response_code == 404 else "result "+str(result)+", HTTP status "+str(response_code))
+
+# Returns what the map server tells about a region that isn't ready, or null
+func get_details(headers: PackedStringArray, body: PackedByteArray):
+	# Browsers leave out the space between name and value
+	var is_json = Array(headers).any(func(header): return header.to_lower().replace(" ", "").begins_with("content-type:application/json"))
+	var details = JSON.parse_string(get_answer_text(body)) if is_json else null
+	return details if details is Dictionary else null
+
+# Downloads go to a file, and so do the answers about them
+func get_answer_text(body: PackedByteArray) -> String:
+	return (body if !body.is_empty() else FileAccess.get_file_as_bytes("user://http_download")).get_string_from_utf8()
+
+# These tries don't count, because the region gets ready while the game asks
+func wait_for_region(request, details: Dictionary, wait: float):
+	if request.is_quiet:
+		quiet_time = Time.get_ticks_msec()+int(1000*max(wait, float(details.get("seconds", QUIET_PAUSE))))
+		queue.erase(request)
+	else:
+		request.resume_time = Time.get_ticks_msec()+int(1000*wait)
+	process_queue()
 
 # Files that a tile may be reading right now only get replaced by the map node
 func finish_save():

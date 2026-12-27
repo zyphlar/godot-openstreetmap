@@ -27,6 +27,9 @@ func show_loading(is_open: bool):
 	place_buttons()
 
 func get_loading_text() -> String:
+	var preparation = http.get_preparation_text()
+	if preparation != "" and map != null and map.is_center_missing():
+		return preparation
 	if $LoadingScreen.visible and osm.map_server != "" and !http.is_waiting():
 		return "Loading map" if map.is_loading else "Almost ready"
 	# Tiles in the distance load without a message

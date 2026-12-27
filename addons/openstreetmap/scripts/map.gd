@@ -122,6 +122,8 @@ func receive_answer(answer, place: Vector2i, rings: int):
 	is_asking = false
 	var width = 2*rings+1
 	var states = str(answer.get("tiles", "")) if answer is Dictionary else ""
+	if answer is Dictionary:
+		http.set_preparation(answer.get("preparing"))
 	for i in range(min(states.length(), width*width)):
 		var tile = place+Vector2i(i%width-rings, i/width-rings)
 		if states[i] == "1" and !finished_places.has(tile):
@@ -162,7 +164,9 @@ func _process(delta):
 			break
 		start_job(jobs.pop_at(next))
 	if is_loading:
-		loading_time += delta
+		# The patience for neighbors starts when the server has a map at all
+		if !http.is_preparing():
+			loading_time += delta
 		if loading_time > next_question and tiles.any(func(t): return is_needed(t) and t.data.is_empty() and !is_finished(Vector2i(t.x, t.y))):
 			repeat_question()
 		if is_loaded():
