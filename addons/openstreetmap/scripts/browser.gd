@@ -31,12 +31,39 @@ const SKIP_UNUSED_SHADERS = """(() => {
 	};
 })()"""
 
+# Browsers can't show a picture that is larger than their biggest texture, and protected ones only allow 2048 pixels while they claim a doubled pixel density
+# Godot multiplies the size of the window by the density, and this lowers it as far as needed. Returns the size of the biggest texture
+const LIMIT_PICTURE = """(() => {
+	if (window.biggestTexture) return window.biggestTexture;
+	const gl = document.createElement('canvas').getContext('webgl2');
+	if (!gl) return 0;
+	const limit = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
+	const extension = gl.getExtension('WEBGL_lose_context');
+	if (extension) extension.loseContext();
+	let owner = window;
+	while (owner && !Object.getOwnPropertyDescriptor(owner, 'devicePixelRatio')) owner = Object.getPrototypeOf(owner);
+	const density = owner && Object.getOwnPropertyDescriptor(owner, 'devicePixelRatio').get;
+	if (!density || !(limit > 0)) return 0;
+	Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => Math.min(density.call(window) || 1, limit/Math.max(window.innerWidth, window.innerHeight, 1)) });
+	window.biggestTexture = limit;
+	return limit;
+})()"""
+
 static var is_protected = null
 
 # Call this before anything gets drawn
 static func skip_unused_shaders():
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval(SKIP_UNUSED_SHADERS, true)
+
+# Call this at the start and pass the main window, or pages stay black in browsers with small limits
+static func limit_picture(window: Window):
+	if !OS.has_feature("web"):
+		return
+	var limit = int(JavaScriptBridge.eval(LIMIT_PICTURE, true))
+	if limit > 0 and limit < 4096:
+		RenderingServer.directional_shadow_atlas_set_size(limit, true)
+		window.positional_shadow_atlas_size = min(window.positional_shadow_atlas_size, limit)
 
 static func hides_graphics() -> bool:
 	if is_protected == null:

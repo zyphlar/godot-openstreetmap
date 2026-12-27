@@ -113,6 +113,9 @@ const LEFT_DRIVING_REGIONS = [
 func _init():
 	Browser.skip_unused_shaders()
 
+func _enter_tree():
+	Browser.limit_picture(get_window())
+
 func _exit_tree():
 	finish_job()
 
