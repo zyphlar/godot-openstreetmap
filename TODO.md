@@ -43,13 +43,6 @@ All bridges have the same deck, railings and piers. Read `bridge:structure` and 
 - Godot has separate feature tags for phones, `web_android` and `web_ios`, that can replace `web` in the setting.
 - Tablets often claim to be desktop computers, and fingerprinting protection can hide the real system. Test both.
 
-## Walkways above parking garages
-A complex walkway above a parking garage juts into the road.
-
-- The garage is way 241719008 (`building=yes`, two levels). Around it are footways, steps, gardens and walls with `layer=1`, and others with `layer=-1`.
-- The steps 1206016180 and 1206016181 and the tunnel 1206016184 are closest to the intersection. The footway bridge 241719009 is about 90 meters away.
-- Check whether the paths rise on ramps that reach into the street. They should start at the height of the garage roof, and steps should climb the whole way within their own length.
-
 ## Pedestrian signals
 Crossings with `crossing=traffic_signals` have no signals for people on foot. Draw small ones on the sidewalk at both ends, and let them change together with the lights for the cars.
 

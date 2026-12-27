@@ -230,11 +230,14 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 				grounded[index] = 0.0
 	var road_heights = _solve(roads, crossings, roads, null, grounded)
 	var paths = _make_graph(ways, boxes, uses, nodes, scale, bridges+tunnels, true)
-	# Paths that touch a raised road meet it at its height
+	# Paths meet every road at its height, and a ramp that is too long has to end at the street
+	var street_refs = _find_street_refs(ways, boxes)
 	var fixed = { }
 	for ref in paths.ids:
 		if roads.ids.has(ref) and road_heights[roads.ids[ref]] > 0.02:
 			fixed[paths.ids[ref]] = road_heights[roads.ids[ref]]
+		elif street_refs.has(ref):
+			fixed[paths.ids[ref]] = 0.0
 	var path_heights = _solve(paths, crossings, roads, road_heights, fixed)
 	# Paths that touch a street on its way down go along, and all others stay on top
 	var road_depths = _find_depths(roads, _tunnel_depths(roads, tunnel_ids))
@@ -254,6 +257,21 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 				heights.append(_ease(all[index])-(0.0 if depths.is_empty() else _ease(depths[index])))
 			if Array(heights).max() > 0.02 or Cuttings.is_cut(heights):
 				result[id] = { distances = samples.distances, heights = heights, is_bridge = samples.is_bridge }
+	return result
+
+# Lists the nodes of roads on the ground, except where a bridge for people passes above them
+static func _find_street_refs(ways, boxes) -> Dictionary:
+	var result = { }
+	for id in boxes:
+		var tags = ways[id].tags
+		if tags.has("highway") and !_is_path(ways[id]) and !is_bridge(tags) and !is_road_tunnel(tags):
+			for ref in ways[id].refs:
+				result[ref] = true
+	for id in boxes:
+		var way = ways[id]
+		if is_bridge(way.tags):
+			for ref in way.refs.slice(1, -1) if _is_path(way) else way.refs:
+				result.erase(ref)
 	return result
 
 static func _tunnel_depths(roads, tunnel_ids: Dictionary) -> Dictionary:
@@ -577,7 +595,7 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 		heights = _spread(graph, targets, fixed)
 		if !graph.for_paths:
 			_fill_dips(graph, heights)
-			_come_down(graph, heights, needs, fixed)
+		_come_down(graph, heights, needs, fixed)
 		var length = PATH_SMOOTH_LENGTH if graph.for_paths else SMOOTH_LENGTH
 		heights = _smooth(graph, _smooth(graph, heights, fixed, length), fixed, length)
 	if !graph.for_paths:
@@ -641,7 +659,7 @@ static func _spread(graph, targets: Dictionary, fixed: Dictionary, steepest = 0.
 		queue = next.keys()
 	return heights
 
-# Lowers the roads on the way to a tunnel, except where they cross something
+# Lowers the roads on the way to a tunnel and the paths on the way to a street, except where they cross something
 static func _come_down(graph, heights: PackedFloat32Array, needs: Array, fixed: Dictionary):
 	var limits = { }
 	for index in fixed:
@@ -662,7 +680,7 @@ static func _come_down(graph, heights: PackedFloat32Array, needs: Array, fixed: 
 		queue = next.keys()
 	var targets = { }
 	for need in needs:
-		targets[need.index] = max(targets.get(need.index, 0.0), need.height)
+		targets[need.index] = max(targets.get(need.index, 0.0), need.height+(need.extra if graph.for_paths else 0.0))
 	var lowest = _spread(graph, targets, fixed, TUNNEL_SLOPE)
 	for index in limits:
 		heights[index] = max(min(heights[index], limits[index]), lowest[index])
