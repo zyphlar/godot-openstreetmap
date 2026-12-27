@@ -84,9 +84,12 @@ static func check_for_update():
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});", true)
 
+static func get_host() -> String:
+	return str(JavaScriptBridge.eval("location.hostname", true))
+
 # Returns the part of the address that browsers use for settings of a whole site, such as example.com
 static func get_site_domain() -> String:
-	var labels = str(JavaScriptBridge.eval("location.hostname", true)).split(".")
+	var labels = get_host().split(".")
 	if labels[-1].is_valid_int() or labels.size() < 3:
 		return ".".join(labels)
 	var count = 3 if labels[-1].length() == 2 and labels[-2].length() <= 3 else 2

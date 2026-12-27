@@ -6,7 +6,14 @@ const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
 
 # Firefox and browsers based on it read this setting, with the domain of the page filled in
 const PROTECTION_SETTING = '[{"firstPartyDomain":"%s","overrides":"-WebGLRenderCapability,-CanvasRandomization,-CanvasImageExtractionPrompt,-CanvasExtractionBeforeUserInputIsBlocked"}]'
-const PROTECTION_HELP = """Firefox, IronFox and similar browsers
+# LibreWolf ignores the setting for other browsers, and the address of the page is filled in here
+const PROTECTION_HELP = """LibreWolf
+1. Open about:config in a new tab and search for
+    privacy.resistFingerprinting.exemptedDomains
+2. Add %s there, after a comma if it has a value already.
+3. Close this page and open it again.
+
+Firefox, IronFox and similar browsers
 1. Open about:config in a new tab and search for
     privacy.fingerprintingProtection.granularOverrides
 2. Copy the setting below, paste it there and save it.
@@ -134,7 +141,7 @@ func show_help(is_open: bool):
 	show_downloads(false)
 	box.get_node("Locations").visible = !is_open
 	box.get_node("Buttons").visible = !is_open
-	box.get_node("Protection/Text").text = PROTECTION_HELP if is_open else notice
+	box.get_node("Protection/Text").text = PROTECTION_HELP % Browser.get_host() if is_open else notice
 	box.get_node("Protection/Help").visible = !is_open
 	box.get_node("Protection/Copy").visible = is_open
 	box.get_node("Protection/Back").visible = is_open

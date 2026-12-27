@@ -101,7 +101,7 @@ text = "How to turn it off"
 visible = false
 layout_mode = 2
 mouse_filter = 1
-text = "Copy setting"
+text = "Copy setting for Firefox and IronFox"
 
 [node name="Back" type="Button" parent="Center/VBoxContainer/Protection"]
 visible = false
