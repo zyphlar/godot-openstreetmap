@@ -1,12 +1,13 @@
 extends RefCounted
 
-# Works out how high roads run on bridges and on the ramps that lead up to them, in meters above the ground
+# Works out how high roads run on bridges and how deep in tunnels, with the ramps that lead there, in meters above the ground
 # Mapped layers only tell which road is on top, and a smooth ride matters more than the exact height
 
 const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 const Areas = preload("res://addons/openstreetmap/areas.gd")
+const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 
 # These are in meters, and clearance is the free space below a bridge
 const CLEARANCE = 5.0
@@ -39,12 +40,16 @@ const FLAT = 0.15
 # How far a bridge may change the height of the roads around it
 const APPROACH = 450.0
 const PASSES = 3
-# Streets go over road tunnels, and longer tunnels stay hidden because they would raise half a city. Neighboring tiles only agree below the size of a tile
+# Longer road tunnels stay hidden, because streets above them would raise half a city. Neighboring tiles only agree below the size of a tile
 const MAX_TUNNEL = 420.0
 # Bridges count as stacked when the middle of one lies this far inside the other
 const MIN_STACKED = 1.0
 # Roads that come down to a tunnel may be this steep
 const TUNNEL_SLOPE = 0.1
+# Large roads run through a hill or below a lid and stay on the ground, and all other streets dip below it
+const LEVEL_TUNNELS = [ "motorway", "trunk" ]
+const DIP_SLOPE = 0.09
+const DIP_SMOOTH_LENGTH = 10.0
 const MAX_ROUNDS = 80
 # Stairs climb this much faster than paths
 const STAIRS = 10.0
@@ -57,10 +62,16 @@ static func is_bridge(tags: Dictionary) -> bool:
 static func is_road_tunnel(tags: Dictionary) -> bool:
 	return tags.get("highway", "") != "" and !(tags.highway in RoadNetwork.HIDDEN+RoadNetwork.PATHS+[ "service" ]) and tags.get("tunnel", "no") == "yes" and tags.get("indoor", "no") != "yes" and tags.get("area", "no") != "yes"
 
-# Returns the ids of all road tunnels that are short enough to draw
+# Returns how deep every road tunnel runs that is short enough to draw, by way id, and zero for those on the ground
 static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float) -> Dictionary:
 	var waiting = ways.values().filter(func(way): return is_road_tunnel(way.tags) and way.refs.size() > 1)
 	var result = { }
+	# Streets that go from a tunnel straight onto a bridge have no room for a ramp
+	var bridge_ends = { }
+	for way in ways.values():
+		if is_bridge(way.tags) and !_is_path(way) and way.refs.size() > 1:
+			bridge_ends[way.refs[0]] = true
+			bridge_ends[way.refs[-1]] = true
 	while !waiting.is_empty():
 		var chain = [ waiting.pop_back() ]
 		var next = 0
@@ -72,8 +83,25 @@ static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float) -> 
 				chain.append(way)
 		var box = chain.reduce(func(sum, way): return sum.merge(_box(way, nodes)), _box(chain[0], nodes))
 		if box.size.length() < MAX_TUNNEL*scale:
+			var depth = 0.0 if chain.any(func(way): return way.tags.highway.trim_suffix("_link") in LEVEL_TUNNELS or way.refs.any(func(ref): return bridge_ends.has(ref))) else _depth_of(chain)
 			for way in chain:
-				result[way.id] = true
+				result[way.id] = depth
+	return result
+
+# Tunnels only have a single depth, which fits their highest vehicles
+static func _depth_of(chain: Array) -> float:
+	var clearance = 0.0
+	for way in chain:
+		clearance = max(clearance, _mapped_clearance(way.tags))
+	return (clearance if clearance > 0 else CLEARANCE)+Cuttings.SLAB
+
+# Returns zero for roads without a height limit
+static func _mapped_clearance(tags) -> float:
+	var result = 0.0
+	for key in [ "maxheight", "maxheight:physical" ]:
+		var mapped = Heights.parse_length(tags.get(key, ""))
+		if mapped > 0:
+			result = min(mapped+0.2, 1.5*CLEARANCE)
 	return result
 
 static func _layer(tags) -> int:
@@ -129,7 +157,7 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 		if Areas.is_creek(way):
 			creeks[way.id] = _box(way, nodes)
 	var crossings = _find_crossings(bridges, ways, boxes, creeks, nodes)
-	crossings.append_array(_find_overlaps(tunnels, bridges, ways, boxes, nodes, scale))
+	crossings.append_array(_find_overlaps(tunnels.filter(func(way): return tunnel_ids[way.id] == 0), bridges, ways, boxes, nodes, scale))
 	var roads = _make_graph(ways, boxes, uses, nodes, scale, bridges.filter(func(way): return !_is_path(way))+tunnels, false)
 	var meetings = _find_meetings(roads, ways, scale)
 	_link_merging_roads(roads, meetings, scale)
@@ -149,17 +177,39 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 		if roads.ids.has(ref) and road_heights[roads.ids[ref]] > 0.02:
 			fixed[paths.ids[ref]] = road_heights[roads.ids[ref]]
 	var path_heights = _solve(paths, crossings, roads, road_heights, fixed)
+	# Paths that touch a street on its way down go along, and all others stay on top
+	var road_depths = _find_depths(roads, _tunnel_depths(roads, tunnel_ids))
+	var path_targets = { }
+	for ref in paths.ids:
+		if !road_depths.is_empty() and roads.ids.has(ref) and road_depths[roads.ids[ref]] > 0.02:
+			path_targets[paths.ids[ref]] = road_depths[roads.ids[ref]]
+	var path_depths = _find_depths(paths, path_targets)
 	var result = { }
 	for graph in [ roads, paths ]:
 		var all = road_heights if is_same(graph, roads) else path_heights
+		var depths = road_depths if is_same(graph, roads) else path_depths
 		for id in graph.samples:
 			var samples = graph.samples[id]
 			var heights = PackedFloat32Array()
 			for index in samples.indexes:
-				heights.append(_ease(all[index]))
-			if Array(heights).max() > 0.02:
+				heights.append(_ease(all[index])-(0.0 if depths.is_empty() else _ease(depths[index])))
+			if Array(heights).max() > 0.02 or Cuttings.is_cut(heights):
 				result[id] = { distances = samples.distances, heights = heights, is_bridge = samples.is_bridge }
 	return result
+
+static func _tunnel_depths(roads, tunnel_ids: Dictionary) -> Dictionary:
+	var result = { }
+	for id in tunnel_ids:
+		if tunnel_ids[id] > 0 and roads.samples.has(id):
+			for index in roads.samples[id].indexes:
+				result[index] = max(result.get(index, 0.0), tunnel_ids[id]+FLAT+0.5*FOOT)
+	return result
+
+# Lets the streets around the given nodes come up to the ground, and returns an empty list when nothing lies below it
+static func _find_depths(graph, targets: Dictionary) -> PackedFloat32Array:
+	if targets.is_empty():
+		return PackedFloat32Array()
+	return _smooth(graph, _spread(graph, targets, { }, DIP_SLOPE), targets, PATH_SMOOTH_LENGTH if graph.for_paths else DIP_SMOOTH_LENGTH, PackedFloat32Array())
 
 static func _ease(height: float) -> float:
 	height = max(height-FLAT, 0.0)
@@ -309,10 +359,9 @@ static func _find_crossings(bridges, ways, roads, creeks, nodes) -> Array:
 			if id == bridge.id or !boxes[id].intersects(boxes[bridge.id], true) or _layer(other.tags) >= layer:
 				continue
 			var clearance = CREEK_CLEARANCE if creeks.has(id) else PATH_CLEARANCE if _is_path(other) else CLEARANCE
-			for key in [ "maxheight", "maxheight:physical" ]:
-				var mapped = Heights.parse_length(other.tags.get(key, ""))
-				if mapped > 0:
-					clearance = min(mapped+0.2, 1.5*CLEARANCE)
+			var mapped = _mapped_clearance(other.tags)
+			if mapped > 0:
+				clearance = mapped
 			var distance = 0.0
 			for i in range(bridge.refs.size()-1):
 				var a = nodes[bridge.refs[i]]

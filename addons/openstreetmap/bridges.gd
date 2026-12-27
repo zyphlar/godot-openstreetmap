@@ -1,9 +1,10 @@
 extends MeshInstance3D
 
-# Draws the decks, walls, railings and piers below raised roads and the tubes of tunnels, and also builds their collision faces
+# Draws the decks, walls, railings and piers below raised roads, and the walls and roofs of tunnels and streets below the ground. Also builds their collision faces
 
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
+const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 
 @export var material : Material
 
@@ -35,6 +36,8 @@ func build(data) -> Mesh:
 		add_deck(surface, deck, network.scale)
 	for pier in network.piers:
 		add_pier(surface, pier, network.scale)
+	for wall in network.cutting_walls:
+		_add_cutting_wall(surface, wall, network.scale)
 	add_passages(surface, network)
 	var result = surface.commit()
 	if result != null and result.get_surface_count() > 0:
@@ -61,7 +64,7 @@ static func all_decks(network) -> Array:
 						for edge in [ ring, ring+1 ]:
 							points.append(junction.center.lerp(corner[0].points[corner[1]], float(edge)/rings))
 							heights.append(corner[0].heights[edge][corner[1]])
-					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_grounded = junction.is_grounded, ends = [ false, false ], mouth = is_mouth and ring == rings-1 and junction.is_grounded })
+					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_grounded = junction.is_grounded, ends = [ false, false ], mouth = is_mouth and ring == rings-1 and junction.is_grounded, is_covered = junction.is_covered })
 	return decks
 
 # Decks are sorted into squares of this many tile units
@@ -109,6 +112,11 @@ static func wall_bottom(height: float, deck, scale: float) -> float:
 static func add_deck(surface, deck, scale: float):
 	var top = corners(deck, -SINK*scale)
 	add_quad(surface, top[0], top[1], top[3], top[2], DECK_COLOR, Vector3.UP)
+	if Cuttings.is_cut(deck.heights):
+		if deck.get("is_covered", false):
+			var ceiling = -Cuttings.SLAB*scale
+			add_quad(surface, _at(top[0], ceiling), _at(top[1], ceiling), _at(top[3], ceiling), _at(top[2], ceiling), CEILING_COLOR, Vector3.DOWN)
+		return
 	if !deck.is_grounded:
 		var below = corners(deck, -Network.DECK_THICKNESS*scale)
 		add_quad(surface, below[0], below[1], below[3], below[2], DECK_COLOR, Vector3.DOWN)
@@ -136,6 +144,28 @@ static func add_deck(surface, deck, scale: float):
 			add_quad(surface, from, to, to+up, from+up, RAILING_COLOR, outside)
 			add_quad(surface, from+inside, to+inside, to+inside+up, from+inside+up, RAILING_COLOR, -outside)
 			add_quad(surface, from+up, to+up, to+inside+up, from+inside+up, RAILING_COLOR, Vector3.UP)
+
+# Streets below the ground stand between walls, with a parapet along the edge of the ground
+static func _add_cutting_wall(surface, wall, scale: float):
+	var from = Vector3(wall.from.x, 0, wall.from.y)
+	var to = Vector3(wall.to.x, 0, wall.to.y)
+	var side = Vector3(wall.side.x, 0, wall.side.y)
+	add_quad(surface, _at(from, wall.bottoms[0]-SINK*scale), _at(to, wall.bottoms[1]-SINK*scale), _at(to, wall.tops[1]), _at(from, wall.tops[0]), DECK_COLOR, side)
+	if _has_parapet(wall, scale):
+		_add_parapet(surface, from, to, side, scale)
+
+static func _has_parapet(wall, scale: float) -> bool:
+	return max(wall.tops[0], wall.tops[1]) > -0.001 and min(wall.bottoms[0], wall.bottoms[1]) < (-0.9*Cuttings.SLAB if wall.is_partial else -OPEN_HEIGHT)*scale
+
+static func _at(p: Vector3, height: float) -> Vector3:
+	return Vector3(p.x, height, p.z)
+
+static func _add_parapet(surface, from: Vector3, to: Vector3, inside: Vector3, scale: float):
+	var up = Vector3(0, RAILING_HEIGHT*scale, 0)
+	var back = -RAILING_WIDTH*scale*inside
+	add_quad(surface, from, to, to+up, from+up, RAILING_COLOR, inside)
+	add_quad(surface, from+back, to+back, to+back+up, from+back+up, RAILING_COLOR, -inside)
+	add_quad(surface, from+up, to+up, to+back+up, from+back+up, RAILING_COLOR, Vector3.UP)
 
 static func add_curtain(surface, from: Vector3, to: Vector3, middle: Vector3, deck, scale: float):
 	var outside = Vector3(to.z-from.z, 0, from.x-to.x).normalized()
@@ -202,6 +232,8 @@ static func collision_faces(network) -> PackedVector3Array:
 	for deck in all_decks(network):
 		var top = corners(deck, 0.0)
 		_add_faces(faces, [ top[0], top[1], top[3], top[2] ])
+		if Cuttings.is_cut(deck.heights):
+			continue
 		for i in range(2):
 			# Stays below the deck, and wheels never touch it
 			var edge = [ top[2*i]-Vector3(0, 0.5*scale, 0), top[2*i+1]-Vector3(0, 0.5*scale, 0) ]
@@ -223,6 +255,11 @@ static func collision_faces(network) -> PackedVector3Array:
 		var center = Vector3(pier.position.x, 0, pier.position.y)
 		var up = Vector3(0, pier.height, 0)
 		_add_faces(faces, [ center-across, center+across, center+across+up, center-across+up ])
+	for wall in network.cutting_walls:
+		var from = Vector3(wall.from.x, 0, wall.from.y)
+		var to = Vector3(wall.to.x, 0, wall.to.y)
+		var up = RAILING_HEIGHT*scale if _has_parapet(wall, scale) else 0.0
+		_add_faces(faces, [ _at(from, wall.bottoms[0]), _at(to, wall.bottoms[1]), _at(to, wall.tops[1]+up), _at(from, wall.tops[0]+up) ])
 	for wall in network.passage_walls:
 		var from = Vector3(wall.from.x, 0, wall.from.y)
 		var to = Vector3(wall.to.x, 0, wall.to.y)

@@ -66,7 +66,7 @@ Finished tiles share `MAP_CACHE_MB` with the maps. A dense city center takes abo
 
 Ask for a place once to have it ready before anyone visits, with its tile numbers and up to 8 rings around it:
 ```sh
-curl http://127.0.0.1:8016/tiles/40-1/16/32745/21794/3.json
+curl http://127.0.0.1:8016/tiles/41-1/16/32745/21794/3.json
 ```
 
 ## Limits
@@ -92,7 +92,7 @@ The server doesn't log addresses or places. `/status` shows how much is stored, 
 ## Paths
 - `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML.
 - `/area/<relation>.osm.gz` has a complete multipolygon, such as a river.
-- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place and a 0 for the others, row by row. The format is the `TWM_VERSION` with a 1 for literal buildings, such as `40-1`.
+- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place and a 0 for the others, row by row. The format is the `TWM_VERSION` with a 1 for literal buildings, such as `41-1`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
 
 ## Test it

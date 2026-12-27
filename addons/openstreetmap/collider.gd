@@ -7,13 +7,16 @@ extends StaticBody3D
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 
-func _ready():
-	if ground:
-		# An endless plane has no seams between tiles for vehicles to fall through
-		$Ground.shape = WorldBoundaryShape3D.new()
+# Tiles overlap a little to leave no seams between them
+const OVERLAP = 0.1
+const THICKNESS = 10.0
 
-# Keeps the ground, because it's the same everywhere
+func _ready():
+	clear()
+
+# Vehicles may stand on a tile before its data arrives
 func clear():
+	show_ground(PackedVector3Array())
 	$Walls.shape = null
 	if has_node("Bridges"):
 		$Bridges.shape = null
@@ -23,9 +26,29 @@ func update_data(data):
 
 # Tiles call this outside the main thread, so it only returns the faces
 func build(data) -> Dictionary:
-	return { bridges = Bridges.collision_faces(data.road_network) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data) if walls else PackedVector3Array() }
+	return { ground = ground_faces(data.road_network.ground), bridges = Bridges.collision_faces(data.road_network) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data) if walls else PackedVector3Array() }
+
+static func ground_faces(triangles: PackedVector2Array) -> PackedVector3Array:
+	var faces = PackedVector3Array()
+	for p in triangles:
+		faces.append(Vector3(p.x, 0, p.y))
+	return faces
+
+# Streets below the ground need openings, and everywhere else a solid block is safer
+func show_ground(faces: PackedVector3Array):
+	if !ground:
+		return
+	if faces.is_empty():
+		if !($Ground.shape is BoxShape3D):
+			$Ground.shape = BoxShape3D.new()
+			$Ground.shape.size = Vector3(osm.TILE_SIZE+OVERLAP, THICKNESS, osm.TILE_SIZE+OVERLAP)
+			$Ground.position = Vector3(0.5*osm.TILE_SIZE, -0.5*THICKNESS, 0.5*osm.TILE_SIZE)
+	else:
+		$Ground.shape = get_shape(faces)
+		$Ground.position = Vector3.ZERO
 
 func show_built(built):
+	show_ground(built.ground)
 	if bridges:
 		if !has_node("Bridges"):
 			var node = CollisionShape3D.new()

@@ -1,6 +1,7 @@
 extends Node3D
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 const TRAFFIC = "res://addons/openstreetmap/traffic.tscn"
 
 @export var tile_model: String = "res://addons/openstreetmap/tile3d.tscn"
@@ -456,7 +457,9 @@ func is_center_missing() -> bool:
 # Returns the height of the top road at a position in the scene, or null while its tile still loads
 func height_at(p: Vector2):
 	var place = (reference_position+p/osm.TILE_SIZE).floor()
-	var height = 0.0
+	var height = -INF
+	# Lower than zero where a street comes down to a tunnel
+	var ground = 0.0
 	var is_loaded = false
 	for t in tiles:
 		if !t.is_visible() or !t.data.has("road_network"):
@@ -467,9 +470,11 @@ func height_at(p: Vector2):
 			var corners = Bridges.corners(deck, 0.0)
 			for triangle in [ [ 0, 1, 3 ], [ 0, 3, 2 ] ]:
 				var hit = Geometry3D.ray_intersects_triangle(Vector3(local.x, 1000, local.y), Vector3.DOWN, corners[triangle[0]], corners[triangle[1]], corners[triangle[2]])
-				if hit != null:
+				if hit != null and Cuttings.is_cut(deck.heights):
+					ground = ground if deck.get("is_covered", false) else min(ground, hit.y)
+				elif hit != null:
 					height = max(height, hit.y)
-	return height if is_loaded else null
+	return max(height, ground) if is_loaded else null
 
 # Every tile keeps a viewport of its own, because reading a picture back from the graphics card takes long on phones
 func generate_ground_texture(o):

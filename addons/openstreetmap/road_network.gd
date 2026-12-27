@@ -7,6 +7,7 @@ const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Guides = preload("res://addons/openstreetmap/guide_signs.gd")
 const Surface = preload("res://addons/openstreetmap/road_surface.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
+const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 
 enum { PATH, SERVICE, ROAD }
@@ -84,7 +85,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	var ends = { }
 	var pieces = [ ]
 	for road in roads:
-		if !road.is_foreign:
+		if !road.is_foreign and !road.is_sunken:
 			_add_outlines(network.outlines, road, _points(road.refs, nodes))
 		var distances = _distances(_points(road.refs, nodes))
 		if road.level == PATH:
@@ -147,6 +148,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale)
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
 	_add_decks(network, pieces, raised, creeks, scale)
+	_open_ground(network, pieces, junctions, nodes, raised, rect, scale)
 	for piece in pieces:
 		if piece.visible.has(1):
 			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide", "box" ]:
@@ -193,7 +195,7 @@ static func _circle_shape(center, road, scale) -> Dictionary:
 		if lane.type == Lanes.SIDEWALK:
 			corners.append({ inner = _circle(center, radius), outer = _circle(center, radius+lane.width*scale), curb = false, has_curb = road.curbs[0] or road.curbs[1] })
 			break
-	return { center = center, outline = _circle(center, radius), corners = corners, surface = road.surface, layer = road.layer, is_raised = false, is_tunnel = false }
+	return { center = center, outline = _circle(center, radius), corners = corners, surface = road.surface, layer = road.layer, is_raised = false, is_tunnel = false, is_covered = false }
 
 static func _circle(center, radius) -> PackedVector2Array:
 	var points = PackedVector2Array()
@@ -260,6 +262,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		is_raised = elevation != null,
 		is_bridge = elevation != null and elevation.is_bridge,
 		is_tunnel = tunnels.has(way.get("id", "")),
+		is_sunken = tunnels.get(way.get("id", ""), 0.0) > 0,
 		is_passage = Passages.is_passage(tags),
 		surface = surface,
 		lanes = lanes,
@@ -1159,7 +1162,7 @@ static func _junction_shape(center, ends, raised, scale) -> Dictionary:
 	for end in ends:
 		if end.piece.lanes.size() > main.lanes.size():
 			main = end.piece
-	var result = { center = center, outline = outline, corners = corners, surface = main.surface, layer = main.layer, is_raised = is_raised, is_tunnel = end_pieces.all(func(piece): return piece.is_tunnel), sides = sides, is_bridge = main.is_bridge, pieces = end_pieces }
+	var result = { center = center, outline = outline, corners = corners, surface = main.surface, layer = main.layer, is_raised = is_raised, is_tunnel = end_pieces.all(func(piece): return piece.is_tunnel), is_covered = end_pieces.all(func(piece): return piece.is_sunken), sides = sides, is_bridge = main.is_bridge, pieces = end_pieces }
 	if is_raised:
 		result.center_height = Surface.height_at(center, end_pieces, raised, scale)
 		result.heights = Surface.ring_heights(center, outline, Surface.ring_count(center, outline, scale), end_pieces, raised, scale)
@@ -1209,23 +1212,18 @@ static func _add_decks(network, pieces, raised, creeks, scale):
 	for piece in raised:
 		var near = range(crowns.size()).filter(func(i): return boxes[i].intersects(piece.area)).map(func(i): return crowns[i])
 		var next_pier = 0.5*PIER_SPACING*scale
-		# Decks stop where a junction takes over
-		var start = piece.start_cut-0.4*scale if piece.start_cut > 0 else 0.0
-		var end = piece.length-(piece.end_cut-0.4*scale if piece.end_cut > 0 else 0.0)
+		var limits = _deck_range(piece, scale)
+		var start = limits[0]
+		var end = limits[1]
 		var last = null
 		var last_index = -1
 		for i in range(piece.visible.size()):
-			if !piece.visible[i] or max(piece.heights[i], piece.heights[i+1]) < 0.02*scale or piece.s[i+1] <= start or piece.s[i] >= end:
+			if !piece.visible[i] or (max(piece.heights[i], piece.heights[i+1]) < 0.02*scale and min(piece.heights[i], piece.heights[i+1]) > -Cuttings.DEEP) or piece.s[i+1] <= start or piece.s[i] >= end:
 				continue
 			var s = [ max(piece.s[i], start), min(piece.s[i+1], end) ]
 			var heights = [ height_at(piece, s[0]), height_at(piece, s[1]) ]
-			var bounds = [ piece.bounds[i], piece.bounds[i+1] ]
-			var quad = [ ]
-			var quad_heights = PackedFloat32Array()
-			for j in range(2):
-				for offset in [ bounds[j][0]-edge, bounds[j][-1]+edge ]:
-					quad.append(point_at(piece, s[j], offset))
-					quad_heights.append(height_at(piece, s[j], offset))
+			var quad = _deck_corners(piece, i, s, edge)
+			var quad_heights = _deck_heights(piece, i, s, edge)
 			var walls = [ ]
 			var insets = [ 0.0, 0.0, 0.0, 0.0 ]
 			for side in range(2):
@@ -1244,6 +1242,8 @@ static func _add_decks(network, pieces, raised, creeks, scale):
 			last = deck
 			last_index = i
 			network.decks.append(deck)
+			if piece.is_sunken:
+				deck.is_covered = true
 			if piece.is_bridge and piece.s[i+1] > next_pier and heights[1] > WALL_HEIGHT*scale:
 				var width = piece.base_bounds[-1]-piece.base_bounds[0]
 				var pier = {
@@ -1268,6 +1268,56 @@ static func _add_decks(network, pieces, raised, creeks, scale):
 
 	for junction in network.junctions:
 		junction.erase("pieces")
+
+# Decks stop where a junction takes over
+static func _deck_range(piece, scale: float) -> Array:
+	return [ piece.start_cut-0.4*scale if piece.start_cut > 0 else 0.0, piece.length-(piece.end_cut-0.4*scale if piece.end_cut > 0 else 0.0) ]
+
+# Returns the corners of a deck in the order start left, start right, end left and end right
+static func _deck_corners(piece, i: int, s: Array, edge: float) -> Array:
+	var result = [ ]
+	for j in range(2):
+		for offset in [ piece.bounds[i+j][0]-edge, piece.bounds[i+j][-1]+edge ]:
+			result.append(point_at(piece, s[j], offset))
+	return result
+
+static func _deck_heights(piece, i: int, s: Array, edge: float) -> PackedFloat32Array:
+	var result = PackedFloat32Array()
+	for j in range(2):
+		for offset in [ piece.bounds[i+j][0]-edge, piece.bounds[i+j][-1]+edge ]:
+			result.append(height_at(piece, s[j], offset))
+	return result
+
+# Every tile opens its own ground, also for the streets and junctions that a neighbor draws
+static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale):
+	var openings = [ ]
+	var tunnels = [ ]
+	for piece in raised:
+		var limits = _deck_range(piece, scale)
+		for i in range(piece.visible.size()):
+			if Cuttings.is_cut(PackedFloat32Array([ piece.heights[i], piece.heights[i+1] ])) and piece.s[i+1] > limits[0] and piece.s[i] < limits[1]:
+				var s = [ max(piece.s[i], limits[0]), min(piece.s[i+1], limits[1]) ]
+				var quad = _deck_corners(piece, i, s, DECK_EDGE*scale)
+				var heights = _deck_heights(piece, i, s, DECK_EDGE*scale)
+				var outline = PackedVector2Array([ quad[0], quad[1], quad[3], quad[2] ])
+				var shape = { points = outline, heights = PackedFloat32Array([ heights[0], heights[1], heights[3], heights[2] ]), edges = [ 0, 1, 2, 3 ] }
+				(tunnels if piece.is_sunken else openings).append({ outline = outline, floors = [ shape ] })
+	for ref in junctions:
+		if rect.grow(MAX_CUT*scale).has_point(nodes[ref]) and junctions[ref].any(func(end): return end.piece.is_raised and end.piece.heights[0 if end.at_start else -1] < -Cuttings.DEEP):
+			var shape = _junction_shape(nodes[ref], junctions[ref], raised, scale)
+			var outline = PackedVector2Array()
+			var heights = PackedFloat32Array()
+			for side in shape.sides:
+				outline.append_array(side.points)
+				heights.append_array(side.heights[-1])
+			var floors = [ ]
+			for i in range(outline.size()):
+				var next = (i+1)%outline.size()
+				floors.append({ points = PackedVector2Array([ shape.center, outline[i], outline[next] ]), heights = PackedFloat32Array([ shape.center_height, heights[i], heights[next] ]), edges = [ 1 ] })
+			(tunnels if shape.is_covered else openings).append({ outline = outline, floors = floors })
+	var cuttings = Cuttings.build(openings, tunnels, rect, scale)
+	network.ground = cuttings.ground
+	network.cutting_walls = cuttings.walls
 
 # Lists the pieces that meet at every node
 static func _links(pieces) -> Dictionary:

@@ -91,9 +91,10 @@ Bridges rise just far enough to leave room above the roads, railways and paths b
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
 
 ### Tunnels
-Road tunnels run along the ground in a tube, because the ground is flat. Streets that cross above them go up like a bridge, and buildings above them stand on the roof of the tunnel.
+City streets go down to their tunnels on ramps between two walls, and everything above stays on the ground. Motorway and trunk tunnels run along the ground in a tube, because the ground is flat and they often go through a hill. So do tunnels that lead straight onto a bridge. Streets that cross above those go up like a bridge, and buildings above them stand on the roof of the tunnel.
 
-- `elevation.gd` picks the tunnels to draw with `MAX_TUNNEL`, because streets above a long one would all go up.
+- `elevation.gd` picks the tunnels to draw with `MAX_TUNNEL`, because streets above a long one would all go up. `LEVEL_TUNNELS` lists the roads that stay on the ground, and `maxheight` sets how deep the others go.
+- `cuttings.gd` opens the ground above ramps. Tiles without any keep a plain square.
 - `passages.gd` works out the walls and ceilings when a tile is converted. It also opens buildings where a road runs through, such as `tunnel=building_passage`.
 - `bridges.tscn` draws tunnels and passages, and `collider.tscn` makes them solid together with the bridges.
 
@@ -121,7 +122,7 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 
 ## Known limits
 - Seas aren't drawn, and neither is a tile in the middle of a lake that no shoreline passes through.
-- The ground is flat, and railways aren't drawn. Tunnels for paths and service roads aren't either, nor are road tunnels longer than about 400 meters.
+- The ground is flat, and railways aren't drawn. Tunnels for paths and service roads aren't either, nor are road tunnels longer than about 400 meters. Where three or more street levels lie on top of each other, such as around Wacker Drive in Chicago, some walls still stand across a lane.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and get a single level.
 - Traffic doesn't know turn restrictions, and it stays out of driveways, parking lots and bus lanes.

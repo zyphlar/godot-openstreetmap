@@ -41,11 +41,15 @@ void process() {
 	vec4 biome = texture(splatmap, (pos.xz+vec2(0.5, 0.5))/tile_size);
 	pos.y = -10.0*dot(abs(biome-condition), condition_mask);
 
+	// Blades that don't belong here have no size, because streets may run below the ground
+	float size = pos.y > -0.5 ? 1.0 : 0.0;
+
 	// rotate our transform
-	TRANSFORM[0][0] = cos(noise.z * 6.28);
-	TRANSFORM[0][2] = -sin(noise.z * 6.28);
-	TRANSFORM[2][0] = sin(noise.z * 6.28);
-	TRANSFORM[2][2] = cos(noise.z * 6.28);
+	TRANSFORM[0][0] = size * cos(noise.z * 6.28);
+	TRANSFORM[0][2] = size * -sin(noise.z * 6.28);
+	TRANSFORM[2][0] = size * sin(noise.z * 6.28);
+	TRANSFORM[1][1] = size;
+	TRANSFORM[2][2] = size * cos(noise.z * 6.28);
 
 	// update our transform to place
 	TRANSFORM[3][0] = pos.x;

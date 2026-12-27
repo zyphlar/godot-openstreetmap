@@ -1,6 +1,6 @@
 extends RefCounted
 
-# Makes room for roads that run through tunnels and buildings. Tunnels are tubes on the ground, and buildings above them stand on top
+# Makes room for roads that run through tunnels and buildings. These tunnels are tubes on the ground with the buildings on top, and cuttings.gd handles those below it
 
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 
@@ -29,11 +29,11 @@ static func build(network: Dictionary, pieces: Array, junctions: Dictionary, nod
 	var tubes = [ ]
 	var strips = { }
 	for i in range(pieces.size()):
-		if pieces[i].is_tunnel:
+		if pieces[i].is_tunnel and !pieces[i].is_sunken:
 			strips[i] = _strip(pieces[i], EDGE*scale)
 			tubes.append_array(strips[i])
 	for ref in junctions:
-		if junctions[ref].all(func(end): return end.piece.is_tunnel):
+		if junctions[ref].all(func(end): return end.piece.is_tunnel and !end.piece.is_sunken):
 			tubes.append(_junction_area(nodes[ref], junctions[ref], scale))
 	for building in buildings:
 		_raise(building, tubes, scale)
@@ -142,7 +142,7 @@ static func _areas_beside(piece, pieces: Array, scale: float) -> Array:
 			continue
 		var strip = _strip(other, 0.0)
 		for i in range(strip.size()):
-			if max(other.heights[i], other.heights[i+1]) < HIGH*scale and box.intersects(_box(strip[i])):
+			if max(abs(other.heights[i]), abs(other.heights[i+1])) < HIGH*scale and box.intersects(_box(strip[i])):
 				result.append(strip[i])
 	return result
 
@@ -161,7 +161,7 @@ static func _add_tunnels(network, pieces: Array, strips: Dictionary, scale: floa
 					network.passage_walls.append({ from = line[0], to = line[-1], inward = side[2].normalized(), top = CEILING*scale, is_tunnel = true })
 			network.passage_ceilings.append({ points = quad, height = CEILING*scale, is_tunnel = true })
 	for junction in network.junctions:
-		if !junction.is_tunnel:
+		if !junction.is_tunnel or junction.is_covered:
 			continue
 		var beside = [ ]
 		for piece in junction.pieces:

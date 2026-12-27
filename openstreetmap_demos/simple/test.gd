@@ -1,6 +1,8 @@
 extends Node3D
 
 const Locations = preload("res://openstreetmap_demos/locations.gd")
+# All streets run higher than this, even in tunnels
+const BOTTOM = -20.0
 
 @onready var camera = get_node_or_null("Camera")
 @onready var map = get_node("Map")
@@ -114,7 +116,18 @@ func follow_heights():
 			body.position.y += height-old_height+(0.1 if height > old_height else 0.0)
 			body.reset_physics_interpolation()
 
+# Puts the car or person back on the ground after a fall through it
+func rescue(body):
+	if body.position.y < BOTTOM:
+		body.position.y = 0.5
+		body.set("linear_velocity", Vector3.ZERO)
+		body.set("velocity", Vector3.ZERO)
+		body.reset_physics_interpolation()
+
 func _physics_process(_delta):
+	for body in [ get_node_or_null("Car"), get_node_or_null("Player") ]:
+		if body != null:
+			rescue(body)
 	if !is_landing or map == null:
 		return
 	for body in [ get_node_or_null("Car"), get_node_or_null("Player") ]:
@@ -122,7 +135,7 @@ func _physics_process(_delta):
 			var height = map.height_at(Vector2(body.position.x, body.position.z))
 			if height == null:
 				return
-			if height > 0:
+			if height != 0:
 				body.position.y = height+0.3
 				body.reset_physics_interpolation()
 	is_landing = false
