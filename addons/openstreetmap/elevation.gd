@@ -48,6 +48,9 @@ const MIN_STACKED = 1.0
 const EDGE = 0.5
 # Roads that come down to a tunnel may be this steep
 const TUNNEL_SLOPE = 0.1
+# Ramps may be this steep after a crosswalk, and they start this many meters later than they could
+const CROSSWALK_SLOPE = 0.075
+const CROSSWALK_MARGIN = 15.0
 # Large roads run through a hill or below a lid and stay on the ground, and all other streets dip below it
 const LEVEL_TUNNELS = [ "motorway", "trunk" ]
 const DIP_SLOPE = 0.09
@@ -228,7 +231,7 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 		if roads.samples.has(tunnel.id) and !crossings.any(func(crossing): return crossing.bridge == tunnel.id):
 			for index in roads.samples[tunnel.id].indexes:
 				grounded[index] = 0.0
-	var road_heights = _solve(roads, crossings, roads, null, grounded)
+	var road_heights = _solve(roads, crossings, roads, null, grounded, _find_crosswalks(roads, ways, boxes))
 	var paths = _make_graph(ways, boxes, uses, nodes, scale, bridges+tunnels, true)
 	# Paths meet every road at its height, and a ramp that is too long has to end at the street
 	var street_refs = _find_street_refs(ways, boxes)
@@ -258,6 +261,19 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 			if Array(heights).max() > 0.02 or Cuttings.is_cut(heights):
 				result[id] = { distances = samples.distances, heights = heights, is_bridge = samples.is_bridge }
 	return result
+
+# Lists the places where people cross a road on foot or by bike without a bridge
+static func _find_crosswalks(roads, ways, boxes) -> Array:
+	var count = { }
+	for id in boxes:
+		var tags = ways[id].tags
+		if _is_path(ways[id]) and "crossing" in [ tags.get("footway", ""), tags.get("cycleway", ""), tags.get("path", "") ] and !is_bridge(tags):
+			var refs = ways[id].refs
+			for i in range(refs.size()):
+				# Paths that end at a road don't cross it
+				count[refs[i]] = count.get(refs[i], 0)+(1 if i in [ 0, refs.size()-1 ] else 2)
+	var street_refs = _find_street_refs(ways, boxes)
+	return roads.ids.keys().filter(func(ref): return count.get(ref, 0) > 1 and street_refs.has(ref)).map(func(ref): return roads.ids[ref])
 
 # Lists the nodes of roads on the ground, except where a bridge for people passes above them
 static func _find_street_refs(ways, boxes) -> Dictionary:
@@ -569,7 +585,7 @@ static func _sample_at(samples, distance) -> int:
 	return samples.indexes[i if samples.distances[i]-distance < distance-samples.distances[i-1] else i-1]
 
 # Finds smooth heights that leave enough space at every crossing, and lower roads come first when bridges cross each other
-static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat32Array:
+static func _solve(graph, crossings, lower, lower_heights, fixed, crosswalks: Array = [ ]) -> PackedFloat32Array:
 	var count = graph.points.size()
 	var heights = PackedFloat32Array()
 	heights.resize(count)
@@ -583,6 +599,7 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 			var center = _sample_at(samples, crossing.distance)
 			var below = _sample_at(lower.samples[crossing.other], crossing.other_distance) if lower.samples.has(crossing.other) else -1
 			needs.append({ index = center, below = below, space = crossing.space+FLAT+0.5*FOOT, extra = 0.0 })
+	var level = fixed
 	var passes = PASSES if !graph.for_paths else 2
 	for turn in range(passes):
 		var targets = base.duplicate()
@@ -592,22 +609,39 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 			if turn > 0:
 				need.extra += max(0.0, need.height-heights[need.index])
 			targets[need.index] = max(targets.get(need.index, 0.0), need.height+need.extra)
-		heights = _spread(graph, targets, fixed)
+		level = _keep_level(graph, needs, fixed, crosswalks)
+		heights = _spread(graph, targets, level)
 		if !graph.for_paths:
 			_fill_dips(graph, heights)
+		_come_down(graph, heights, needs, level, CROSSWALK_SLOPE, fixed)
 		_come_down(graph, heights, needs, fixed)
 		var length = PATH_SMOOTH_LENGTH if graph.for_paths else SMOOTH_LENGTH
-		heights = _smooth(graph, _smooth(graph, heights, fixed, length), fixed, length)
+		heights = _smooth(graph, _smooth(graph, heights, level, length), level, length)
 	if !graph.for_paths:
 		# Side streets still climb too fast to intersections on a ramp
 		var targets = { }
 		for index in range(count):
 			if heights[index] > 0.01:
 				targets[index] = heights[index]
-		var spread = _spread(graph, targets, fixed)
+		var spread = _spread(graph, targets, level)
+		_come_down(graph, spread, needs, level, CROSSWALK_SLOPE, fixed)
 		_come_down(graph, spread, needs, fixed)
-		heights = _smooth(graph, spread, fixed, 0.4*SMOOTH_LENGTH)
+		heights = _smooth(graph, spread, level, 0.4*SMOOTH_LENGTH)
 	return heights
+
+# Ramps only start to climb after a crosswalk when there's enough room for that
+static func _keep_level(graph, needs: Array, fixed: Dictionary, crosswalks: Array) -> Dictionary:
+	if crosswalks.is_empty():
+		return fixed
+	var targets = { }
+	for need in needs:
+		targets[need.index] = max(targets.get(need.index, 0.0), need.height+need.extra+CROSSWALK_SLOPE*CROSSWALK_MARGIN)
+	var lowest = _spread(graph, targets, fixed, CROSSWALK_SLOPE)
+	var result = fixed.duplicate()
+	for index in crosswalks:
+		if lowest[index] < 0.02 and !result.has(index):
+			result[index] = 0.0
+	return result
 
 # Bridges rise from their ends towards a usual height, and skybridges between buildings have no ends
 static func _base_heights(graph, fixed) -> Dictionary:
@@ -659,11 +693,11 @@ static func _spread(graph, targets: Dictionary, fixed: Dictionary, steepest = 0.
 		queue = next.keys()
 	return heights
 
-# Lowers the roads on the way to a tunnel and the paths on the way to a street, except where they cross something
-static func _come_down(graph, heights: PackedFloat32Array, needs: Array, fixed: Dictionary):
+# Lowers the roads on the way to a tunnel or crosswalk and the paths on the way to a street, except where they cross something. What's in known stays out of it
+static func _come_down(graph, heights: PackedFloat32Array, needs: Array, fixed: Dictionary, slope = TUNNEL_SLOPE, known: Dictionary = { }):
 	var limits = { }
 	for index in fixed:
-		if fixed[index] == 0:
+		if fixed[index] == 0 and !known.has(index):
 			limits[index] = 0.0
 	if limits.is_empty():
 		return
@@ -673,7 +707,7 @@ static func _come_down(graph, heights: PackedFloat32Array, needs: Array, fixed: 
 		for index in queue:
 			for i in range(graph.to[index].size()):
 				var other = graph.to[index][i]
-				var limit = limits[index]+TUNNEL_SLOPE*graph.cost[index][i]
+				var limit = limits[index]+slope*graph.cost[index][i]
 				if limit < heights[other] and limit < limits.get(other, INF)-0.001:
 					limits[other] = limit
 					next[other] = true
