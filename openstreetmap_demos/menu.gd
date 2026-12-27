@@ -23,8 +23,8 @@ const DEFAULT_DEMO = "res://openstreetmap_demos/car/test.tscn"
 @onready var notice = box.get_node("Protection/Text").text
 
 func _ready():
+	TouchControls.scale_interface(get_window())
 	if TouchControls.is_phone():
-		TouchControls.scale_interface(get_window())
 		theme = TouchControls.get_phone_theme()
 	Browser.update_app()
 	if OS.has_feature("web"):

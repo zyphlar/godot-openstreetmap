@@ -28,6 +28,7 @@ meshes="*res://addons/openstreetmap/global/meshes.gd"
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
+display_server/driver.linuxbsd="wayland"
 
 [editor_plugins]
 

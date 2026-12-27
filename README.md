@@ -22,6 +22,8 @@ The red end of the compass at the top points north, and the vehicle and third pe
 
 The menu lists cities, and other places need a latitude and longitude. Enter in one of those boxes starts the demo that you played last. `game_state` remembers the place, and the demos read it when they start. Central Moscow (55.75, 37.6) has plenty of colored buildings. A flipped car gets back on its wheels after two seconds.
 
+Linux builds use Wayland and fall back to X11 without it. Start them with `--display-driver x11` to choose X11 yourself. The interface follows the scale of the system.
+
 ## Map server
 The game never downloads from OpenStreetMap itself. A map server does it once for everyone, with limits for disk space and requests, and [server](server/README.md) has it with instructions. Projects that only use the addon can set `openstreetmap/map_server` in the project settings instead of `.env`.
 

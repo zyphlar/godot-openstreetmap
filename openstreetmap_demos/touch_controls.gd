@@ -43,17 +43,26 @@ var pressed = { }
 static func is_phone() -> bool:
 	return OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")
 
-# Gives the interface the same physical size on all phones, also after they turn
-static func scale_interface(window: Window):
+# Follows the scale of the system, and gives the interface the same physical size on all phones, also after they turn
+static func scale_interface(window: Window, is_for_fingers = is_phone()):
+	var is_known = window.has_meta("is_for_fingers")
+	window.set_meta("is_for_fingers", is_for_fingers)
 	var rescale = func():
-		var density = DisplayServer.screen_get_scale(window.current_screen)
-		var factor = min(INTERFACE_SCALE*max(density, 1.0), float(min(window.size.x, window.size.y))/MIN_SCREEN_SIZE)
+		var factor = get_screen_scale()
+		if window.get_meta("is_for_fingers"):
+			factor = min(INTERFACE_SCALE*factor, float(min(window.size.x, window.size.y))/MIN_SCREEN_SIZE)
 		if factor > 0 and !is_equal_approx(window.content_scale_factor, factor):
 			window.content_scale_factor = factor
 	rescale.call()
-	if !window.has_meta("is_phone"):
-		window.set_meta("is_phone", true)
+	if !is_known:
 		window.size_changed.connect(rescale)
+
+# Asks for the screen of the window without its number, because Wayland rounds the scale otherwise
+static func get_screen_scale() -> float:
+	# Windows only tells the resolution, where 96 means no scaling
+	if OS.has_feature("windows"):
+		return max(DisplayServer.screen_get_dpi()/96.0, 1.0)
+	return max(DisplayServer.screen_get_scale(), 1.0)
 
 # Use this theme for buttons and text boxes that fingers have to hit
 static func get_phone_theme() -> Theme:
@@ -83,6 +92,7 @@ func _ready():
 		if scene.has_node("Player"):
 			buttons = PLAYER_BUTTONS
 	visible = false
+	scale_interface(get_window())
 	if is_phone():
 		start()
 
@@ -92,7 +102,7 @@ var is_started = false
 func start():
 	is_started = true
 	visible = true
-	scale_interface(get_window())
+	scale_interface(get_window(), true)
 	# The scene around the interface has to be ready first
 	owner.use_phone_layout.call_deferred()
 
