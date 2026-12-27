@@ -44,15 +44,20 @@ const PASSES = 3
 const MAX_TUNNEL = 420.0
 # Bridges count as stacked when the middle of one lies this far inside the other
 const MIN_STACKED = 1.0
+# Decks that overlap by less than this may touch
+const EDGE = 0.5
 # Roads that come down to a tunnel may be this steep
 const TUNNEL_SLOPE = 0.1
 # Large roads run through a hill or below a lid and stay on the ground, and all other streets dip below it
 const LEVEL_TUNNELS = [ "motorway", "trunk" ]
 const DIP_SLOPE = 0.09
 const DIP_SMOOTH_LENGTH = 10.0
-const MAX_ROUNDS = 80
 # Stairs climb this much faster than paths
 const STAIRS = 10.0
+
+# The tile itself, and then its neighbors in the order of the maps
+const CELLS = [ Vector2i(0, 0), Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1) ]
+const CORNERS = [ Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1) ]
 
 const RAILWAYS = [ "rail", "light_rail", "tram", "narrow_gauge", "subway", "monorail" ]
 
@@ -132,6 +137,60 @@ static func _box(way, nodes) -> Rect2:
 		box = box.expand(nodes[ref])
 	return box
 
+# Returns distances and heights along every way that leaves the ground in or near a tile, by way id
+# A tile only knows its neighbors, but high bridges reach farther. Tiles that share a corner get the same heights from the four maps around it, and each tile blends the heights of its corners
+# Pass a bit mask of the CELLS that every way was found in
+static func build_tile(ways: Dictionary, nodes: Dictionary, cells: Dictionary, size: float, scale: float, tunnel_ids: Dictionary) -> Dictionary:
+	var views = [ ]
+	for corner in CORNERS:
+		var mask = 0
+		for i in range(CELLS.size()):
+			if CELLS[i].x in [ 0, 2*corner.x-1 ] and CELLS[i].y in [ 0, 2*corner.y-1 ]:
+				mask |= 1 << i
+		var own = { }
+		for id in ways:
+			if cells[id] & mask != 0:
+				own[id] = ways[id]
+		views.append(build(own, nodes, Rect2(size*Vector2(corner-Vector2i.ONE), 2.0*size*Vector2.ONE), scale, tunnel_ids))
+	var result = { }
+	for id in ways:
+		var profiles = views.map(func(view): return view.get(id))
+		if profiles.any(func(profile): return profile != null):
+			var profile = _blend(profiles, ways[id], nodes, size)
+			if Array(profile.heights).max() > 0.02 or Cuttings.is_cut(profile.heights):
+				result[id] = profile
+	return result
+
+# Every corner counts fully beside it and not at all on the opposite sides of the tile
+static func _blend(profiles: Array, way, nodes, size: float) -> Dictionary:
+	var places = { }
+	for profile in profiles:
+		if profile != null:
+			for distance in profile.distances:
+				places[snappedf(distance, 0.01)] = distance
+	var order = places.keys()
+	order.sort()
+	var distances = PackedFloat32Array(order.map(func(key): return places[key]))
+	var heights = PackedFloat32Array()
+	var segment = 0
+	var start = 0.0
+	var length = nodes[way.refs[0]].distance_to(nodes[way.refs[1]])
+	for distance in distances:
+		while segment < way.refs.size()-2 and start+length < distance:
+			start += length
+			segment += 1
+			length = nodes[way.refs[segment]].distance_to(nodes[way.refs[segment+1]])
+		var point = nodes[way.refs[segment]].lerp(nodes[way.refs[segment+1]], clamp((distance-start)/max(length, 0.001), 0.0, 1.0))
+		var right = smoothstep(0.0, size, point.x)
+		var bottom = smoothstep(0.0, size, point.y)
+		var height = 0.0
+		for i in range(CORNERS.size()):
+			var weight = (right if CORNERS[i].x == 1 else 1.0-right)*(bottom if CORNERS[i].y == 1 else 1.0-bottom)
+			if profiles[i] != null and weight > 0:
+				height += weight*height_at(profiles[i], distance)
+		heights.append(height)
+	return { distances = distances, heights = heights, is_bridge = is_bridge(way.tags) }
+
 # Returns distances and heights along every way that leaves the ground in or near the area, by way id
 static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float, tunnel_ids: Dictionary = { }) -> Dictionary:
 	# Neighboring tiles only get the same heights when they go through the ways in the same order
@@ -209,7 +268,7 @@ static func _tunnel_depths(roads, tunnel_ids: Dictionary) -> Dictionary:
 static func _find_depths(graph, targets: Dictionary) -> PackedFloat32Array:
 	if targets.is_empty():
 		return PackedFloat32Array()
-	return _smooth(graph, _spread(graph, targets, { }, DIP_SLOPE), targets, PATH_SMOOTH_LENGTH if graph.for_paths else DIP_SMOOTH_LENGTH, PackedFloat32Array())
+	return _smooth(graph, _spread(graph, targets, { }, DIP_SLOPE), targets, PATH_SMOOTH_LENGTH if graph.for_paths else DIP_SMOOTH_LENGTH)
 
 static func _ease(height: float) -> float:
 	height = max(height-FLAT, 0.0)
@@ -399,6 +458,7 @@ static func _find_overlaps(tunnels, bridges, ways, boxes, nodes, scale) -> Array
 				if _layer(other.tags) < _layer(bridge.tags):
 					pairs.append([ bridge, ways[id], false ])
 	var widths = { }
+	var runs = [ ]
 	for pair in pairs:
 		var upper = pair[0]
 		var lower = pair[1]
@@ -406,24 +466,50 @@ static func _find_overlaps(tunnels, bridges, ways, boxes, nodes, scale) -> Array
 			if !widths.has(way.id):
 				widths[way.id] = _half_width(way, scale)
 		var reach = widths[upper.id]+widths[lower.id]+scale if pair[2] else max(widths[upper.id], widths[lower.id])-MIN_STACKED*scale
+		# Stacked bridges stay apart until their edges are clear of each other
+		var clear = reach if pair[2] else widths[upper.id]+widths[lower.id]-EDGE*scale
+		var run = null
 		var distance = 0.0
 		for i in range(upper.refs.size()-1):
 			var from = nodes[upper.refs[i]]
 			var to = nodes[upper.refs[i+1]]
 			var length = from.distance_to(to)
 			var steps = max(1, ceili(length/(0.5*STEP*scale)))
-			if Rect2(from, Vector2.ZERO).expand(to).grow(reach).intersects(boxes[lower.id], true):
+			if Rect2(from, Vector2.ZERO).expand(to).grow(clear).intersects(boxes[lower.id], true):
 				for j in range(steps):
 					var place = _closest_place(from.lerp(to, float(j)/steps), lower, nodes)
 					var is_along = abs(place.direction.dot((to-from)/max(length, 0.001))) > 0.8
 					# Roads that continue out of a tunnel don't pass above it
 					var is_joined = place.is_end or !is_along and lower.refs.any(func(ref): return upper.refs.has(ref) and nodes[ref].distance_to(from.lerp(to, float(j)/steps)) < 2.0*reach)
-					if place.offset < (max(widths[upper.id], widths[lower.id]) if is_along and pair[2] else reach) and (is_along or pair[2]) and !is_joined:
+					if place.offset < (max(widths[upper.id], widths[lower.id]) if is_along and pair[2] else clear) and (is_along or pair[2]) and !is_joined:
 						var overlap = { bridge = upper.id, distance = distance+length*j/steps, other = lower.id, other_distance = place.distance, space = CLEARANCE+DECK }
 						if is_along:
 							overlap.is_along = true
-						result.append(overlap)
+						if pair[2]:
+							result.append(overlap)
+							continue
+						if run == null:
+							run = { overlaps = [ ], points = PackedVector2Array(), is_stacked = false }
+							runs.append(run)
+						run.overlaps.append(overlap)
+						run.points.append(from.lerp(to, float(j)/steps))
+						run.is_stacked = run.is_stacked or place.offset < reach
+					else:
+						run = null
+			else:
+				run = null
 			distance += length
+	# Bridges consist of many ways, and the next one goes on with the stack
+	var stacks = runs.filter(func(other): return other.is_stacked)
+	var next = 0
+	while next < stacks.size():
+		var stack = stacks[next]
+		next += 1
+		result.append_array(stack.overlaps)
+		for other in runs:
+			if !other.is_stacked and [ stack.points[0], stack.points[-1] ].any(func(end): return min(end.distance_to(other.points[0]), end.distance_to(other.points[-1])) < STEP*scale):
+				other.is_stacked = true
+				stacks.append(other)
 	return result
 
 static func _closest_place(point: Vector2, way, nodes) -> Dictionary:
@@ -480,8 +566,6 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 			var below = _sample_at(lower.samples[crossing.other], crossing.other_distance) if lower.samples.has(crossing.other) else -1
 			needs.append({ index = center, below = below, space = crossing.space+FLAT+0.5*FOOT, extra = 0.0 })
 	var passes = PASSES if !graph.for_paths else 2
-	var first = PackedFloat32Array()
-	var second = PackedFloat32Array()
 	for turn in range(passes):
 		var targets = base.duplicate()
 		var known = heights if lower_heights == null else lower_heights
@@ -495,9 +579,7 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 			_fill_dips(graph, heights)
 			_come_down(graph, heights, needs, fixed)
 		var length = PATH_SMOOTH_LENGTH if graph.for_paths else SMOOTH_LENGTH
-		first = _smooth(graph, heights, fixed, length, first)
-		second = _smooth(graph, first, fixed, length, second)
-		heights = second
+		heights = _smooth(graph, _smooth(graph, heights, fixed, length), fixed, length)
 	if !graph.for_paths:
 		# Side streets still climb too fast to intersections on a ramp
 		var targets = { }
@@ -506,7 +588,7 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 				targets[index] = heights[index]
 		var spread = _spread(graph, targets, fixed)
 		_come_down(graph, spread, needs, fixed)
-		heights = _smooth(graph, spread, fixed, 0.4*SMOOTH_LENGTH, heights)
+		heights = _smooth(graph, spread, fixed, 0.4*SMOOTH_LENGTH)
 	return heights
 
 # Bridges rise from their ends towards a usual height, and skybridges between buildings have no ends
@@ -607,8 +689,8 @@ static func _fill_dips(graph, heights: PackedFloat32Array):
 	for index in high:
 		heights[index] = max(heights[index], filled[index])
 
-# Rounds off everything that's shorter than the length, and fixed heights stay. Pass an earlier result as a guess to save time
-static func _smooth(graph, heights: PackedFloat32Array, fixed: Dictionary, length: float, guess: PackedFloat32Array) -> PackedFloat32Array:
+# Rounds off everything that's shorter than the length, and fixed heights stay
+static func _smooth(graph, heights: PackedFloat32Array, fixed: Dictionary, length: float) -> PackedFloat32Array:
 	var strength = length*length/(graph.step*graph.step)
 	var active = { }
 	var edge = [ ]
@@ -624,52 +706,79 @@ static func _smooth(graph, heights: PackedFloat32Array, fixed: Dictionary, lengt
 					active[other] = true
 					next.append(other)
 		edge = next
-	var order = active.keys().filter(func(index): return !fixed.has(index))
-	order.sort()
-	# Nodes along a road have two neighbors, and their numbers lie side by side because this takes most of the time
-	var starts = PackedInt32Array()
-	var others = PackedInt32Array()
-	var weights = PackedFloat32Array()
-	var totals = PackedFloat64Array()
-	for index in order:
-		starts.append(others.size())
+	# Every height is the average of its own target and its neighbors
+	var weights = { }
+	var totals = { }
+	var sums = { }
+	for index in active:
+		if fixed.has(index):
+			continue
 		var total = 1.0
+		var sum = heights[index]
+		var row = { }
 		var through = _through_roads(graph, heights, index)
 		for i in range(graph.cost[index].size()):
+			var other = graph.to[index][i]
 			# Roads that overlap have no distance between them and stay together
 			var weight = strength*min(graph.step/max(graph.cost[index][i], 0.1), 10.0)*(1.0 if through[i] else SIDE_WEIGHT)
-			others.append(graph.to[index][i])
-			weights.append(weight)
 			total += weight
-		totals.append(total)
-	starts.append(others.size())
-	var indexes = PackedInt32Array(order)
-	var places = PackedInt32Array(range(order.size()))
-	# Neighboring tiles only agree at their border when this settles
-	var result = heights.duplicate() if guess.is_empty() else guess.duplicate()
-	for index in fixed:
-		result[index] = heights[index]
-	for turn in range(MAX_ROUNDS):
-		var change = 0.0
-		for place in places:
-			var index = indexes[place]
-			var first = starts[place]
-			var end = starts[place+1]
-			var sum = heights[index]
-			if end == first+2:
-				sum += weights[first]*result[others[first]]
-				sum += weights[first+1]*result[others[first+1]]
+			if fixed.has(other) or !active.has(other):
+				sum += weight*heights[other]
 			else:
-				for i in range(first, end):
-					sum += weights[i]*result[others[i]]
-			var step = 1.75*(sum/totals[place]-result[index])
-			result[index] += step
-			change = max(change, abs(step))
-		if change < 0.004:
-			break
-		places.reverse()
-	for index in order:
-		result[index] = max(result[index], 0.0)
+				row[other] = row.get(other, 0.0)+weight
+		weights[index] = row
+		totals[index] = total
+		sums[index] = sum
+	var result = heights.duplicate()
+	var solved = _balance(weights, totals, sums)
+	for index in solved:
+		result[index] = max(solved[index], 0.0)
+	return result
+
+# Solves total*height = sum+weighted heights of the neighbors for all nodes at once, and uses up its arguments
+# Neighboring tiles only agree at their border because this is exact, and it's fast because most nodes have two neighbors
+static func _balance(weights: Dictionary, totals: Dictionary, sums: Dictionary) -> Dictionary:
+	var waiting = [ [ ], [ ], [ ] ]
+	for index in weights:
+		var count = weights[index].size()
+		while waiting.size() <= count:
+			waiting.append([ ])
+		waiting[count].append(index)
+	var order = [ ]
+	var done = { }
+	var count = 0
+	while count < waiting.size():
+		if waiting[count].is_empty():
+			count += 1
+			continue
+		var index = waiting[count].pop_back()
+		if done.has(index) or weights[index].size() != count:
+			continue
+		# The neighbors take over what this node contributes, and it comes back at the end
+		done[index] = true
+		order.append(index)
+		var row = weights[index]
+		for other in row:
+			var other_row = weights[other]
+			var share = other_row[index]/totals[index]
+			other_row.erase(index)
+			sums[other] += share*sums[index]
+			totals[other] -= share*row[other]
+			for third in row:
+				if third != other:
+					other_row[third] = other_row.get(third, 0.0)+share*row[third]
+			var size = other_row.size()
+			while waiting.size() <= size:
+				waiting.append([ ])
+			waiting[size].append(other)
+			count = min(count, size)
+	var result = { }
+	for i in range(order.size()-1, -1, -1):
+		var index = order[i]
+		var sum = sums[index]
+		for other in weights[index]:
+			sum += weights[index][other]*result[other]
+		result[index] = sum/totals[index]
 	return result
 
 # Tells which neighbors of an intersection lie on the road that comes down a ramp, and side streets have to follow its height

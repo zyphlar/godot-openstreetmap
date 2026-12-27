@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 41
+const TWM_VERSION = 42
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -466,9 +466,11 @@ func missing_downloads(in_file: String, x: int, y: int) -> Array:
 		downloads.append({ url = area_url(id), file = area_file(id) })
 	return downloads.filter(func(download): return !is_valid(download.file))
 
-# Collects the ways and nodes of a tile and of the neighbors that share its bridges
+# Collects the ways and nodes of a tile and of the neighbors that share its bridges, and the cells of elevation.gd that every way is in
 func add_bridge_maps(map: Dictionary) -> Dictionary:
-	var result = { ways = map.ways.duplicate(), nodes = map.nodes.duplicate() }
+	var result = { ways = map.ways.duplicate(), nodes = map.nodes.duplicate(), cells = { } }
+	for id in map.ways:
+		result.cells[id] = 1
 	var mask = bridge_neighbors(map)
 	for i in range(NEIGHBORS.size()):
 		if mask & (1 << i) == 0:
@@ -480,6 +482,7 @@ func add_bridge_maps(map: Dictionary) -> Dictionary:
 			if !result.nodes.has(id):
 				result.nodes[id] = neighbor.nodes[id]+offset
 		for id in neighbor.ways:
+			result.cells[id] = result.cells.get(id, 0) | (2 << i)
 			if !result.ways.has(id):
 				# Only helps to get junctions right, and the neighbor draws it
 				result.ways[id] = { id = id, refs = neighbor.ways[id].refs, tags = neighbor.ways[id].tags, is_foreign = true }
@@ -565,7 +568,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale)
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)
-	var elevations = Elevation.build(bridge_map.ways, bridge_map.nodes, Rect2(0, 0, TILE_SIZE, TILE_SIZE), scale, tunnels)
+	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels)
 	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings)
 	for list in [ trees, rocks, post_boxes, fountains ]:
 		for i in range(list.size()-1, -1, -1):

@@ -92,7 +92,7 @@ The server doesn't log addresses or places. `/status` shows how much is stored, 
 ## Paths
 - `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML.
 - `/area/<relation>.osm.gz` has a complete multipolygon, such as a river.
-- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place and a 0 for the others, row by row. The format is the `TWM_VERSION` with a 1 for literal buildings, such as `41-1`.
+- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place and a 0 for the others, row by row. The format is the `TWM_VERSION` with a 1 for literal buildings, such as `42-1`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
 
 ## Test it
