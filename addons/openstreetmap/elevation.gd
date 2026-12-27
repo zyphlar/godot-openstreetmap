@@ -37,7 +37,7 @@ const HIGH = 2.0
 const FOOT = 0.8
 const FLAT = 0.15
 # How far a bridge may change the height of the roads around it
-const APPROACH = 320.0
+const APPROACH = 450.0
 const PASSES = 3
 const MAX_ROUNDS = 80
 # Stairs climb this much faster than paths
@@ -76,6 +76,13 @@ static func _box(way, nodes) -> Rect2:
 
 # Returns distances and heights along every way that leaves the ground in or near the area, by way id
 static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float) -> Dictionary:
+	# Neighboring tiles only get the same heights when they go through the ways in the same order
+	var order = ways.keys()
+	order.sort()
+	var sorted = { }
+	for id in order:
+		sorted[id] = ways[id]
+	ways = sorted
 	var bridges = ways.values().filter(func(way): return is_bridge(way.tags) and way.refs.size() > 1 and _box(way, nodes).grow(APPROACH*scale).intersects(rect))
 	if bridges.is_empty():
 		return { }
