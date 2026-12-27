@@ -69,7 +69,7 @@ Leave `MAP_TRUST_PROXY` at 0 when the server is reachable without a proxy, becau
 To move to new hardware, copy `.env`, install it there and change the proxy. The cache can stay behind, as it fills itself again.
 
 ## Converted tiles
-The game asks which tiles around a place are finished. The server puts the others in line, closest first, and converts them in the background with the scripts in `addons/openstreetmap`. It uses the lowest priority for that, and about 250 MB of memory for each converter. Those stop after five minutes without work.
+The game asks which tiles around a place are finished. The server puts the others in line, closest first, and converts them in the background with the scripts in `addons/openstreetmap`. When their region isn't ready, it starts with them as soon as it is. Browsers wait for these tiles, because they take much longer to convert them, and other devices do it themselves in the meantime. Every converter needs about 250 MB of memory. Those stop after five minutes without work.
 
 Update the server together with the game. Both have a `TWM_VERSION` in `addons/openstreetmap/global/osm.gd`, and the game ignores the finished tiles of a server with another one. Raise it with every change that makes different tiles, because the server throws away its old ones then. `literal_buildings` in `converter/project.godot` also has to match the project settings of the game.
 
@@ -91,10 +91,10 @@ Change these in `.env` or with environment variables. `python3 map_server.py --h
 | `MAP_NEW_REGIONS_PER_HOUR` | 12 | Geofabrik and your processor, from a single visitor who scans the map. Regions that are already stored don't count. |
 | `MAP_VISITOR_REGIONS_PER_DAY` | 30 | Other visitors, from one who uses up the regions of the day. |
 | `MAP_NEW_REGIONS_PER_DAY` | 100 | Geofabrik and your processor, from all visitors together. |
-| `MAP_NEW_BLOCKS_PER_HOUR` | 300 | Your processor, from a single visitor. A block has 8 by 8 tiles, and takes about a second. |
+| `MAP_NEW_BLOCKS_PER_HOUR` | 300 | Your processor, from a single visitor. A block has 8 by 8 tiles, and up to four of them get cut together, which takes a few seconds in a city and counts once. |
 | `MAP_MAX_EXTRACT_MB` | 1500 | Your disk. Only a few countries without smaller extracts are larger. |
 | `MAP_MAX_NODES` | 15000000 | Your memory. Paris needs about 350 MB. |
-| `MAP_CONVERTERS` | 1 | Your processor and memory. Every converter keeps one core busy while tiles wait. |
+| `MAP_CONVERTERS` | 0 | Your processor and memory. Every converter keeps one core busy while tiles wait, and 0 means one for each core up to 2. |
 | `MAP_TILES_PER_HOUR` | 1500 | Your processor, from a single visitor. Devices convert the tiles above this number. |
 | `MAP_TILES_PER_DAY` | 15000 | Your processor, from all visitors together. |
 | `MAP_REQUESTS_PER_MINUTE` | 240 | Your connection, from a single visitor. |
@@ -115,7 +115,7 @@ The Overpass server in the `server` folder of overpass-turbo works with the same
 ## Paths
 - `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML.
 - `/area/<relation>.osm.gz` has a complete multipolygon, such as a river, when it touches a stored region.
-- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place and a 0 for the others, row by row. The format is the `TWM_VERSION` with a 1 for literal buildings, such as `42-1`.
+- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with a 1 for literal buildings, such as `42-1`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
 
 Tiles of a region that isn't ready, and areas that may be in it, get status 503 with JSON such as `{"region": "Oregon", "seconds": 42}`, and the list of finished tiles has the same under `preparing`. A region that can't be prepared has a `problem` with a text for the player.

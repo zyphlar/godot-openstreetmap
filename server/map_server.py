@@ -48,7 +48,7 @@ SETTINGS = {
     "MAP_TRUST_PROXY": (0, "set to 1 behind a reverse proxy to read the visitor from the last X-Forwarded-For address"),
     "MAP_GODOT": ("", "Godot program that converts tiles for the game, and without one every device converts its own"),
     "MAP_ADDON": ("", "folder of the openstreetmap addon, when it's neither in addons beside this file nor in the repository"),
-    "MAP_CONVERTERS": (1, "tiles to convert at the same time, and each one keeps a processor core busy"),
+    "MAP_CONVERTERS": (0, "tiles to convert at the same time, where each one keeps a processor core busy, and 0 means up to 2"),
     "MAP_TILES_PER_HOUR": (1500, "tiles to convert for each visitor"),
     "MAP_TILES_PER_DAY": (15000, "tiles to convert for all visitors together"),
     "MAP_CUTTER": ("cut-map", "the program made from cut_map.cpp"),
@@ -58,11 +58,12 @@ SETTINGS = {
 
 # The game asks for tiles of one zoom level, and a block of them gets cut together because that takes as long as one
 TILE_ZOOM = 16
-BLOCK_ZOOM = 13
-SPLIT = 1 << (TILE_ZOOM - BLOCK_ZOOM)
+# Blocks have this many tiles on each side
+SPLIT = 8
 REGION_TILES = 1 << (TILE_ZOOM - REGION_ZOOM)
 # Regions get prepared before visitors reach them, at this many tiles from their border
 TILES_AHEAD = 6
+MAX_POSTPONED = 100
 
 TILE_PATH = re.compile(r"/%d/(\d{1,5})/(\d{1,5})\.osm\.gz" % TILE_ZOOM)
 AREA_PATH = re.compile(r"/area/(\d{1,12})\.osm\.gz")
@@ -71,6 +72,11 @@ FINISHED_PATH = re.compile(r"/tile/(\d{1,4}-\d)/%d/(\d{1,5})/(\d{1,5})\.twm\.gz"
 # Tells which tiles around a place are finished, and orders the others
 FINISHED_LIST_PATH = re.compile(r"/tiles/(\d{1,4}-\d)/%d/(\d{1,5})/(\d{1,5})/([0-8])\.json" % TILE_ZOOM)
 FINISHED_FILE = "tile.twm.gz"
+
+# The game and the converter need this many tiles around every tile, and blocks that far away get cut together because that takes hardly longer than one
+TILES_AROUND = 4
+# The game shows a message about regions this close to its center
+TILES_IN_VIEW = 2
 
 # Visitors wait this long for a block that somebody else is ahead of
 QUEUE_TIMEOUT = 40
@@ -292,7 +298,9 @@ class Maps:
         self.visitor_regions = RateLimit(settings["MAP_VISITOR_REGIONS_PER_DAY"], 86400)
         self.all_regions = RateLimit(settings["MAP_NEW_REGIONS_PER_DAY"], 86400)
         self.cutter = threading.Lock()
-        self.regions = geofabrik.Regions(settings, self.cache, self.take_region, log, self.forget)
+        # Called with a region that visitors may already wait for
+        self.when_ready = lambda region: None
+        self.regions = geofabrik.Regions(settings, self.cache, self.take_region, log, self.welcome)
         if not shutil.which(settings["MAP_CUTTER"]):
             log("the program %s is missing, see README.md" % settings["MAP_CUTTER"])
 
@@ -304,33 +312,37 @@ class Maps:
         if wait > 0:
             raise Refused(503, wait, "no more regions today")
 
-    def forget(self, region):
-        """Removes what came from the last version of a region."""
+    def welcome(self, region, is_renewed):
+        """Removes what came from the last version of a region, and lets others use the new one."""
         blocks = REGION_TILES // SPLIT
         names = ["block_%d_%d" % (region[0] * blocks + i, region[1] * blocks + j) for i in range(blocks) for j in range(blocks)]
+        # The thread that prepares regions can't wait for a method that asks for others
+        threading.Timer(0, self.when_ready, [region]).start()
+        if not is_renewed:
+            # Neighboring regions share areas with it
+            return
         with self.cutter:
             self.cache.remove(names + ["area_%d" % id for id in self.list_areas(self.regions.name(region))])
 
     def look_ahead(self, x, y, visitor):
-        """Prepares the regions around a tile, and returns what the game shows about the one that it's in, or None when it's ready."""
+        """Prepares the regions around a tile, and returns what the game shows about those in view, or None when they're ready."""
         result = None
-        center = (x // REGION_TILES, y // REGION_TILES)
-        corners = {((x + i) // REGION_TILES, (y + j) // REGION_TILES) for i in (-TILES_AHEAD, 0, TILES_AHEAD) for j in (-TILES_AHEAD, 0, TILES_AHEAD)}
-        for region in sorted(corners, key=lambda place: place != center):
+        center, in_view, corners = ({((x + i) // REGION_TILES, (y + j) // REGION_TILES) for i in (-distance, 0, distance) for j in (-distance, 0, distance)} for distance in (0, TILES_IN_VIEW, TILES_AHEAD))
+        for region in sorted(corners, key=lambda place: (place not in center, place not in in_view)):
             if 0 <= min(region) and max(region) < 1 << REGION_ZOOM:
                 try:
                     self.regions.get(region, visitor)
                 except Refused as refusal:
-                    if region == center:
-                        result = refusal.details
+                    if region in in_view:
+                        result = result or refusal.details
         return result
 
     def is_ready(self, x, y):
         return self.cache.size("block_%d_%d" % (x // SPLIT, y // SPLIT)) > 0 or self.cache.size(self.regions.name((x // REGION_TILES, y // REGION_TILES))) > 0
 
     def get_tile(self, x, y, visitor):
-        block, region, file = (x // SPLIT, y // SPLIT), (x // REGION_TILES, y // REGION_TILES), "%d_%d.osm.gz" % (x, y)
-        name = "block_%d_%d" % block
+        region, file = (x // REGION_TILES, y // REGION_TILES), "%d_%d.osm.gz" % (x, y)
+        name = self.block_name(x // SPLIT, y // SPLIT)
         found = self.cache.read(name, file)
         if found:
             if found[1] > self.regions.max_age:
@@ -347,7 +359,18 @@ class Maps:
             if found:
                 return found[0]
             self.take_block(visitor)
-            return self.cut(source, name, ["tiles", BLOCK_ZOOM, *block], file)
+            return self.cut(source, self.find_missing_blocks(x, y), file)
+
+    @staticmethod
+    def block_name(x, y):
+        return "block_%d_%d" % (x, y)
+
+    def find_missing_blocks(self, x, y):
+        """Returns the smallest rectangle of blocks that holds everything missing around a tile, within its region."""
+        first, last = [[min(max(i + distance, i // REGION_TILES * REGION_TILES), (i // REGION_TILES + 1) * REGION_TILES - 1) // SPLIT for i in (x, y)] for distance in (-TILES_AROUND, TILES_AROUND)]
+        missing = [(i, j) for i in range(first[0], last[0] + 1) for j in range(first[1], last[1] + 1) if not self.cache.size(self.block_name(i, j))]
+        left, top = (min(block[axis] for block in missing) for axis in (0, 1))
+        return left, top, max(i for i, _ in missing) + 1 - left, max(j for _, j in missing) + 1 - top
 
     def get_area(self, id, visitor):
         """Returns None for areas outside of the prepared regions."""
@@ -363,7 +386,7 @@ class Maps:
                     raise self.regions.tell(preparing)
                 return None
             self.take_block(visitor)
-            return self.cut(source, "area_" + id, ["area", id], "area.osm.gz")
+            return self.cut(source, id, "area_%s.osm.gz" % id)
 
     @contextlib.contextmanager
     def wait_for_cutter(self):
@@ -383,8 +406,8 @@ class Maps:
         """Returns the ids of the areas that a region has completely."""
         return {int(line) for path in (self.cache.folder / region).glob("*.areas") for line in path.read_text().split()}
 
-    def cut(self, region, name, command, wanted):
-        """Stores a block or an area together with the areas that belong to it, and returns the wanted file."""
+    def cut(self, region, target, wanted):
+        """Stores a rectangle of blocks and their areas, or the area with an id, and returns the wanted file."""
         folder = self.cache.new_folder("cut")
         start = time.monotonic()
         try:
@@ -395,32 +418,37 @@ class Maps:
                     parts = [source / part for part in json.loads((source / "parts.json").read_text())]
                 except OSError:
                     raise Refused(503, 1, "a region made room for another one")
+                blocks = [] if isinstance(target, str) else [(target[0] + i, target[1] + j) for i in range(target[2]) for j in range(target[3])]
                 if parts:
+                    command = ["tiles", *(SPLIT * number for number in target)] if blocks else ["area", target]
                     result = subprocess.run(list(map(str, [self.settings["MAP_CUTTER"], *command, folder, *parts])), env={**os.environ, **geofabrik.SMALL_QUEUES}, stderr=subprocess.PIPE, text=True, timeout=CUTTER_TIMEOUT)
                     if result.returncode:
                         log("the cutter stopped with %d, %s" % (result.returncode, result.stderr[-300:]))
                         raise Refused(503, 60, "the cutter failed")
-                elif command[0] == "tiles":
+                else:
                     # The open sea has no extracts
-                    _, _, x, y = command
-                    for i in range(SPLIT * SPLIT):
-                        (folder / ("%d_%d.osm.gz" % (x * SPLIT + i % SPLIT, y * SPLIT + i // SPLIT))).write_bytes(EMPTY_MAP)
-            data = None
+                    for x, y in blocks:
+                        for i in range(SPLIT * SPLIT):
+                            (folder / ("%d_%d.osm.gz" % (x * SPLIT + i % SPLIT, y * SPLIT + i // SPLIT))).write_bytes(EMPTY_MAP)
+            data = (folder / wanted).read_bytes() if (folder / wanted).exists() else None
+            folders = {block: self.cache.new_folder(self.block_name(*block)) for block in blocks}
             for path in list(folder.iterdir()):
                 os.utime(path, (age, age))
                 if path.name.startswith("area_"):
                     area = path.name.split(".")[0]
                     moved = self.cache.new_folder(area)
                     path.rename(moved / "area.osm.gz")
-                    if area == name:
-                        data = (moved / "area.osm.gz").read_bytes()
                     if not self.cache.adopt(area, moved):
                         shutil.rmtree(moved)
-                elif path.name == wanted:
-                    data = path.read_bytes()
-            if command[0] == "tiles" and not self.cache.adopt(name, folder):
-                log("no space to store a block")
-            log("cut a block in %.1f s" % (time.monotonic() - start))
+                else:
+                    x, y = map(int, path.name.split(".")[0].split("_"))
+                    path.rename(folders[x // SPLIT, y // SPLIT] / path.name)
+            # The block that somebody waits for comes last, because it may need the space of the others
+            for block in sorted(blocks, key=lambda block: (folders[block] / wanted).exists()):
+                if not self.cache.adopt(self.block_name(*block), folders[block]):
+                    shutil.rmtree(folders[block])
+                    log("no space to store a block")
+            log("cut %s in %.1f s" % ("%d blocks" % len(blocks) if blocks else "an area", time.monotonic() - start))
             return data
         except subprocess.TimeoutExpired:
             raise Refused(503, 60, "the cutter takes too long")
@@ -452,8 +480,8 @@ class Converter:
         (project / "addons").mkdir()
         (project / "addons" / "openstreetmap").symlink_to(self.addon, target_is_directory=True)
         environment = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(folder), "XDG_DATA_HOME": str(folder / "data"), "XDG_CONFIG_HOME": str(folder / "config"), "XDG_CACHE_HOME": str(folder / "cache")}
-        # Visitors who download maps come first
-        command = ([shutil.which("nice"), "-n", "19"] if shutil.which("nice") else []) + [self.godot, "--headless", "--audio-driver", "Dummy"]
+        # Visitors who download maps come first, and regions that get prepared come last
+        command = ([shutil.which("nice"), "-n", "5"] if shutil.which("nice") else []) + [self.godot, "--headless", "--audio-driver", "Dummy"]
         self.process = subprocess.Popen(command, cwd=project, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.count = 0
         greeting = self.read_answer()
@@ -536,12 +564,15 @@ class FinishedTiles:
         self.all_tiles = RateLimit(settings["MAP_TILES_PER_DAY"], 86400)
         self.condition = threading.Condition()
         self.orders = {}
+        # The latest question about places whose region isn't ready
+        self.postponed = collections.OrderedDict()
         self.running = set()
         self.broken = collections.OrderedDict()
         self.number = 0
         self.is_open = True
         self.format = ""
         self.converters = []
+        maps.when_ready = self.continue_list
         if settings["MAP_GODOT"]:
             try:
                 self.start(settings)
@@ -555,7 +586,7 @@ class FinishedTiles:
         addon = next((path for path in addons if (path / "global/osm.gd").is_file()), None)
         if not addon:
             raise OSError("the addon folder of the game is missing")
-        converters = [Converter(settings["MAP_GODOT"], addon) for _ in range(max(1, settings["MAP_CONVERTERS"]))]
+        converters = [Converter(settings["MAP_GODOT"], addon) for _ in range(settings["MAP_CONVERTERS"] or min(2, os.cpu_count() or 1))]
         self.format = converters[0].start()
         self.converters = converters
         self.cache.keep_only("done_", "done_%s_" % self.format)
@@ -570,23 +601,35 @@ class FinishedTiles:
         return found[0] if found else None
 
     def list(self, center_x, center_y, rings, visitor):
-        """Returns a 1 for every finished tile and a 0 for the others, row by row, and orders what's missing or old."""
-        result = ""
+        """Returns a 1 for every finished tile, a 2 for those that get finished soon and a 0 for the others, row by row, and orders what's missing or old."""
+        ages, places = {}, [(x, y) for y in range(center_y - rings, center_y + rings + 1) for x in range(center_x - rings, center_x + rings + 1)]
+        postponed = set()
         with self.condition:
             self.number += 1
-            for y in range(center_y - rings, center_y + rings + 1):
-                for x in range(center_x - rings, center_x + rings + 1):
-                    age = self.cache.age(self.name(x, y), FINISHED_FILE)
-                    result += "0" if age is None else "1"
-                    if (age is None or age > self.max_age) and self.maps.is_ready(x, y) and 0 < x < (1 << TILE_ZOOM) - 1 and 0 < y < (1 << TILE_ZOOM) - 1:
+            # The limits may not be enough for all of them
+            for x, y in sorted(places, key=lambda place: max(abs(place[0] - center_x), abs(place[1] - center_y))):
+                age = ages[x, y] = self.cache.age(self.name(x, y), FINISHED_FILE)
+                if (age is None or age > self.max_age) and 0 < x < (1 << TILE_ZOOM) - 1 and 0 < y < (1 << TILE_ZOOM) - 1:
+                    if self.maps.is_ready(x, y):
                         self.order((x, y), max(abs(x - center_x), abs(y - center_y)), visitor)
+                    elif self.converters and self.maps.regions.is_expected((x // REGION_TILES, y // REGION_TILES)):
+                        postponed.add((x, y))
+                        self.postponed[x // REGION_TILES, y // REGION_TILES] = (center_x, center_y, rings, visitor)
+            while len(self.postponed) > MAX_POSTPONED:
+                self.postponed.popitem(last=False)
             while len(self.orders) > MAX_ORDERS:
                 del self.orders[max(self.orders, key=lambda place: self.orders[place][0])]
             self.condition.notify_all()
-        return result
+            return "".join("1" if ages[place] is not None else "2" if place in postponed or place in self.orders or place in self.running else "0" for place in places)
+
+    def continue_list(self, region):
+        """Converts the tiles that somebody asked for before their region was ready."""
+        question = self.postponed.pop(region, None)
+        if question:
+            self.list(*question)
 
     def order(self, place, distance, visitor):
-        if place in self.running or time.monotonic() < self.broken.get(place, 0):
+        if not self.converters or place in self.running or time.monotonic() < self.broken.get(place, 0):
             return
         if place not in self.orders and (self.visitor_tiles.take(visitor) or self.all_tiles.take("all")):
             return

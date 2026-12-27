@@ -286,6 +286,14 @@ class MapServerTest(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), self.geofabrik.body)
             self.assertEqual(len(self.geofabrik.downloads), 1)
 
+    def test_cuts_all_blocks_around_a_tile_together(self):
+        self.start(MAP_NEW_BLOCKS_PER_HOUR=1)
+        # The corner of a block that has neighbors on all sides
+        corner = (X // 8 * 8 + 8, Y // 8 * 8 + 8)
+        for x, y in [corner, (corner[0] - 1, corner[1] - 1), (corner[0] + 4, corner[1] - 1)]:
+            self.assertEqual(self.tile(x, y)[0], 200)
+        self.assertEqual(len(self.server.maps.cache.names("block_")), 4)
+
     def test_areas_wait_for_the_region_that_gets_prepared(self):
         self.start()
         self.geofabrik.delay = 0.3
@@ -431,15 +439,25 @@ class MapServerTest(unittest.TestCase):
     def test_converts_the_tiles_around_a_place(self):
         self.start_converter()
         answer = json.loads(self.ask("/tiles/7-1/16/%d/%d/1.json" % (X + 1, Y + 1))[1])
-        self.assertEqual((answer["tiles"], answer["preparing"]["seconds"] > 0), ("0" * 9, True))
+        self.assertEqual((answer["tiles"], answer["preparing"]["seconds"] > 0), ("2" * 9, True))
         self.wait_for_regions()
-        self.assertEqual(json.loads(self.ask("/tiles/7-1/16/%d/%d/1.json" % (X + 1, Y + 1))[1]), {"tiles": "0" * 9})
+        # Nobody has to ask again before the server starts
+        for _ in range(500):
+            if self.server.finished.cache.size(self.server.finished.name(X + 1, Y + 1)):
+                break
+            time.sleep(0.01)
         self.wait_for_tiles()
         self.assertEqual(self.finished(1), "1" * 9)
         status, data, _ = self.get("/tile/7-1/16/%d/%d.twm.gz" % (X + 1, Y + 1))
         self.assertEqual((status, gzip.decompress(data).split()[:2]), (200, [b"%d" % (X + 1), b"%d" % (Y + 1)]))
         self.assertEqual(self.get("/tile/7-1/16/%d/%d.twm.gz" % (X + 9, Y))[0], 404)
         self.assertEqual(self.get("/tile/8-1/16/%d/%d.twm.gz" % (X + 1, Y + 1))[0], 404)
+
+    def test_tells_which_tiles_get_finished_soon(self):
+        self.start_converter(MAP_TILES_PER_HOUR=4)
+        self.tile()
+        answer = self.finished(1)
+        self.assertEqual((len(answer) - answer.count("0"), answer[4] != "0"), (4, True))
 
     def test_only_offers_tiles_with_a_converter(self):
         self.start()

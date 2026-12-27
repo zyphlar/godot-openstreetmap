@@ -181,6 +181,10 @@ void cut_region(const osmium::Box& box, size_t max_nodes, const std::string& out
 
 using Tile = std::pair<int, int>;
 
+struct Tiles {
+    int x, y, width, height;
+};
+
 struct Point {
     double x, y;
 };
@@ -235,14 +239,14 @@ class Map {
         return found != locations.end() && found->first == id ? &found->second : nullptr;
     }
 
-    // The tags of nodes far away from the block get left out to save memory
-    void read_nodes(const Tile& first, int count) {
+    // The tags of nodes outside of the wanted tiles get left out to save memory
+    void read_nodes(const Tiles& wanted) {
         read(osmium::osm_entity_bits::node, [&](const osmium::OSMObject& object) {
             const auto& node = static_cast<const osmium::Node&>(object);
             locations.emplace_back(node.id(), node.location());
             if (!node.tags().empty()) {
                 const Point point = position(node.location());
-                if (point.x > first.first - count && point.y > first.second - count && point.x < first.first + 2 * count && point.y < first.second + 2 * count) {
+                if (point.x > wanted.x - 1 && point.y > wanted.y - 1 && point.x < wanted.x + wanted.width + 1 && point.y < wanted.y + wanted.height + 1) {
                     tagged_nodes.add(node);
                 }
             }
@@ -254,8 +258,8 @@ class Map {
     }
 
     // Tiles next to a diagonal line don't matter
-    static void add_segment(const Point& a, const Point& b, const Tile& first, int count, std::set<Tile>& result) {
-        if (std::max(a.x, b.x) < first.first - 1 || std::max(a.y, b.y) < first.second - 1 || std::min(a.x, b.x) > first.first + count + 1 || std::min(a.y, b.y) > first.second + count + 1) {
+    static void add_segment(const Point& a, const Point& b, const Tiles& wanted, std::set<Tile>& result) {
+        if (std::max(a.x, b.x) < wanted.x - 1 || std::max(a.y, b.y) < wanted.y - 1 || std::min(a.x, b.x) > wanted.x + wanted.width + 1 || std::min(a.y, b.y) > wanted.y + wanted.height + 1) {
             return;
         }
         const int steps = std::max(1, static_cast<int>(std::ceil(4 * std::max(std::abs(b.x - a.x), std::abs(b.y - a.y)))));
@@ -263,7 +267,7 @@ class Map {
             const Point p{a.x + (b.x - a.x) * i / steps, a.y + (b.y - a.y) * i / steps}, q{a.x + (b.x - a.x) * (i + 1) / steps, a.y + (b.y - a.y) * (i + 1) / steps};
             for (int x = std::floor(std::min(p.x, q.x)); x <= std::floor(std::max(p.x, q.x)); x++) {
                 for (int y = std::floor(std::min(p.y, q.y)); y <= std::floor(std::max(p.y, q.y)); y++) {
-                    if (x >= first.first && y >= first.second && x < first.first + count && y < first.second + count) {
+                    if (x >= wanted.x && y >= wanted.y && x < wanted.x + wanted.width && y < wanted.y + wanted.height) {
                         result.emplace(x, y);
                     }
                 }
@@ -271,7 +275,7 @@ class Map {
         }
     }
 
-    std::set<Tile> find_tiles(const osmium::Way& way, const Tile& first, int count) const {
+    std::set<Tile> find_tiles(const osmium::Way& way, const Tiles& wanted) const {
         std::vector<Point> points;
         for (const auto& ref : way.nodes()) {
             if (const auto* location = find_location(ref.ref())) {
@@ -280,7 +284,7 @@ class Map {
         }
         std::set<Tile> result;
         for (size_t i = 0; i < points.size(); i++) {
-            add_segment(points[i], points[std::min(i + 1, points.size() - 1)], first, count, result);
+            add_segment(points[i], points[std::min(i + 1, points.size() - 1)], wanted, result);
         }
         return result;
     }
@@ -407,20 +411,18 @@ class Map {
 public:
     explicit Map(std::vector<std::string> files) : parts(std::move(files)) {}
 
-    // Writes a file for every tile of a block, and one for every area that continues outside of a tile
-    void cut_tiles(int block_zoom, int block_x, int block_y, const std::string& folder) {
+    // Writes a file for every wanted tile, and one for every area that continues outside of a tile
+    void cut_tiles(const Tiles& wanted, const std::string& folder) {
         struct Content {
             Ids nodes, ways, relations;
         };
-        const int count = 1 << (TILE_ZOOM - block_zoom);
-        const Tile first{block_x * count, block_y * count};
         std::map<Tile, Content> tiles;
-        for (int x = 0; x < count; x++) {
-            for (int y = 0; y < count; y++) {
-                tiles[{first.first + x, first.second + y}];
+        for (int x = 0; x < wanted.width; x++) {
+            for (int y = 0; y < wanted.height; y++) {
+                tiles[{wanted.x + x, wanted.y + y}];
             }
         }
-        read_nodes(first, count);
+        read_nodes(wanted);
         for (const auto& [id, offset] : tagged_nodes.offsets) {
             const Point point = position(tagged_nodes.buffer.get<osmium::Node>(offset).location());
             const auto tile = tiles.find({static_cast<int>(std::floor(point.x)), static_cast<int>(std::floor(point.y))});
@@ -430,7 +432,7 @@ public:
         }
         std::unordered_map<int64_t, std::set<Tile>> tiles_of_way;
         read(osmium::osm_entity_bits::way, [&](const osmium::OSMObject& object) {
-            const auto touched = find_tiles(static_cast<const osmium::Way&>(object), first, count);
+            const auto touched = find_tiles(static_cast<const osmium::Way&>(object), wanted);
             if (!touched.empty() && ways.add(object)) {
                 for (const auto& tile : touched) {
                     tiles[tile].ways.add(object.id());
@@ -470,7 +472,7 @@ public:
     }
 
     void cut_area(int64_t id, const std::string& folder) {
-        read_nodes({0, 0}, 0);
+        read_nodes({0, 0, 0, 0});
         read(osmium::osm_entity_bits::relation, [&](const osmium::OSMObject& relation) {
             if (relation.id() == id) {
                 relations.add(relation);
@@ -487,13 +489,13 @@ int main(int argc, char* argv[]) {
     try {
         if (args.size() == 8 && args[0] == "region") {
             cut_region(osmium::Box{std::stod(args[1]), std::stod(args[2]), std::stod(args[3]), std::stod(args[4])}, std::stoull(args[5]), args[6], args[7]);
-        } else if (args.size() >= 6 && args[0] == "tiles") {
-            Map{{args.begin() + 5, args.end()}}.cut_tiles(std::stoi(args[1]), std::stoi(args[2]), std::stoi(args[3]), args[4]);
+        } else if (args.size() >= 7 && args[0] == "tiles") {
+            Map{{args.begin() + 6, args.end()}}.cut_tiles({std::stoi(args[1]), std::stoi(args[2]), std::stoi(args[3]), std::stoi(args[4])}, args[5]);
         } else if (args.size() >= 4 && args[0] == "area") {
             Map{{args.begin() + 3, args.end()}}.cut_area(std::stoll(args[1]), args[2]);
         } else {
             std::cerr << "Usage: cut-map region <west> <south> <east> <north> <most nodes> <output.pbf> <extract.pbf>\n"
-                         "       cut-map tiles <zoom> <x> <y> <folder> <region.pbf>...\n"
+                         "       cut-map tiles <x> <y> <width> <height> <folder> <region.pbf>...\n"
                          "       cut-map area <relation> <folder> <region.pbf>...\n";
             return 2;
         }

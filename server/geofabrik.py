@@ -138,14 +138,14 @@ class Job:
 class Regions:
     """Keeps regions in the cache, and prepares what's missing or old in the background."""
 
-    def __init__(self, settings, cache, take, log, forget):
+    def __init__(self, settings, cache, take, log, arrived):
         self.settings = settings
         self.cache = cache
         # Called with a visitor or None before a region gets prepared, and raises Refused above the limits
         self.take = take
         self.log = log
-        # Called with a region after its new version arrived
-        self.forget = forget
+        # Called with a region that's ready, and with True when it replaces an older version
+        self.arrived = arrived
         self.max_age = settings["MAP_MAX_AGE_HOURS"] * 3600
         megabyte = 1000000
         folder = settings["MAP_EXTRACTS"] or cache.folder / "extracts"
@@ -201,6 +201,10 @@ class Regions:
             self.waiting.append(job)
             self.condition.notify_all()
             return job
+
+    def is_expected(self, place):
+        with self.condition:
+            return any(job and job.place == place for job in [self.running, *self.waiting])
 
     def seconds_until(self, job):
         """Adds up the regions ahead, and expects that they share no extract."""
@@ -270,9 +274,10 @@ class Regions:
                     self.cut(job, extract, path, folder / parts[-1])
             (folder / "parts.json").write_text(json.dumps(parts))
             os.utime(folder / "parts.json", (min(times), min(times)))
+            is_renewed = self.cache.size(self.name(job.place)) > 0
             if not self.cache.adopt(self.name(job.place), folder):
                 raise Refused(503, 600, "The map server has no space left for new regions")
-            self.forget(job.place)
+            self.arrived(job.place, is_renewed)
         except Unavailable as error:
             raise Refused(503, error.wait, str(error))
         finally:
@@ -296,7 +301,7 @@ class Regions:
     def cut(self, job, extract, source, output):
         job.cut_start = time.monotonic()
         south, west, north, east = self.box(job.place, MARGIN)
-        command = ["nice", self.settings["MAP_CUTTER"], "region", west, south, east, north, self.settings["MAP_MAX_NODES"], output, source]
+        command = ["nice", "-n", "19", self.settings["MAP_CUTTER"], "region", west, south, east, north, self.settings["MAP_MAX_NODES"], output, source]
         result = subprocess.run(list(map(str, command)), env={**os.environ, **SMALL_QUEUES}, stderr=subprocess.PIPE, text=True)
         if result.returncode == TOO_MUCH:
             raise Refused(503, 3600, "The map of this region is too large for the map server")
