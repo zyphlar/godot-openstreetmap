@@ -236,12 +236,16 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 	var paths = _make_graph(ways, boxes, uses, nodes, scale, bridges+tunnels, true)
 	# Paths meet every road at its height, and a ramp that is too long has to end at the street
 	var street_refs = _find_street_refs(ways, boxes)
+	var streets = { }
 	var fixed = { }
 	for ref in paths.ids:
 		if roads.ids.has(ref) and road_heights[roads.ids[ref]] > 0.02:
 			fixed[paths.ids[ref]] = road_heights[roads.ids[ref]]
 		elif street_refs.has(ref):
 			fixed[paths.ids[ref]] = 0.0
+			streets[paths.ids[ref]] = street_refs[ref]
+	for index in streets:
+		_level_street(paths, index, _half_width(streets[index], scale), fixed)
 	var path_heights = _solve(paths, crossings, roads, road_heights, fixed)
 	# Paths that touch a street on its way down go along, and all others stay on top
 	var road_depths = _find_depths(roads, _tunnel_depths(roads, tunnel_ids))
@@ -276,14 +280,25 @@ static func _find_crosswalks(roads, ways, boxes) -> Array:
 	var street_refs = _find_street_refs(ways, boxes)
 	return roads.ids.keys().filter(func(ref): return count.get(ref, 0) > 1 and street_refs.has(ref)).map(func(ref): return roads.ids[ref])
 
-# Lists the nodes of roads on the ground, except where a bridge for people passes above them
+# Keeps a path on the ground across the whole width of a street
+static func _level_street(paths, start: int, reach: float, fixed: Dictionary):
+	var queue = [ start ]
+	while !queue.is_empty():
+		var index = queue.pop_back()
+		if paths.points[index].distance_to(paths.points[start]) < reach:
+			for other in paths.to[index]:
+				if !fixed.has(other) and paths.on_bridge[other] == 0:
+					fixed[other] = 0.0
+					queue.append(other)
+
+# Lists the nodes of roads on the ground with their road, except where a bridge for people passes above them
 static func _find_street_refs(ways, boxes) -> Dictionary:
 	var result = { }
 	for id in boxes:
 		var tags = ways[id].tags
 		if tags.has("highway") and !_is_path(ways[id]) and !is_bridge(tags) and !is_road_tunnel(tags):
 			for ref in ways[id].refs:
-				result[ref] = true
+				result[ref] = ways[id]
 	for id in boxes:
 		var way = ways[id]
 		if is_bridge(way.tags):
@@ -717,6 +732,10 @@ static func _come_down(graph, heights: PackedFloat32Array, needs: Array, fixed: 
 					next[other] = true
 		queue = next.keys()
 	var targets = { }
+	# Paths keep the height of a raised street that they touch
+	for index in fixed:
+		if fixed[index] > 0:
+			targets[index] = fixed[index]
 	for need in needs:
 		targets[need.index] = max(targets.get(need.index, 0.0), need.height+(need.extra if graph.for_paths else 0.0))
 	var lowest = _spread(graph, targets, fixed, TUNNEL_SLOPE)
