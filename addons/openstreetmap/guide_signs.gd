@@ -11,6 +11,8 @@ const MIN_SPACE = 60.0
 const CLEARANCE = 11.0
 const POST_DISTANCES = [ 0.8, 2.5, 4.5, 7.0 ]
 const MAX_PLACES = 3
+# Mappers write this for lanes that lead nowhere special
+const NO_PLACES = [ "", "none" ]
 
 # Returns null without destinations, or otherwise what applies to the whole road and to each of its lanes from left to right
 static func parse(tags: Dictionary):
@@ -31,7 +33,7 @@ static func parse(tags: Dictionary):
 	return { whole = whole, lanes = [ ] if lanes.all(is_empty) else lanes, turns = tags.get("turn:lanes:forward", tags.get("turn:lanes", "")).split("|") }
 
 static func _destination(read: Callable) -> Dictionary:
-	var list = func(key): return Array(read.call(key).split(";", false)).map(func(value): return value.strip_edges())
+	var list = func(key): return Array(read.call(key).split(";", false)).map(func(value): return value.strip_edges()).filter(func(value): return !(value.to_lower() in NO_PLACES))
 	return { refs = list.call("destination:ref"), to = list.call("destination:ref:to"), streets = list.call("destination:street"), places = list.call("destination").slice(0, MAX_PLACES) }
 
 static func is_empty(destination) -> bool:
