@@ -1,11 +1,15 @@
-[gd_scene load_steps=4 format=2]
+[gd_scene load_steps=8 format=3]
 
-[ext_resource path="res://addons/openstreetmap/objects.tscn" type="PackedScene" id=1]
-[ext_resource path="res://openstreetmap_demos/car/objects/foliage/tree_maple.tscn" type="PackedScene" id=2]
-[ext_resource path="res://openstreetmap_demos/car/objects/foliage/tree_oak.tscn" type="PackedScene" id=3]
+[ext_resource type="Script" path="res://addons/openstreetmap/forest.gd" id="1"]
+[ext_resource type="PackedScene" path="res://openstreetmap_demos/car/objects/foliage/tree_maple.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://openstreetmap_demos/car/objects/foliage/tree_oak.tscn" id="3"]
+[ext_resource type="ArrayMesh" path="res://openstreetmap_demos/car/objects/foliage/tree_maple_near.res" id="4"]
+[ext_resource type="ArrayMesh" path="res://openstreetmap_demos/car/objects/foliage/tree_oak_near.res" id="5"]
+[ext_resource type="ArrayMesh" path="res://openstreetmap_demos/car/objects/foliage/tree_maple_far.res" id="6"]
+[ext_resource type="ArrayMesh" path="res://openstreetmap_demos/car/objects/foliage/tree_oak_far.res" id="7"]
 
-[node name="Spatial" instance=ExtResource( 1 )]
-
-scenes = [ ExtResource( 2 ), ExtResource( 3 ) ]
-
-
+[node name="Trees" type="Node3D"]
+script = ExtResource("1")
+scenes = Array[PackedScene]([ExtResource("2"), ExtResource("3")])
+near_meshes = Array[Mesh]([ExtResource("4"), ExtResource("5")])
+far_meshes = Array[Mesh]([ExtResource("6"), ExtResource("7")])
