@@ -50,11 +50,8 @@ A complex walkway above a parking garage juts into the road.
 - The steps 1206016180 and 1206016181 and the tunnel 1206016184 are closest to the intersection. The footway bridge 241719009 is about 90 meters away.
 - Check whether the paths rise on ramps that reach into the street. They should start at the height of the garage roof, and steps should climb the whole way within their own length.
 
-## Triple signals at some intersections
-Three sets of traffic lights show up at some intersections.
-
-- The intersection itself has a signal (node 338839041), and three crossings within about 20 meters have `crossing=traffic_signals` (nodes 1806799792, 1806799823 and 7501550698).
-- The crossings probably each add their own lights in `road_network.gd`, where `piece.signs` gets `traffic_signals`. Crossings that belong to an intersection with signals shouldn't.
+## Pedestrian signals
+Crossings with `crossing=traffic_signals` have no signals for people on foot. Draw small ones on the sidewalk at both ends, and let them change together with the lights for the cars.
 
 ## Train crossings and trains
 Railways aren't drawn yet. Draw the tracks first, then crossings, and then a train every now and then.

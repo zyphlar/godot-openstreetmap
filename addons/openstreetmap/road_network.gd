@@ -555,6 +555,22 @@ static func _crossing_style(tags) -> String:
 static func _has_lane(piece, forward) -> bool:
 	return piece.lanes.any(func(lane): return lane.type in [ Lanes.DRIVING, Lanes.BUS ] and lane.forward == forward)
 
+# Tells whether the cars at a crossing already have the lights of an intersection or another signal, and its own lights are only for people on foot
+static func _has_signals_nearby(piece, s: float, node_tags, ends, scale) -> bool:
+	var reach = INTERSECTION_SIZE*scale
+	for i in range(piece.refs.size()):
+		if abs(piece.distances[i]-s) < reach and node_tags.get(piece.refs[i], { }).get("highway", "") == "traffic_signals":
+			return true
+	for at_start in [ true, false ]:
+		if (s if at_start else piece.length-s) > reach:
+			continue
+		# Some mappers put the signals on the roads that lead to the intersection
+		for end in ends.get(piece.refs[0 if at_start else -1], [ ]):
+			for i in range(end.piece.refs.size()):
+				if (end.piece.distances[i] if end.at_start else end.piece.length-end.piece.distances[i]) < reach and node_tags.get(end.piece.refs[i], { }).get("highway", "") == "traffic_signals":
+					return true
+	return false
+
 # Places crossings, stop lines and signs, and keeps lane markings away from them
 static func _add_controls(piece, node_tags, crossing_ways, junctions, ends, claimed, scale):
 	var controls = [ "", "" ]
@@ -595,7 +611,7 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, ends, clai
 					piece.mark_end = min(piece.mark_end, s-half-1.0*scale)
 				else:
 					piece.gaps.append(Vector2(s-half-1.0*scale, s+half+1.0*scale))
-					if crossing_tags.get("crossing", "") == "traffic_signals" or signals:
+					if signals or crossing_tags.get("crossing", "") == "traffic_signals" and !_has_signals_nearby(piece, s, node_tags, ends, scale):
 						for forward in [ true, false ]:
 							if !_has_lane(piece, forward):
 								continue
