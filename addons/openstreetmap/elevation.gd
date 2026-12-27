@@ -39,7 +39,8 @@ const FOOT = 0.8
 const FLAT = 0.15
 # How far a bridge may change the height of the roads around it
 const APPROACH = 450.0
-const PASSES = 3
+# Bridges above bridges need several rounds to settle
+const PASSES = 5
 # Longer road tunnels stay hidden, because streets above them would raise half a city. Neighboring tiles only agree below the size of a tile
 const MAX_TUNNEL = 420.0
 # Bridges count as stacked when the middle of one lies this far inside the other
@@ -565,6 +566,8 @@ static func _can_separate(graph, crossing) -> bool:
 		return true
 	var target = _sample_at(graph.samples[crossing.other], crossing.other_distance)
 	var reached = { _sample_at(graph.samples[crossing.bridge], crossing.distance): 0.0 }
+	if reached.has(target):
+		return false
 	var queue = reached.keys()
 	while !queue.is_empty():
 		var next = { }
@@ -605,9 +608,10 @@ static func _solve(graph, crossings, lower, lower_heights, fixed, crosswalks: Ar
 		var targets = base.duplicate()
 		var known = heights if lower_heights == null else lower_heights
 		for need in needs:
-			need.height = need.space+(known[need.below] if need.below >= 0 else 0.0)
+			# Smoothing takes some height away, and only that has to be added
 			if turn > 0:
 				need.extra += max(0.0, need.height-heights[need.index])
+			need.height = need.space+(known[need.below] if need.below >= 0 else 0.0)
 			targets[need.index] = max(targets.get(need.index, 0.0), need.height+need.extra)
 		level = _keep_level(graph, needs, fixed, crosswalks)
 		heights = _spread(graph, targets, level)
