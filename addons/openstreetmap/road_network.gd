@@ -42,6 +42,8 @@ const DRIVEWAY_SIZE = 6.0
 const JOIN_REACH = 120.0
 # Deeper overlaps come from inaccurate maps, and a wall would block a lane
 const MAX_SHARED = 3.0
+# The corners of a junction may lie this far inside its own roads and still get a wall
+const SEAM = 0.75
 const DECK_EDGE = 0.3
 const DECK_THICKNESS = 0.8
 # Decks stay open below when there is at least this much room above a creek
@@ -1449,7 +1451,7 @@ static func _deck_overlap(point, height, own: Array, grid, junctions, links, sca
 		if t >= 0 and t <= 1 and abs(lerp(piece.heights[i], piece.heights[i+1], t)-height) < 1.5*scale:
 			var across = (point-piece.positions[i]).dot(_normal(along.normalized()))
 			var depth = min(across-piece.bounds[i][0], piece.bounds[i][-1]-across)
-			if depth <= 0:
+			if depth <= 0 or own_junction != null and depth < SEAM*scale and own.any(func(other): return is_same(other, piece)):
 				continue
 			if depth > MAX_SHARED*scale or _joins_near(point, own, [ piece ], links, scale) or _shares_wall_of(own[0], piece):
 				return INF
