@@ -71,6 +71,7 @@ jump={
 
 literal_buildings=true
 traffic=true
+traffic.web=false
 
 [physics]
 

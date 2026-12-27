@@ -76,7 +76,7 @@ const MATERIAL_KEYS = {
 var map_server : String = EnvFile.map_server()
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
 # Turn this on in the project settings to get cars, cyclists and pedestrians
-var traffic : bool = ProjectSettings.get_setting("openstreetmap/traffic", false)
+var traffic : bool = ProjectSettings.has_setting("openstreetmap/traffic") and ProjectSettings.get_setting_with_override("openstreetmap/traffic")
 
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const Artworks = preload("res://addons/openstreetmap/artworks.gd")

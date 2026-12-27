@@ -82,7 +82,7 @@ Bridges rise just far enough to leave room above the roads, railways and paths b
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
 
 ## Traffic
-Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings on) to get a few cars, cyclists and pedestrians. It's on in the demos and off for other projects, and a map without it does no extra work.
+Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings on) to get a few cars, cyclists and pedestrians. It's on in the demos and off for other projects, and a map without it does no extra work. Settings can differ by platform, and the demos turn traffic off in browsers with `openstreetmap/traffic.web`.
 
 - `traffic_lanes.gd` turns the roads and paths of a tile into lanes in the background. Cars use the lanes of streets, cyclists use bike lanes, cycleways and quiet streets, and pedestrians use sidewalks, footways and crossings.
 - `traffic.gd` moves everyone around the center of the map. Cars keep to `maxspeed`, turn where the lane allows it, wait at red lights and stop signs, and take turns at junctions. Change `cars`, `cyclists`, `pedestrians` and `radius` on `traffic.tscn` for busier streets.
