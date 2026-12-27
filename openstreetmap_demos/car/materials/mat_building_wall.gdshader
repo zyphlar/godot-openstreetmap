@@ -1,5 +1,5 @@
 shader_type spatial;
-// Browsers with fingerprinting protection only offer 8 textures, and Godot needs some of them itself
+// Browsers with fingerprinting protection only offer 8 textures and 8 varyings, and Godot needs most of them itself
 render_mode blend_mix,depth_draw_opaque,cull_back,diffuse_lambert_wrap,specular_schlick_ggx;
 
 #include "res://addons/openstreetmap/materials/building_tint.gdshaderinc"
@@ -27,7 +27,6 @@ uniform sampler2D interior_tex : source_color;
 // The widths of the bays from buildings.gd in meters
 const float bay_widths[7] = float[](2.8, 3.2, 3.9, 3.5, 1.55, 3.5, 6.0);
 
-varying vec3 oI;
 varying vec2 kind_levels;
 
 vec3 hsv_to_rgb(vec3 c) {
@@ -36,7 +35,8 @@ vec3 hsv_to_rgb(vec3 c) {
 	return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
 }
 
-vec2 interior_uv(vec2 uv, vec3 rand) {
+// Pass the direction from the camera in oI, measured along the wall, down and out of it
+vec2 interior_uv(vec2 uv, vec3 rand, vec3 oI) {
 	//calculate wall locations
 	vec3 walls = step(vec3(0.0), oI);
 
@@ -70,11 +70,6 @@ void vertex() {
 	kind_levels = CUSTOM0.xy;
 	UV=UV*uv1_scale.xy+uv1_offset.xy;
 	UV2=UV2*uv2_scale.xy+uv2_offset.xy;
-
-	mat4 inv_modelview = inverse(MODELVIEW_MATRIX);
-	vec3 oE = inv_modelview[3].xyz;
-	oI = VERTEX - oE;
-	oI = vec3(dot(TANGENT, oI), -dot(BINORMAL, oI), dot(NORMAL, oI));
 }
 
 vec3 rand3(vec2 x) {
@@ -84,6 +79,7 @@ vec3 rand3(vec2 x) {
 }
 
 void fragment() {
+	vec3 oI = vec3(dot(TANGENT, VERTEX), -dot(BINORMAL, VERTEX), dot(NORMAL, VERTEX));
 	vec2 base_uv = vec2(floor(UV.x)+clamp((fract(UV.x)-(1.0-1.0/UV.y)*0.5)*UV.y, 0.0, 1.0), UV2.y);
 	vec2 base_uv2 = UV2;
 	vec4 albedo_tex = texture(texture_albedo,base_uv);
@@ -109,7 +105,7 @@ void fragment() {
 	NORMAL_MAP_DEPTH = normal_scale;
 	ALBEDO.rgb = mix(ALBEDO.rgb,detail,1.0-albedo_tex.a);
 	vec3 rand = rand3(floor(UV));
-	vec4 interior = texture(interior_tex, interior_uv(fract(base_uv), rand)).rgba;
+	vec4 interior = texture(interior_tex, interior_uv(fract(base_uv), rand, oI)).rgba;
 	interior.xyz = mix(hsv_to_rgb(vec3(dot(rand, vec3(2.0)), 0.3, 0.95)), interior.xyz, interior.a);
 	EMISSION = 0.5*(1.0-ROUGHNESS)*interior.rgb*(material == GLASS ? 0.0 : 1.0);
 	METALLIC = mix(wall_metallic, METALLIC, albedo_tex.a);
@@ -124,7 +120,7 @@ void fragment() {
 		float glass = building_kind(kind, meters, bay, kind_levels.y * 3.0, 3.0, kind_levels.x > 0.0, dot(round(COLOR.rgb * 255.0), vec3(0.37, 0.61, 0.13)), blur, wall, pane);
 		// Rooms differ between levels
 		rand = rand3(vec2(floor(UV.x), floor(meters.y / 3.0) + 7.0));
-		vec4 room = texture(interior_tex, interior_uv(fract(pane), rand));
+		vec4 room = texture(interior_tex, interior_uv(fract(pane), rand, oI));
 		vec3 room_color = mix(hsv_to_rgb(vec3(dot(rand, vec3(2.0)), 0.3, 0.95)), room.rgb, room.a);
 		ALBEDO = mix(wall, vec3(0.03, 0.04, 0.05), glass);
 		EMISSION = 0.22 * glass * room_color * step(0.35, rand.y);
