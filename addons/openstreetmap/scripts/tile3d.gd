@@ -88,6 +88,10 @@ func update_tile(twm_file_name, osm_file_name):
 			http.download(osm.finished_url(x, y), finished_file, self, "update_tile", [twm_file_name, osm_file_name], true)
 			return
 	if !FileAccess.file_exists(osm_file_name):
+		if get_parent().is_expected(Vector2i(x, y)):
+			# The map calls resume_loading when the server is done
+			set_state("Waiting")
+			return
 		set_state("Downloading")
 		http.download(osm.map_url(osm_x, osm_y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
 		return

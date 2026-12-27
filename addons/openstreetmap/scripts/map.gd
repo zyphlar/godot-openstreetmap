@@ -102,33 +102,59 @@ func is_ahead(tile_x: int, tile_y: int) -> bool:
 
 # Places whose tiles the map server converted, and this device only has to download them
 var finished_places = { }
+# Places whose tiles the map server converts soon, and browsers wait for them because they take much longer to do it themselves
+var expected_places = { }
+# Browsers convert the tiles after all when the server finishes nothing for this many milliseconds
+const SERVER_PATIENCE = 30000
+var progress_time = 0
 # Tiles without data wait for the answer, because it tells where to get them
 var is_asking = false
-var next_question = 0.0
-# The server goes on converting while people look at the loading screen
-const QUESTION_INTERVAL = 5.0
+var question_time = 0
+# The server goes on converting while people look at the loading screen, and these are milliseconds
+const QUESTION_INTERVAL = 5000
+const EXPECTED_INTERVAL = 2000
+
+func is_expected(place: Vector2i) -> bool:
+	return expected_places.has(place)
+
+func is_waiting_for_server() -> bool:
+	return tiles.any(func(t): return is_needed(t) and t.data.is_empty() and !is_finished(Vector2i(t.x, t.y)) and (is_loading or is_expected(Vector2i(t.x, t.y))))
 
 func ask_for_finished_tiles():
 	var rings = size+rings_ahead
-	next_question = loading_time+QUESTION_INTERVAL
+	progress_time = Time.get_ticks_msec()
+	question_time = progress_time
 	is_asking = osm.map_server != "" and http.ask(osm.finished_list_url(x, y, rings), receive_answer.bind(Vector2i(x, y), rings))
 
 func repeat_question():
-	next_question = loading_time+QUESTION_INTERVAL
-	http.ask(osm.finished_list_url(x, y, size+rings_ahead), receive_answer.bind(Vector2i(x, y), size+rings_ahead))
+	question_time = Time.get_ticks_msec()
+	if !http.ask(osm.finished_list_url(x, y, size+rings_ahead), receive_answer.bind(Vector2i(x, y), size+rings_ahead)):
+		receive_answer(null, Vector2i(x, y), size+rings_ahead)
 
 func receive_answer(answer, place: Vector2i, rings: int):
 	var is_useful = is_asking
 	is_asking = false
 	var width = 2*rings+1
 	var states = str(answer.get("tiles", "")) if answer is Dictionary else ""
-	if answer is Dictionary:
+	# Downloads that wait for a region know more about it
+	if answer is Dictionary and (answer.has("preparing") or !http.is_waiting()):
 		http.set_preparation(answer.get("preparing"))
+	if http.is_preparing():
+		progress_time = Time.get_ticks_msec()
+	var old_places = expected_places
+	if answer is Dictionary:
+		expected_places = { }
 	for i in range(min(states.length(), width*width)):
 		var tile = place+Vector2i(i%width-rings, i/width-rings)
 		if states[i] == "1" and !finished_places.has(tile):
 			finished_places[tile] = true
+			progress_time = Time.get_ticks_msec()
 			is_useful = true
+		elif states[i] == "2" and OS.has_feature("web"):
+			expected_places[tile] = true
+	if Time.get_ticks_msec()-progress_time > SERVER_PATIENCE:
+		expected_places = { }
+	is_useful = is_useful or old_places.keys().any(func(tile): return !is_expected(tile))
 	if !is_useful:
 		return
 	for t in tiles:
@@ -163,12 +189,12 @@ func _process(delta):
 		if next == -1:
 			break
 		start_job(jobs.pop_at(next))
+	if Time.get_ticks_msec()-question_time > (QUESTION_INTERVAL if expected_places.is_empty() else EXPECTED_INTERVAL) and is_waiting_for_server():
+		repeat_question()
 	if is_loading:
 		# The patience for neighbors starts when the server has a map at all
 		if !http.is_preparing():
 			loading_time += delta
-		if loading_time > next_question and tiles.any(func(t): return is_needed(t) and t.data.is_empty() and !is_finished(Vector2i(t.x, t.y))):
-			repeat_question()
 		if is_loaded():
 			is_loading = false
 			quiet_downloads.append_array(later_downloads)
@@ -204,7 +230,6 @@ func start_job(job):
 # Starts over when the center jumps again
 func start_loading():
 	loading_time = 0.0
-	next_question = QUESTION_INTERVAL
 	if !is_loading:
 		is_loading = true
 		loading_started.emit()
@@ -366,6 +391,8 @@ func plan_quiet_downloads():
 				var place = Vector2i(tile_x, tile_y)
 				if is_finished(place):
 					quiet_downloads.append({ url = osm.finished_url(tile_x, tile_y), file = osm.finished_file(tile_x, tile_y), place = place })
+					continue
+				if is_expected(place):
 					continue
 				# This device converts the others, and needs the maps of their neighbors
 				for map in [ place ]+osm.NEIGHBORS.map(func(neighbor): return place+neighbor):
