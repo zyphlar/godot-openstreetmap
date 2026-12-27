@@ -286,6 +286,15 @@ class MapServerTest(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), self.geofabrik.body)
             self.assertEqual(len(self.geofabrik.downloads), 1)
 
+    def test_areas_wait_for_the_region_that_gets_prepared(self):
+        self.start()
+        self.geofabrik.delay = 0.3
+        self.assertEqual(self.ask("/16/%d/%d.osm.gz" % (X, Y))[0], 503)
+        status, data, headers = self.ask("/area/20.osm.gz")
+        self.assertEqual((status, "seconds" in json.loads(data)), (503, True))
+        self.wait_for_regions()
+        self.assertEqual((self.ask("/area/20.osm.gz")[0], self.ask("/area/999.osm.gz")[0]), (200, 404))
+
     def test_limits_new_blocks(self):
         self.start(MAP_NEW_BLOCKS_PER_HOUR=1)
         self.assertEqual([self.tile(X)[0], self.tile(X + 1)[0], self.tile(X + 16)[0]], [200, 200, 429])

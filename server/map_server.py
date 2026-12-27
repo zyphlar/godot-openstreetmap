@@ -357,6 +357,10 @@ class Maps:
         with self.wait_for_cutter():
             source = next((name for name in self.cache.names("region_") if int(id) in self.list_areas(name)), None)
             if not source:
+                preparing = self.regions.running
+                if preparing:
+                    # Devices with a stored map ask for its areas before its region is back
+                    raise self.regions.tell(preparing)
                 return None
             self.take_block(visitor)
             return self.cut(source, "area_" + id, ["area", id], "area.osm.gz")
