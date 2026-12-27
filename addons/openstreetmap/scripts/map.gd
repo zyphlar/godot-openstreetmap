@@ -1,7 +1,6 @@
 extends Node3D
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
-const ALL_NEIGHBORS = 255
 const TRAFFIC = "res://addons/openstreetmap/traffic.tscn"
 
 @export var tile_model: String = "res://addons/openstreetmap/tile3d.tscn"
@@ -54,6 +53,7 @@ func _ready():
 	for d in [ "user://tiles3d", "user://tiles3d/osm", "user://tiles3d/twm" ]:
 		if !DirAccess.dir_exists_absolute(d):
 			DirAccess.make_dir_absolute(d)
+	osm.remove_old_tiles()
 	# Browsers without threads let every tile build its own meshes, one in each frame
 	if !OS.has_feature("nothreads"):
 		builder_sets.append(make_builders())
@@ -70,6 +70,7 @@ func make_builders() -> Array:
 
 func _exit_tree():
 	http.cancel()
+	http.cancel_question()
 	jobs.clear()
 	http.downloaded.disconnect(check_neighbors)
 	for job in running_jobs:
@@ -98,7 +99,44 @@ func is_ahead(tile_x: int, tile_y: int) -> bool:
 		return false
 	return (tile_x == x+ahead.x*(size+1) and abs(tile_y-y) <= size) or (tile_y == y+ahead.y*(size+1) and abs(tile_x-x) <= size)
 
+# Places whose tiles the map server converted, and this device only has to download them
+var finished_places = { }
+# Tiles without data wait for the answer, because it tells where to get them
+var is_asking = false
+var next_question = 0.0
+# The server goes on converting while people look at the loading screen
+const QUESTION_INTERVAL = 5.0
+
+func ask_for_finished_tiles():
+	var rings = size+rings_ahead
+	next_question = loading_time+QUESTION_INTERVAL
+	is_asking = osm.map_server != "" and http.ask(osm.finished_list_url(x, y, rings), receive_answer.bind(Vector2i(x, y), rings))
+
+func repeat_question():
+	next_question = loading_time+QUESTION_INTERVAL
+	http.ask(osm.finished_list_url(x, y, size+rings_ahead), receive_answer.bind(Vector2i(x, y), size+rings_ahead))
+
+func receive_answer(answer, place: Vector2i, rings: int):
+	var is_useful = is_asking
+	is_asking = false
+	var width = 2*rings+1
+	var states = str(answer.get("tiles", "")) if answer is Dictionary else ""
+	for i in range(min(states.length(), width*width)):
+		var tile = place+Vector2i(i%width-rings, i/width-rings)
+		if states[i] == "1" and !finished_places.has(tile):
+			finished_places[tile] = true
+			is_useful = true
+	if !is_useful:
+		return
+	for t in tiles:
+		if is_needed(t) and t.data.is_empty() and !running_jobs.any(func(job): return job.tile == t):
+			t.resume_loading()
+	plan_quiet_downloads()
+
 func queue_job(job):
+	if job.has("is_finished"):
+		# Saves the work of converting a tile that still waits for its turn
+		jobs = jobs.filter(func(other): return other.tile != job.tile or other.has("is_finished"))
 	if !(jobs+running_jobs).any(func(other): return other.tile == job.tile and other.x == job.x and other.y == job.y):
 		jobs.append(job)
 
@@ -124,10 +162,12 @@ func _process(delta):
 		start_job(jobs.pop_at(next))
 	if is_loading:
 		loading_time += delta
+		if loading_time > next_question and tiles.any(func(t): return is_needed(t) and t.data.is_empty() and !is_finished(Vector2i(t.x, t.y))):
+			repeat_question()
 		if is_loaded():
 			is_loading = false
-			quiet_downloads.append_array(outdated_maps)
-			outdated_maps = [ ]
+			quiet_downloads.append_array(later_downloads)
+			later_downloads = [ ]
 			loading_finished.emit()
 
 func get_max_jobs() -> int:
@@ -159,6 +199,7 @@ func start_job(job):
 # Starts over when the center jumps again
 func start_loading():
 	loading_time = 0.0
+	next_question = QUESTION_INTERVAL
 	if !is_loading:
 		is_loading = true
 		loading_started.emit()
@@ -187,7 +228,8 @@ func tiles_to_load() -> int:
 # Tiles that may have new neighbors, and maps that would be good to have
 var unchecked_tiles = [ ]
 var quiet_downloads = [ ]
-var outdated_maps = [ ]
+# These wait until the loading screen is gone
+var later_downloads = [ ]
 
 # Counts the maps that came in since the scene started
 var arrived_maps = 0
@@ -221,14 +263,28 @@ func download_next():
 			break
 
 func look_for_map(next):
-	if !FileAccess.file_exists(next.file):
+	if next.has("place"):
+		look_for_finished_tile(next)
+	elif !FileAccess.file_exists(next.file):
 		http.download_quietly(next.url, next.file)
 	elif osm.is_outdated(next.file):
 		if is_loading:
 			# Newer copies can wait until the game runs
-			outdated_maps.append(next)
+			later_downloads.append(next)
 		else:
 			http.download_quietly(next.url, next.file)
+
+func look_for_finished_tile(next):
+	var place = next.place
+	var is_stored = FileAccess.file_exists(next.file)
+	if is_stored or osm.has_twm(place.x, place.y):
+		var file = next.file if is_stored else osm.map_file(place.x, place.y)
+		if FileAccess.file_exists(file) and !osm.is_outdated(file):
+			return
+	if is_loading and (is_stored or !(is_in_view(place.x, place.y) or is_ahead(place.x, place.y))):
+		later_downloads.append(next)
+	else:
+		http.download_quietly(next.url, next.file)
 
 # False when nothing is missing, and also after a failure stops the quiet downloads
 func is_expecting_maps() -> bool:
@@ -238,7 +294,10 @@ func replace_map(renewed: Dictionary):
 	osm.replace_map(renewed)
 	if renewed.is_changed:
 		for t in tiles:
-			if is_needed(t) and !t.data.is_empty() and !FileAccess.file_exists(osm.twm_file(t.x, t.y)):
+			var is_replaced = !FileAccess.file_exists(osm.twm_file(t.x, t.y))
+			if FileAccess.file_exists(osm.finished_file(t.x, t.y)):
+				is_replaced = renewed.file == osm.finished_file(t.x, t.y)
+			if is_replaced and is_needed(t) and !t.data.is_empty():
 				t.refresh()
 
 # Hidden tiles that may be able to start, and every arriving map gives them another chance
@@ -260,7 +319,7 @@ func prepare_tile(place: Vector2i):
 		# Tiles lose their downloads when the center moves
 		if !http.is_downloading_quietly():
 			tile.resume_loading()
-	elif FileAccess.file_exists(osm.map_file(place.x, place.y)) and (quiet_downloads.is_empty() or osm.existing_neighbors(place.x, place.y) == ALL_NEIGHBORS):
+	elif FileAccess.file_exists(osm.finished_file(place.x, place.y)) or (FileAccess.file_exists(osm.map_file(place.x, place.y)) and (quiet_downloads.is_empty() or osm.existing_neighbors(place.x, place.y) == osm.ALL_NEIGHBORS)):
 		# Tiles that start after their neighbors arrived don't have to be converted again
 		tile = get_free_tile()
 		tile.hide()
@@ -282,17 +341,32 @@ func get_free_tile():
 		tile.add_child(o.instantiate())
 	return tile
 
-# Looks for newer copies of the maps in view, and gets the rings around them ready for the next borders
+func is_finished(place: Vector2i) -> bool:
+	return finished_places.has(place) or FileAccess.file_exists(osm.finished_file(place.x, place.y))
+
+# Looks for newer copies of what's in view, and gets the rings around it ready for the next borders
 func plan_quiet_downloads():
 	quiet_downloads = [ ]
-	outdated_maps = [ ]
+	later_downloads = [ ]
 	if osm.map_server == "":
 		return
-	for ring in range(size+rings_ahead+1):
+	var rings = size+rings_ahead
+	# A map that isn't available stops the downloads for a while, and finished tiles come first
+	var maps = { }
+	for ring in range(rings+1):
 		for tile_x in range(x-ring, x+ring+1):
 			for tile_y in range(y-ring, y+ring+1):
-				if max(abs(tile_x-x), abs(tile_y-y)) == ring:
-					quiet_downloads.append({ url = osm.map_url(tile_x, tile_y), file = osm.map_file(tile_x, tile_y) })
+				if max(abs(tile_x-x), abs(tile_y-y)) != ring:
+					continue
+				var place = Vector2i(tile_x, tile_y)
+				if is_finished(place):
+					quiet_downloads.append({ url = osm.finished_url(tile_x, tile_y), file = osm.finished_file(tile_x, tile_y), place = place })
+					continue
+				# This device converts the others, and needs the maps of their neighbors
+				for map in [ place ]+osm.NEIGHBORS.map(func(neighbor): return place+neighbor):
+					if !maps.has(map) and max(abs(map.x-x), abs(map.y-y)) <= rings:
+						maps[map] = { url = osm.map_url(map.x, map.y), file = osm.map_file(map.x, map.y) }
+	quiet_downloads.append_array(maps.values())
 
 func renew_areas(ids: Array):
 	for id in ids:
@@ -301,11 +375,13 @@ func renew_areas(ids: Array):
 
 # Tiles with bridges need their neighbors, and only the one in the center doesn't wait for them while the game runs
 func is_ready(job) -> bool:
+	if job.has("is_finished"):
+		return true
 	if is_loading and loading_time < NEIGHBOR_PATIENCE and is_expecting_maps():
 		# File access is slow, and only new maps change the answer
 		if job.get("checked_maps", -1) != arrived_maps:
 			job.checked_maps = arrived_maps
-			job.has_neighbors = osm.existing_neighbors(job.x, job.y) == ALL_NEIGHBORS
+			job.has_neighbors = osm.existing_neighbors(job.x, job.y) == osm.ALL_NEIGHBORS
 		return job.has_neighbors
 	return http.is_idle() or (job.x == x and job.y == y) or !osm.is_near_bridges(job.x, job.y)
 
@@ -346,6 +422,7 @@ func set_center(p):
 		x = _x
 		y = _y
 		http.cancel()
+		ask_for_finished_tiles()
 		var needed_tiles = []
 		for tile_x in range(x-size, x+size+1):
 			for tile_y in range(y-size, y+size+1):
@@ -361,7 +438,8 @@ func set_center(p):
 		for t in tiles:
 			t.visible = is_in_view(t.x, t.y)
 		check_neighbors()
-		plan_quiet_downloads()
+		if !is_asking:
+			plan_quiet_downloads()
 		if is_jump:
 			start_loading()
 	for t in tiles:

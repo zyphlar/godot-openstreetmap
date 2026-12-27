@@ -22,6 +22,13 @@ var save_task = -1
 var saved_request = null
 var save_result = { }
 
+# Small questions to the map server don't wait for the downloads
+var asker = HTTPRequest.new()
+var answer_method = Callable()
+const ANSWER_TIMEOUT = 4.0
+# Servers that don't convert tiles only get asked once
+var can_ask = true
+
 signal downloaded(file)
 var wait_timer = Timer.new()
 
@@ -31,6 +38,9 @@ func _ready():
 	wait_timer.one_shot = true
 	wait_timer.timeout.connect(process_queue)
 	add_child(wait_timer)
+	asker.timeout = ANSWER_TIMEOUT
+	asker.request_completed.connect(_on_answer)
+	add_child(asker)
 	request_completed.connect(_on_HTTPRequest_completed)
 
 # Interfaces can tell people that the download continues later
@@ -99,6 +109,21 @@ func add_request(url: String, file: String, actions: Array, is_optional: bool, i
 		queue.append({ url = url, file = file, is_optional = is_optional, is_quiet = is_quiet, tries = 0, actions = actions })
 	process_queue()
 
+# Calls the method with the JSON of the answer or null, and a newer question replaces an older one
+func ask(url: String, method: Callable) -> bool:
+	asker.cancel_request()
+	answer_method = method
+	return can_ask and asker.request(url, [ ] if OS.has_feature("web") else HEADERS) == OK
+
+func _on_answer(result, response_code, _headers, body):
+	can_ask = response_code != 404
+	if answer_method.is_valid():
+		answer_method.call(JSON.parse_string(body.get_string_from_utf8()) if result == RESULT_SUCCESS and response_code == 200 else null)
+
+func cancel_question():
+	asker.cancel_request()
+	answer_method = Callable()
+
 func cancel():
 	queue.clear()
 	if downloading:
@@ -135,7 +160,8 @@ func finish_save():
 	var request = saved_request
 	saved_request = null
 	if save_result.is_valid:
-		bridge_files[request.file] = save_result.has_bridges
+		if !osm.is_finished_file(request.file):
+			bridge_files[request.file] = save_result.has_bridges
 		if FileAccess.file_exists(request.file):
 			renewed.append(save_result)
 		else:
@@ -155,7 +181,8 @@ func finish_request(request, is_downloaded: bool, headers: PackedStringArray, pr
 		queue.pop_front()
 		process_queue()
 		return
-	if !is_downloaded and (request.tries < MAX_TRIES or !request.is_optional):
+	# The device converts a tile itself when the finished one doesn't arrive
+	if !is_downloaded and !osm.is_finished_file(request.file) and (request.tries < MAX_TRIES or !request.is_optional):
 		# Maps that are needed stay in the queue, and the others get their turn first
 		var wait = get_wait(headers, request.tries)
 		print("Trying "+request.file+" again in "+str(wait)+" s ("+problem+")")
@@ -190,13 +217,17 @@ static func write(file: String, data: PackedByteArray) -> bool:
 	var output = FileAccess.open(file, FileAccess.WRITE)
 	return output != null and output.store_buffer(data)
 
-# Checks a finished download and stores it next to its file, and pages or incomplete answers that aren't map data stay invalid
+static func is_map(data: PackedByteArray) -> bool:
+	var start = data.slice(0, 300).get_string_from_utf8()
+	var end = data.slice(max(0, data.size()-600)).get_string_from_utf8()
+	return start.contains("<osm") and end.contains("</osm>")
+
+# Checks a complete download and stores it next to its file, and pages or incomplete answers that aren't map data stay invalid
 func save(file: String, answer: Dictionary):
 	var packed = FileAccess.get_file_as_bytes("user://http_download")
 	var data = osm.unpack(packed)
-	var start = data.slice(0, 300).get_string_from_utf8()
-	var end = data.slice(max(0, data.size()-600)).get_string_from_utf8()
-	if !start.contains("<osm") or !end.contains("</osm>"):
+	var is_finished = osm.is_finished_file(file)
+	if !(osm.is_finished_tile(data) if is_finished else is_map(data)):
 		return
 	if packed.size() == data.size():
 		# Browsers unpack some answers on their own
@@ -208,5 +239,5 @@ func save(file: String, answer: Dictionary):
 	elif !write(file+NEW, packed):
 		return
 	answer.is_changed = data != old_data
-	answer.has_bridges = [ data, old_data ].any(func(bytes): return osm.mentions_bridges(bytes))
+	answer.has_bridges = !is_finished and [ data, old_data ].any(func(bytes): return osm.mentions_bridges(bytes))
 	answer.is_valid = true

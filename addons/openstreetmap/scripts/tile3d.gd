@@ -73,6 +73,20 @@ func resume_loading():
 
 # Called again after every download until nothing is missing
 func update_tile(twm_file_name, osm_file_name):
+	var finished_file = osm.finished_file(x, y)
+	if FileAccess.file_exists(finished_file):
+		set_state("Waiting")
+		get_parent().queue_job(make_finished_job())
+		return
+	if !osm.has_twm(x, y) or !FileAccess.file_exists(osm_file_name):
+		if get_parent().is_asking:
+			# The map calls resume_loading after the answer
+			set_state("Waiting")
+			return
+		if get_parent().finished_places.has(Vector2i(x, y)) and !http.failed.has(finished_file):
+			set_state("Downloading")
+			http.download(osm.finished_url(x, y), finished_file, self, "update_tile", [twm_file_name, osm_file_name], true)
+			return
 	if !FileAccess.file_exists(osm_file_name):
 		set_state("Downloading")
 		http.download(osm.map_url(osm_x, osm_y), osm_file_name, self, "update_tile", [twm_file_name, osm_file_name])
@@ -80,17 +94,30 @@ func update_tile(twm_file_name, osm_file_name):
 	set_state("Waiting")
 	get_parent().queue_job({ tile = self, x = x, y = y, osm_x = osm_x, osm_y = osm_y, twm_file_name = twm_file_name, osm_file_name = osm_file_name, failed = http.failed.duplicate() })
 
+func make_finished_job() -> Dictionary:
+	return { tile = self, x = x, y = y, twm_file_name = osm.finished_file(x, y), is_finished = true }
+
 # Call this when maps of neighbors arrived after the tile was drawn, because bridges reach across the border
 func refresh():
+	if FileAccess.file_exists(osm.finished_file(x, y)):
+		var job = make_finished_job()
+		job.old_data = data
+		get_parent().queue_job(job)
+		return
 	var twm_file_name = osm.twm_file(x, y)
 	get_parent().queue_job({ tile = self, x = x, y = y, osm_x = osm_x, osm_y = osm_y, twm_file_name = twm_file_name, osm_file_name = osm.map_file(osm_x, osm_y), old_data = data })
 
 # Runs outside the main thread, and several of these may run at the same time
 static func run_job(job):
 	var is_complete = true
-	job.neighbors = osm.existing_neighbors(job.x, job.y)
-	var is_current = osm.is_twm_current(job.twm_file_name, job.x, job.y)
-	if job.has("old_data"):
+	var is_finished = job.has("is_finished")
+	job.neighbors = osm.ALL_NEIGHBORS if is_finished else osm.existing_neighbors(job.x, job.y)
+	var is_current = is_finished or osm.is_twm_current(job.twm_file_name, job.x, job.y)
+	if is_finished:
+		if !osm.is_finished_tile(osm.read_file(job.twm_file_name)):
+			DirAccess.remove_absolute(job.twm_file_name)
+			return
+	elif job.has("old_data"):
 		if is_current:
 			return
 		is_complete = osm.gen_twm(job.osm_file_name, job.twm_file_name, job.x, job.y)
@@ -129,18 +156,19 @@ func finish_job(job):
 	elif job.has("data"):
 		show_data(job.data, job.built)
 	elif !job.has("downloads"):
-		# The stored map was damaged, and the check deleted it
-		update_tile(job.twm_file_name, job.osm_file_name)
+		# The stored map or finished tile was damaged, and the check deleted it
+		resume_loading()
 	else:
 		set_state("Downloading")
 		http.download(job.downloads[0].url, job.downloads[0].file, self, "update_tile", [job.twm_file_name, job.osm_file_name], true)
 
 static func read_twm(twm_file_name) -> Dictionary:
 	var result = {}
-	var file = FileAccess.open(twm_file_name, FileAccess.READ)
+	var file = StreamPeerBuffer.new()
+	file.data_array = osm.read_file(twm_file_name)
 	# Skips the id, the version and the building setting
 	file.seek(4)
-	result.neighbors = file.get_8()
+	result.neighbors = file.get_u8()
 	result.buildings = file.get_var()
 	# Grass and water
 	result.merge(file.get_var())
@@ -148,7 +176,7 @@ static func read_twm(twm_file_name) -> Dictionary:
 	result.roads = result.road_network.outlines
 	result.deck_grid = Bridges.deck_grid(result.road_network)
 	for object_type in [ "trees", "traffic_lights", "postboxes", "fountains" ]:
-		var object_count = file.get_16()
+		var object_count = file.get_u16()
 		var positions_list = PackedVector2Array()
 		for i in range(object_count):
 			var ox = file.get_float()
@@ -158,7 +186,6 @@ static func read_twm(twm_file_name) -> Dictionary:
 	result.artworks = file.get_var()
 	# Outlines of rivers and lakes that have a file of their own
 	result.areas = file.get_var()
-	file.close()
 	return result
 
 # Draws one map object per frame, and starts with those that cars and people stand on. Loading screens get the whole tile at once
@@ -178,7 +205,8 @@ func show_data(new_data, built_objects = { }):
 			if !is_same(data, new_data) or !is_inside_tree():
 				return
 	get_parent().generate_ground_texture(self)
-	get_parent().renew_areas(data.areas)
+	if !FileAccess.file_exists(osm.finished_file(x, y)):
+		get_parent().renew_areas(data.areas)
 	set_state("Ready")
 
 func set_ground_texture(t):
