@@ -41,7 +41,10 @@ import/blender/enabled=false
 [importer_defaults]
 
 texture={
-"mipmaps/generate": true
+"compress/lossy_quality": 0.75,
+"compress/mode": 1,
+"mipmaps/generate": true,
+"process/size_limit": 1024
 }
 
 [input]
