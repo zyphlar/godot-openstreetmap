@@ -54,17 +54,6 @@ offset_bottom = 65.0
 focus_mode = 0
 text = "Full screen"
 
-[node name="Location" type="Button" parent="."]
-visible = false
-anchors_preset = 1
-anchor_left = 1.0
-anchor_right = 1.0
-offset_left = -142.0
-offset_bottom = 60.0
-grow_horizontal = 0
-focus_mode = 0
-text = "Location"
-
 [node name="Loading" type="Label" parent="."]
 anchors_preset = 8
 anchor_left = 0.5
@@ -104,5 +93,4 @@ text = "© OpenStreetMap contributors"
 uri = "https://www.openstreetmap.org/copyright"
 
 [connection signal="pressed" from="FullScreen" to="." method="fill_screen"]
-[connection signal="pressed" from="Location" to="." method="_on_Location_pressed"]
 [connection signal="pressed" from="BackToMenu" to="." method="_on_BackToMenu_pressed"]

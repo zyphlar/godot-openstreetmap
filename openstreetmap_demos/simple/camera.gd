@@ -27,11 +27,6 @@ func set_target_pos(pos):
 	target_pos = Vector3(pos.x, 0, pos.z)
 	moving = true
 
-func teleport(_lat, _lon):
-	moving = false
-	position = Vector3(0, 0, 0)
-	reset_physics_interpolation()
-
 func get_zoom():
 	return zoom
 

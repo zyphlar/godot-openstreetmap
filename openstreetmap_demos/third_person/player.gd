@@ -52,9 +52,3 @@ func _physics_process(delta):
 		map = get_node("../Map")
 	else:
 		map.set_center(Vector2(position.x, position.z))
-
-func teleport(lat, lon):
-	position = Vector3(0, 0, 0)
-	reset_physics_interpolation()
-	velocity = Vector3(0, 0, 0)
-	previous_position = Vector3(0, 0, 0)

@@ -1,88 +1,88 @@
 extends GridContainer
 
+# Asks where the demos start, and game_state remembers the answer for the next time
+
+const PLACE_VARIABLE = "Place"
+# The latitude and longitude until somebody chooses a place
+const DEFAULT_PLACE = [ 48.74034, 9.101 ]
+# The map ends before the poles
+const LIMITS = { "Latitude": 85.0, "Longitude": 180.0 }
+const INVALID_COLOR = Color(1, 0.5, 0.45)
+
 var cities
-var country_index
 
-signal new_location(lat, lon)
-# Only phones close the form
-signal closed
-
-var is_phone_layout = false
+# Enter in one of the text boxes
+signal submitted
 
 func _ready():
-	var f : FileAccess = FileAccess.open("res://openstreetmap_demos/cities.json",FileAccess.READ)
-	cities = JSON.parse_string(f.get_as_text())
-	f.close()
+	cities = JSON.parse_string(FileAccess.get_file_as_string("res://openstreetmap_demos/cities.json"))
 	for c in cities:
 		$Country.add_item(c.country)
-
-# Turns the form into a panel below the buttons
-func use_phone_layout(phone_theme: Theme):
-	is_phone_layout = true
-	theme = phone_theme
-	for list in [ $Country, $City ]:
-		list.fit_to_longest_item = false
-		list.clip_text = true
-	$Country.text = "Country"
-	add_child(Control.new())
-	var button = Button.new()
-	button.text = "Go"
-	button.pressed.connect(go)
-	add_child(button)
 	for field in [ $Latitude, $Longitude ]:
 		field.text_changed.connect(forget_city)
-	resized.connect(queue_redraw)
-	get_window().size_changed.connect(place_panel)
-	place_panel()
+		field.text_submitted.connect(func(_text): submitted.emit())
+	show_place(game_state.get_var(PLACE_VARIABLE, DEFAULT_PLACE))
 
-func place_panel():
-	var width = min(get_viewport_rect().size.x-24, 460)
-	set_anchors_preset(PRESET_TOP_RIGHT)
-	offset_left = -width-12
-	offset_right = -12
-	offset_top = 72
+# Low windows only have space for two rows
+func set_low(is_low: bool):
+	$LatitudeLabel.visible = !is_low
+	$LongitudeLabel.visible = !is_low
 
-func _draw():
-	if is_phone_layout:
-		draw_rect(Rect2(Vector2.ZERO, size).grow(10), Color(0.08, 0.12, 0.15, 0.85))
+func show_place(place: Array):
+	$Latitude.text = str(place[0])
+	$Longitude.text = str(place[1])
+	forget_city("")
+	for i in range(cities.size()):
+		for j in range(cities[i].cities.size()):
+			var city = cities[i].cities[j]
+			if is_equal_approx(city.lat, place[0]) and is_equal_approx(city.lon, place[1]):
+				$Country.select(i)
+				list_cities(i)
+				$City.select(j)
+				return
+
+func list_cities(country: int):
+	$City.clear()
+	for c in cities[country].cities:
+		$City.add_item(c.city)
+	$City.disabled = false
 
 func select_country(i):
-	country_index = i
-	$City.clear()
-	for c in cities[i].cities:
-		$City.add_item(c.city)
+	list_cities(i)
 	select_city(0)
 
-# Phones only fill in the coordinates here, and load the map when people press Go
 func select_city(i):
-	$Latitude.text = str(cities[country_index].cities[i].lat)
-	$Longitude.text = str(cities[country_index].cities[i].lon)
-	if !is_phone_layout:
-		commit_location("")
-
-func go():
-	commit_location("")
-	closed.emit()
+	var city = cities[$Country.selected].cities[i]
+	$Latitude.text = str(city.lat)
+	$Longitude.text = str(city.lon)
+	mark_fields()
 
 # The lists shouldn't name a city after somebody types other coordinates
 func forget_city(_new_text):
 	$Country.select(-1)
 	$Country.text = "Country"
 	$City.clear()
+	$City.text = "City"
+	$City.disabled = true
+	mark_fields()
 
-# Shows coordinates that didn't come from the city list
-func show_location(lat, lon):
-	$Latitude.text = str(lat)
-	$Longitude.text = str(lon)
-	$Country.select(-1)
-	$City.clear()
+func is_valid(field: LineEdit) -> bool:
+	return field.text.strip_edges().is_valid_float() and abs(field.text.to_float()) <= LIMITS[field.name]
 
-func submit_location(_unused_param):
-	show_location(float($Latitude.text), float($Longitude.text))
-	commit_location("")
-	closed.emit()
+func mark_fields():
+	for field in [ $Latitude, $Longitude ]:
+		if is_valid(field):
+			field.remove_theme_color_override("font_color")
+		else:
+			field.add_theme_color_override("font_color", INVALID_COLOR)
 
-func commit_location(_unused_param):
-	emit_signal("new_location", float($Latitude.text), float($Longitude.text))
-	# Hand the arrow keys back to the demo
-	get_viewport().gui_release_focus.call_deferred()
+# Call this before a demo starts, and it returns false when the coordinates need a correction
+func save_place() -> bool:
+	for field in [ $Latitude, $Longitude ]:
+		if !is_valid(field):
+			field.edit.call_deferred()
+			field.select_all.call_deferred()
+			return false
+	game_state.set_var(PLACE_VARIABLE, [ $Latitude.text.to_float(), $Longitude.text.to_float() ])
+	game_state.write()
+	return true

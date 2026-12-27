@@ -1,4 +1,4 @@
-[gd_scene load_steps=18 format=3 uid="uid://635ybw32yhjn"]
+[gd_scene load_steps=17 format=3 uid="uid://635ybw32yhjn"]
 
 [ext_resource type="Script" path="res://openstreetmap_demos/simple/test.gd" id="1"]
 [ext_resource type="PackedScene" uid="uid://3iuepuya8jhv" path="res://addons/openstreetmap/map.tscn" id="2"]
@@ -13,7 +13,6 @@
 [ext_resource type="PackedScene" uid="uid://bwn11q77t1244" path="res://openstreetmap_demos/demo_interface.tscn" id="12"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/third_person/player.tscn" id="13"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/third_person/camera.tscn" id="14"]
-[ext_resource type="PackedScene" uid="uid://lecy11mwj2sp" path="res://openstreetmap_demos/locations.tscn" id="15"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/traffic_signs.tscn" id="20"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/bridges.tscn" id="22"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/artworks.tscn" id="23"]
@@ -63,8 +62,3 @@ run_speed = 10.0
 transform = Transform3D(1, 0, 0, 0, 0.971198, 0.238271, 0, -0.238271, 0.971198, -0.108749, 1.64307, 5.51482)
 environment = null
 align = 0.0
-
-[node name="Locations" parent="." instance=ExtResource("15")]
-
-[connection signal="new_location" from="Locations" to="." method="teleport"]
-[connection signal="new_location" from="Locations" to="Player" method="teleport"]

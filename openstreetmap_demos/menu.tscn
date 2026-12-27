@@ -1,61 +1,79 @@
-[gd_scene load_steps=2 format=3 uid="uid://bu6mh7iooq0da"]
+[gd_scene load_steps=3 format=3 uid="uid://bu6mh7iooq0da"]
 
 [ext_resource type="Script" path="res://openstreetmap_demos/menu.gd" id="1"]
+[ext_resource type="PackedScene" uid="uid://lecy11mwj2sp" path="res://openstreetmap_demos/locations.tscn" id="2"]
 
-[node name="Menu" type="CenterContainer"]
+[node name="Menu" type="ScrollContainer"]
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
+horizontal_scroll_mode = 0
+scroll_deadzone = 12
 script = ExtResource("1")
 
-[node name="VBoxContainer" type="VBoxContainer" parent="."]
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="VBoxContainer" type="VBoxContainer" parent="Center"]
 layout_mode = 2
 
-[node name="Buttons" type="GridContainer" parent="VBoxContainer"]
+[node name="Locations" parent="Center/VBoxContainer" instance=ExtResource("2")]
 layout_mode = 2
 
-[node name="Simple" type="Button" parent="VBoxContainer/Buttons"]
+[node name="Buttons" type="GridContainer" parent="Center/VBoxContainer"]
 layout_mode = 2
+
+[node name="Simple" type="Button" parent="Center/VBoxContainer/Buttons"]
+layout_mode = 2
+mouse_filter = 1
 size_flags_horizontal = 3
 text = "Simple demo"
 
-[node name="Vehicle" type="Button" parent="VBoxContainer/Buttons"]
+[node name="Vehicle" type="Button" parent="Center/VBoxContainer/Buttons"]
 layout_mode = 2
+mouse_filter = 1
 size_flags_horizontal = 3
 text = "Vehicle demo"
 
-[node name="ThirdPerson" type="Button" parent="VBoxContainer/Buttons"]
+[node name="ThirdPerson" type="Button" parent="Center/VBoxContainer/Buttons"]
 layout_mode = 2
+mouse_filter = 1
 size_flags_horizontal = 3
 text = "Third person demo"
 
-[node name="FullScreen" type="Button" parent="VBoxContainer/Buttons"]
+[node name="FullScreen" type="Button" parent="Center/VBoxContainer/Buttons"]
 visible = false
 layout_mode = 2
+mouse_filter = 1
 size_flags_horizontal = 3
 text = "Full screen"
 
-[node name="Storage" type="Button" parent="VBoxContainer/Buttons"]
+[node name="Storage" type="Button" parent="Center/VBoxContainer/Buttons"]
 layout_mode = 2
+mouse_filter = 1
 size_flags_horizontal = 3
 text = "Clear storage"
 
-[node name="Download" type="Button" parent="VBoxContainer/Buttons"]
+[node name="Download" type="Button" parent="Center/VBoxContainer/Buttons"]
 visible = false
 layout_mode = 2
+mouse_filter = 1
 size_flags_horizontal = 3
 text = "Download the app"
 
-[node name="Downloads" type="GridContainer" parent="VBoxContainer"]
+[node name="Downloads" type="GridContainer" parent="Center/VBoxContainer"]
 visible = false
 layout_mode = 2
 
-[node name="Back" type="Button" parent="VBoxContainer/Downloads"]
+[node name="Back" type="Button" parent="Center/VBoxContainer/Downloads"]
 layout_mode = 2
+mouse_filter = 1
 size_flags_horizontal = 3
 text = "Back"
 
-[node name="Sound" type="Label" parent="VBoxContainer"]
+[node name="Sound" type="Label" parent="Center/VBoxContainer"]
 visible = false
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.85, 0.45, 1)
@@ -63,45 +81,49 @@ theme_override_font_sizes/font_size = 16
 text = "Your browser turns off sound for web pages. In Firefox and IronFox the setting is dom.webaudio.enabled in about:config."
 autowrap_mode = 3
 
-[node name="Protection" type="VBoxContainer" parent="VBoxContainer"]
+[node name="Protection" type="VBoxContainer" parent="Center/VBoxContainer"]
 visible = false
 layout_mode = 2
 
-[node name="Text" type="Label" parent="VBoxContainer/Protection"]
+[node name="Text" type="Label" parent="Center/VBoxContainer/Protection"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.85, 0.45, 1)
 theme_override_font_sizes/font_size = 16
 text = "Your browser's protection against fingerprinting limits 3D graphics on this page. Some textures may be missing or look wrong. Turn it off for this site to see everything, or just play anyway."
 autowrap_mode = 3
 
-[node name="Help" type="Button" parent="VBoxContainer/Protection"]
+[node name="Help" type="Button" parent="Center/VBoxContainer/Protection"]
 layout_mode = 2
+mouse_filter = 1
 text = "How to turn it off"
 
-[node name="Copy" type="Button" parent="VBoxContainer/Protection"]
+[node name="Copy" type="Button" parent="Center/VBoxContainer/Protection"]
 visible = false
 layout_mode = 2
+mouse_filter = 1
 text = "Copy setting"
 
-[node name="Back" type="Button" parent="VBoxContainer/Protection"]
+[node name="Back" type="Button" parent="Center/VBoxContainer/Protection"]
 visible = false
 layout_mode = 2
+mouse_filter = 1
 text = "Back"
 
-[node name="Version" type="Label" parent="VBoxContainer"]
+[node name="Version" type="Label" parent="Center/VBoxContainer"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 0.5)
 theme_override_font_sizes/font_size = 14
 horizontal_alignment = 1
 
-[connection signal="pressed" from="VBoxContainer/Buttons/Storage" to="." method="_on_Storage_pressed"]
-[connection signal="focus_exited" from="VBoxContainer/Buttons/Storage" to="." method="show_storage"]
-[connection signal="pressed" from="VBoxContainer/Buttons/Simple" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/simple/test.tscn"]]
-[connection signal="pressed" from="VBoxContainer/Buttons/Vehicle" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/car/test.tscn"]]
-[connection signal="pressed" from="VBoxContainer/Buttons/ThirdPerson" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/third_person/test.tscn"]]
-[connection signal="pressed" from="VBoxContainer/Buttons/FullScreen" to="." method="_on_FullScreen_pressed"]
-[connection signal="pressed" from="VBoxContainer/Buttons/Download" to="." method="show_downloads" binds= [true]]
-[connection signal="pressed" from="VBoxContainer/Downloads/Back" to="." method="show_downloads" binds= [false]]
-[connection signal="pressed" from="VBoxContainer/Protection/Help" to="." method="show_help" binds= [true]]
-[connection signal="pressed" from="VBoxContainer/Protection/Copy" to="." method="_on_Copy_pressed"]
-[connection signal="pressed" from="VBoxContainer/Protection/Back" to="." method="show_help" binds= [false]]
+[connection signal="pressed" from="Center/VBoxContainer/Buttons/Storage" to="." method="_on_Storage_pressed"]
+[connection signal="focus_exited" from="Center/VBoxContainer/Buttons/Storage" to="." method="show_storage"]
+[connection signal="pressed" from="Center/VBoxContainer/Buttons/Simple" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/simple/test.tscn"]]
+[connection signal="pressed" from="Center/VBoxContainer/Buttons/Vehicle" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/car/test.tscn"]]
+[connection signal="pressed" from="Center/VBoxContainer/Buttons/ThirdPerson" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/third_person/test.tscn"]]
+[connection signal="pressed" from="Center/VBoxContainer/Buttons/FullScreen" to="." method="_on_FullScreen_pressed"]
+[connection signal="submitted" from="Center/VBoxContainer/Locations" to="." method="start_last_demo"]
+[connection signal="pressed" from="Center/VBoxContainer/Buttons/Download" to="." method="show_downloads" binds= [true]]
+[connection signal="pressed" from="Center/VBoxContainer/Downloads/Back" to="." method="show_downloads" binds= [false]]
+[connection signal="pressed" from="Center/VBoxContainer/Protection/Help" to="." method="show_help" binds= [true]]
+[connection signal="pressed" from="Center/VBoxContainer/Protection/Copy" to="." method="_on_Copy_pressed"]
+[connection signal="pressed" from="Center/VBoxContainer/Protection/Back" to="." method="show_help" binds= [false]]

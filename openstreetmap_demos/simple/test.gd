@@ -1,5 +1,7 @@
 extends Node3D
 
+const Locations = preload("res://openstreetmap_demos/locations.gd")
+
 @onready var camera = get_node_or_null("Camera")
 @onready var map = get_node("Map")
 
@@ -12,19 +14,17 @@ var event_timestamp = 0
 # The car or person moves up when a new location turns out to be on a bridge
 var is_landing = false
 
-const START_LATITUDE = 48.74034
-const START_LONGITUDE = 9.101
-
 func _ready():
-	# The map and the interface go on while the rest waits for a new place to load
-	for node in [ map, $UserInterface, $Locations ]:
+	# The map and the interface go on while the rest waits for the place to load
+	for node in [ map, $UserInterface ]:
 		node.process_mode = PROCESS_MODE_ALWAYS
 	map.loading_started.connect(pause_game)
 	map.loading_finished.connect(resume_game)
 	map.redraw_started.connect(remember_heights)
 	map.redraw_finished.connect(follow_heights)
-	teleport(START_LATITUDE, START_LONGITUDE)
-	$Locations.show_location(START_LATITUDE, START_LONGITUDE)
+	# The menu asks for the place
+	var place = game_state.get_var(Locations.PLACE_VARIABLE, Locations.DEFAULT_PLACE)
+	teleport(place[0], place[1])
 
 # Everything that the graphics card and the processor can do goes into loading
 func pause_game():

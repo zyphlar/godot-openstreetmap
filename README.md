@@ -10,17 +10,17 @@ Rendering 3d scenes from openstreetmap data...
 Exported apps contain the address that's in `.env` during the export, and nothing else from that file. The OpenStreetMap plugin does that, so keep it turned on in the project settings. An environment variable with the same name wins over the file.
 
 ## Running
-Open the project in Godot 4.8 and run it, then pick a demo from the menu. Tiles come from a map server and are cached under `user://tiles3d`. The demos wait and try again when the server is busy. The menu shows how much space that takes and can clear it. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
+Open the project in Godot 4.8 and run it, then choose a place and a demo in the menu. Tiles come from a map server and are cached under `user://tiles3d`. The demos wait and try again when the server is busy. The menu shows how much space that takes and can clear it. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
 
 - **Simple demo**: map view, arrow keys to move, drag to rotate, wheel to zoom
 - **Vehicle demo**: arrow keys to drive, space to brake
 - **Third person demo**: arrow keys to run
 
-Phones get a stick and buttons on the screen, a Location button that opens the city list, and two fingers zoom in the simple demo. Upright phones drive the car with the stick alone, where pulling back brakes first and then reverses. Browsers also show a Full screen button where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
+Phones get a stick and buttons on the screen, and two fingers zoom in the simple demo. Upright phones drive the car with the stick alone, where pulling back brakes first and then reverses. Browsers also show a Full screen button where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
 
 The red end of the compass at the top points north, and the vehicle and third person demos show your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both.
 
-Type a latitude and longitude at the top right and press Enter to go anywhere. In the vehicle demo this also puts a flipped car back on its wheels. Central Moscow (55.75, 37.6) has plenty of colored buildings.
+The menu lists cities, and other places need a latitude and longitude. Enter in one of those boxes starts the demo that you played last. `game_state` remembers the place, and the demos read it when they start. Central Moscow (55.75, 37.6) has plenty of colored buildings. A flipped car gets back on its wheels after two seconds.
 
 ## Map server
 The game never downloads from OpenStreetMap itself. A map server does it once for everyone, with limits for disk space and requests, and [server](server/README.md) has it with instructions. Projects that only use the addon can set `openstreetmap/map_server` in the project settings instead of `.env`.

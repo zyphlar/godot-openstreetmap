@@ -8,9 +8,6 @@ const NEEDLE_LENGTH = 0.74
 const NEEDLE_WIDTH = 0.27
 const NORTH_COLOR = Color(0.9, 0.16, 0.13)
 const SOUTH_COLOR = Color(0.95, 0.95, 0.93)
-# The compass moves below the other controls when the window is narrower than this
-const WIDE_WINDOW = 740
-const WIDE_PHONE = 420
 const BACKGROUND = Color(0.08, 0.12, 0.15, 0.55)
 
 func _process(_delta):
@@ -50,8 +47,7 @@ func get_speed(body) -> float:
 
 # The red end of the needle points north
 func draw_compass():
-	var top = 6 if size.x >= (WIDE_PHONE if owner.is_phone_layout else WIDE_WINDOW) else 116
-	draw_set_transform(Vector2(0.5*size.x, top+COMPASS_RADIUS), -deg_to_rad(get_heading()))
+	draw_set_transform(Vector2(0.5*size.x, 6+COMPASS_RADIUS), -deg_to_rad(get_heading()))
 	draw_circle(Vector2.ZERO, COMPASS_RADIUS, Color(BACKGROUND, 0.75), true, -1.0, true)
 	var side = Vector2(NEEDLE_WIDTH*COMPASS_RADIUS, 0)
 	for end in [ [ Vector2(0, -NEEDLE_LENGTH*COMPASS_RADIUS), NORTH_COLOR ], [ Vector2(0, NEEDLE_LENGTH*COMPASS_RADIUS), SOUTH_COLOR ] ]:

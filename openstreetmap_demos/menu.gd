@@ -1,4 +1,4 @@
-extends CenterContainer
+extends ScrollContainer
 
 const TouchControls = preload("res://openstreetmap_demos/touch_controls.gd")
 const DemoInterface = preload("res://openstreetmap_demos/demo_interface.gd")
@@ -15,7 +15,12 @@ const PROTECTION_HELP = """Firefox, IronFox and similar browsers
 Other browsers
 Turn off the protection against fingerprinting for this site and reload the page."""
 
-@onready var notice = $VBoxContainer/Protection/Text.text
+# Enter in the location form starts the demo that was played last
+const DEMO_VARIABLE = "Demo"
+const DEFAULT_DEMO = "res://openstreetmap_demos/car/test.tscn"
+
+@onready var box = $Center/VBoxContainer
+@onready var notice = box.get_node("Protection/Text").text
 
 func _ready():
 	if TouchControls.is_phone():
@@ -27,22 +32,25 @@ func _ready():
 			JavaScriptBridge.pwa_update_available.connect(Browser.update_app)
 		Browser.check_for_update()
 		find_downloads()
-	$VBoxContainer/Protection.visible = Browser.hides_graphics()
-	$VBoxContainer/Sound.visible = !Browser.has_sound()
-	$VBoxContainer/Version.text = "Version "+ProjectSettings.get_setting("application/config/version")
+	box.get_node("Protection").visible = Browser.hides_graphics()
+	box.get_node("Sound").visible = !Browser.has_sound()
+	box.get_node("Version").text = "Version "+ProjectSettings.get_setting("application/config/version")
 	show_storage()
 	resized.connect(fit_notice)
 	fit_notice()
 
 # Narrow phones wrap the text of the notice earlier, and low ones need the buttons side by side
 func fit_notice():
-	$VBoxContainer/Protection.custom_minimum_size.x = min(size.x-24, 560)
-	$VBoxContainer/Sound.custom_minimum_size.x = min(size.x-24, 560)
-	$VBoxContainer/Buttons.columns = 2 if size.y < 420 else 1
-	$VBoxContainer/Downloads.columns = $VBoxContainer/Buttons.columns
+	var is_low = size.y < 420
+	box.get_node("Locations").set_low(is_low)
+	box.get_node("Locations").custom_minimum_size.x = min(size.x-24, 460 if TouchControls.is_phone() else 360)
+	box.get_node("Protection").custom_minimum_size.x = min(size.x-24, 560)
+	box.get_node("Sound").custom_minimum_size.x = min(size.x-24, 560)
+	box.get_node("Buttons").columns = 2 if is_low else 1
+	box.get_node("Downloads").columns = box.get_node("Buttons").columns
 
 func _process(_delta):
-	$VBoxContainer/Buttons/FullScreen.visible = DemoInterface.can_fill_screen()
+	box.get_node("Buttons/FullScreen").visible = DemoInterface.can_fill_screen()
 
 # The first press only asks, because all maps have to be downloaded again afterward
 var is_asking = false
@@ -50,8 +58,8 @@ var is_asking = false
 func show_storage():
 	is_asking = false
 	var size = osm.storage_size()
-	$VBoxContainer/Buttons/Storage.text = "Clear storage (%s)" % String.humanize_size(size) if size > 0 else "Storage is empty"
-	$VBoxContainer/Buttons/Storage.disabled = size == 0
+	box.get_node("Buttons/Storage").text = "Clear storage (%s)" % String.humanize_size(size) if size > 0 else "Storage is empty"
+	box.get_node("Buttons/Storage").disabled = size == 0
 
 func _on_Storage_pressed():
 	if is_asking:
@@ -59,19 +67,25 @@ func _on_Storage_pressed():
 		show_storage()
 	else:
 		is_asking = true
-		$VBoxContainer/Buttons/Storage.text = "Delete all stored maps?"
+		box.get_node("Buttons/Storage").text = "Delete all stored maps?"
 
 func _on_FullScreen_pressed():
 	DemoInterface.fill_screen()
 
+func start_last_demo():
+	_on_Button_pressed(game_state.get_var(DEMO_VARIABLE, DEFAULT_DEMO))
+
 # The menu keeps running while a demo loads, except in browsers without threads
 func _on_Button_pressed(path):
+	game_state.set_var(DEMO_VARIABLE, path)
+	if !box.get_node("Locations").save_place():
+		return
 	if OS.has_feature("nothreads") or ResourceLoader.load_threaded_request(path) != OK:
 		get_tree().change_scene_to_file(path)
 		return
-	for button in $VBoxContainer/Buttons.get_children():
+	for button in box.get_node("Buttons").get_children():
 		button.disabled = true
-	$VBoxContainer/Version.text = "Loading"
+	box.get_node("Version").text = "Loading"
 	while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		await get_tree().process_frame
 	get_tree().change_scene_to_packed(ResourceLoader.load_threaded_get(path))
@@ -98,26 +112,29 @@ func find_downloads():
 		var button = Button.new()
 		button.text = "%s (%s)" % [ download.name, String.humanize_size(int(download.size)) ]
 		button.size_flags_horizontal = SIZE_EXPAND_FILL
+		button.mouse_filter = MOUSE_FILTER_PASS
 		button.pressed.connect(func(): Browser.download(Browser.get_page_url(DOWNLOADS+str(download.file).get_file())))
-		$VBoxContainer/Downloads.add_child(button)
-	$VBoxContainer/Downloads.move_child($VBoxContainer/Downloads/Back, -1)
-	$VBoxContainer/Buttons/Download.show()
+		box.get_node("Downloads").add_child(button)
+	box.get_node("Downloads").move_child(box.get_node("Downloads/Back"), -1)
+	box.get_node("Buttons/Download").show()
 
 static func is_own_system(download) -> bool:
 	return OS.has_feature(PLATFORM_FEATURES.get(download.name, "web_other"))
 
 func show_downloads(is_open: bool):
-	$VBoxContainer/Buttons.visible = !is_open
-	$VBoxContainer/Downloads.visible = is_open
+	box.get_node("Locations").visible = !is_open
+	box.get_node("Buttons").visible = !is_open
+	box.get_node("Downloads").visible = is_open
 
 func show_help(is_open: bool):
 	show_downloads(false)
-	$VBoxContainer/Buttons.visible = !is_open
-	$VBoxContainer/Protection/Text.text = PROTECTION_HELP if is_open else notice
-	$VBoxContainer/Protection/Help.visible = !is_open
-	$VBoxContainer/Protection/Copy.visible = is_open
-	$VBoxContainer/Protection/Back.visible = is_open
+	box.get_node("Locations").visible = !is_open
+	box.get_node("Buttons").visible = !is_open
+	box.get_node("Protection/Text").text = PROTECTION_HELP if is_open else notice
+	box.get_node("Protection/Help").visible = !is_open
+	box.get_node("Protection/Copy").visible = is_open
+	box.get_node("Protection/Back").visible = is_open
 
 func _on_Copy_pressed():
 	DisplayServer.clipboard_set(PROTECTION_SETTING % Browser.get_site_domain())
-	$VBoxContainer/Protection/Copy.text = "Copied"
+	box.get_node("Protection/Copy").text = "Copied"

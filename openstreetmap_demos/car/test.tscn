@@ -11,7 +11,6 @@
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/car/collider.tscn" id="9"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/car/car_base.tscn" id="10"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/demo_interface.tscn" id="11"]
-[ext_resource type="PackedScene" path="res://openstreetmap_demos/locations.tscn" id="12"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/roads.tscn" id="13"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/traffic_signs.tscn" id="20"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/bridges.tscn" id="22"]
@@ -56,8 +55,3 @@ physics_material_override = SubResource("3")
 engine_force = 0.0
 
 [node name="UserInterface" parent="." instance=ExtResource("11")]
-
-[node name="Locations" parent="." instance=ExtResource("12")]
-
-[connection signal="new_location" from="Locations" to="Car" method="teleport"]
-[connection signal="new_location" from="Locations" to="." method="teleport"]

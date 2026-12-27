@@ -78,10 +78,3 @@ func stand_up_when_flipped(delta):
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	reset_physics_interpolation()
-
-func teleport(lat, lon):
-	position = Vector3(0, 0, 0)
-	rotation = Vector3(0, 0, 0)
-	linear_velocity = Vector3(0, 0, 0)
-	angular_velocity = Vector3(0, 0, 0)
-	reset_physics_interpolation()

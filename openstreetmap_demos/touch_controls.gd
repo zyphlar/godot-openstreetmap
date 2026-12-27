@@ -109,7 +109,7 @@ func _physics_process(_delta):
 	if car != null and stick_finger >= 0:
 		update_actions()
 
-# The location form needs the space of the controls
+# The loading screen has no use for the controls
 func set_enabled(is_enabled: bool):
 	release_all()
 	visible = is_enabled and is_started
