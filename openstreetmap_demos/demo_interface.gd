@@ -30,7 +30,7 @@ func get_loading_text() -> String:
 	var preparation = http.get_preparation_text()
 	if preparation != "" and map != null and map.is_center_missing():
 		return preparation
-	if $LoadingScreen.visible and osm.map_server != "" and !http.is_waiting():
+	if $LoadingScreen.visible and osm.map_server != "" and !has_trouble():
 		return "Loading map" if map.is_loading else "Almost ready"
 	# Tiles in the distance load without a message
 	if map == null or !map.is_center_missing():
@@ -38,9 +38,12 @@ func get_loading_text() -> String:
 	var missing = map.count_missing_tiles()
 	if osm.map_server == "":
 		return "No map server is set, see README.md"
-	if http.is_waiting():
-		return "The map server is busy, trying again soon"
+	if has_trouble():
+		return http.trouble
 	return "Loading map, %d of %d" % [ (2*map.size+1)*(2*map.size+1)-missing, (2*map.size+1)*(2*map.size+1) ]
+
+func has_trouble() -> bool:
+	return http.is_waiting() and http.trouble != ""
 
 # Phones run the app in full screen anyway, and iPhones don't let pages fill the screen
 static func can_switch_screen() -> bool:

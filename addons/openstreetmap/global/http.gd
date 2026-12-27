@@ -12,6 +12,8 @@ const MAX_WAIT = 60.0
 var resume_time = 0
 # The region that the map server gets ready for these downloads, with the end_time that it expects, or the problem that it has
 var preparation = { }
+# Interfaces show this while downloads wait after a failure, and it's empty otherwise
+var trouble = ""
 # Quiet downloads fetch maps before anyone needs them, and stop for a while after one fails
 const QUIET_PAUSE = 600.0
 var quiet_time = 0
@@ -180,6 +182,7 @@ func _on_HTTPRequest_completed(result, response_code, headers, body):
 	var details = get_details(headers, body) if result == RESULT_SUCCESS and response_code == 503 else null
 	if !request.is_quiet:
 		set_preparation(details)
+	trouble = "" if details != null else get_trouble(result, response_code)
 	if details != null:
 		wait_for_region(request, details, get_wait(headers, 1))
 	elif result == RESULT_SUCCESS and response_code == 200:
@@ -191,7 +194,14 @@ func _on_HTTPRequest_completed(result, response_code, headers, body):
 		else:
 			save_task = WorkerThreadPool.add_task(save.bind(request.file, save_result))
 	else:
-		finish_request(request, false, headers, NOT_A_MAP if response_code == 404 else "result "+str(result)+", HTTP status "+str(response_code))
+		finish_request(request, false, headers, MISSING if response_code == 404 else "result "+str(result)+", HTTP status "+str(response_code))
+
+static func get_trouble(result: int, response_code: int) -> String:
+	if result == RESULT_SUCCESS and response_code in [ 200, 404 ]:
+		return ""
+	if result == RESULT_SUCCESS and response_code in [ 429, 503 ]:
+		return "The map server is busy, trying again soon"
+	return "The map server doesn't answer, trying again soon"
 
 # Returns what the map server tells about a region that isn't ready, or null
 func get_details(headers: PackedStringArray, body: PackedByteArray):
@@ -234,13 +244,13 @@ func finish_request(request, is_downloaded: bool, headers: PackedStringArray, pr
 	request.tries += 1
 	if !is_downloaded and request.is_quiet:
 		# A single broken map doesn't say anything about the others
-		if problem != NOT_A_MAP:
+		if !(problem in [ NOT_A_MAP, MISSING ]):
 			quiet_time = Time.get_ticks_msec()+int(1000*QUIET_PAUSE)
 		queue.pop_front()
 		process_queue()
 		return
-	# The device converts a tile itself when the finished one doesn't arrive
-	if !is_downloaded and !osm.is_finished_file(request.file) and (request.tries < MAX_TRIES or !request.is_optional):
+	# The device converts a tile itself when the finished one doesn't arrive, and draws it without the areas that the server doesn't have
+	if !is_downloaded and !(request.is_optional and problem == MISSING) and !osm.is_finished_file(request.file) and (request.tries < MAX_TRIES or !request.is_optional):
 		# Maps that are needed stay in the queue, and the others get their turn first
 		var wait = get_wait(headers, request.tries)
 		print("Trying "+request.file+" again in "+str(wait)+" s ("+problem+")")
@@ -263,6 +273,7 @@ func finish_request(request, is_downloaded: bool, headers: PackedStringArray, pr
 
 const NEW = ".new"
 const NOT_A_MAP = "not a map"
+const MISSING = "not on the server"
 
 # Moves a checked map to its place, and browsers get it from memory because their storage fails when a file disappears while it saves
 func put(answer: Dictionary):
