@@ -1,8 +1,17 @@
-FROM python:3.13-alpine
-RUN adduser -D -u 1000 maps && mkdir /cache && chown maps /cache
-COPY map_server.py /map_server.py
+# Build this from the main folder of the repository, which compose.yaml does, because the converter needs the addon
+FROM python:3.13-slim-trixie AS godot
+# Change the version and its checksum together with the Godot version of the project
+ADD --checksum=sha256:df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893 https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip /godot.zip
+RUN python3 -m zipfile -e /godot.zip / && install -m 755 /Godot_v4.8-stable_linux.x86_64 /usr/local/bin/godot
+
+FROM python:3.13-slim-trixie
+RUN useradd -u 1000 maps && install -d -o maps /cache
+COPY --from=godot /usr/local/bin/godot /usr/local/bin/godot
+COPY server/map_server.py /app/
+COPY server/converter /app/converter
+COPY addons/openstreetmap /app/addons/openstreetmap
 USER maps
-ENV MAP_HOST=0.0.0.0 MAP_CACHE=/cache PYTHONUNBUFFERED=1
+ENV MAP_HOST=0.0.0.0 MAP_CACHE=/cache MAP_GODOT=/usr/local/bin/godot PYTHONUNBUFFERED=1
 VOLUME /cache
 EXPOSE 8016
-CMD ["python3", "/map_server.py"]
+CMD ["python3", "/app/map_server.py"]

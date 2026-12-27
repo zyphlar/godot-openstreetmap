@@ -1,0 +1,20 @@
+; Map server project that converts tiles with the scripts of the addon, and map_server.py starts it
+
+config_version=5
+
+[application]
+
+config/name="godot-osm-converter"
+run/main_scene="res://converter.tscn"
+run/max_fps=10
+run/print_header=false
+config/features=PackedStringArray("4.8")
+
+[autoload]
+
+osm="*res://addons/openstreetmap/global/osm.gd"
+http="*res://addons/openstreetmap/global/http.gd"
+
+[openstreetmap]
+
+literal_buildings=true

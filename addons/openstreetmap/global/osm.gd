@@ -94,6 +94,8 @@ const MAX_RECENT_MAPS = 16
 # Remembers which map files contain bridges
 var bridge_files = { }
 const NEIGHBORS = [ Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1) ]
+# All bits of a mask with one for each of the NEIGHBORS
+const ALL_NEIGHBORS = 255
 var area_cache = { }
 
 # Rough boxes of the regions that drive on the left, as west, south, east and north
@@ -233,6 +235,37 @@ func is_valid(f):
 	DirAccess.remove_absolute(f)
 	return false
 
+# Finished tiles come from the map server, which only sends those that match this format
+func finished_format() -> String:
+	return "%d-%d" % [ TWM_VERSION, int(literal_buildings) ]
+
+func finished_file(x: int, y: int) -> String:
+	return "user://tiles3d/twm/tile_%d_%d_%d.%s.gz" % [ ZOOM, x, y, finished_format() ]
+
+func finished_url(x: int, y: int) -> String:
+	return map_server.path_join("tile/%s/%d/%d/%d.twm.gz" % [ finished_format(), ZOOM, x, y ])
+
+# The answer tells which tiles around a place are finished, and the server starts to convert the others
+func finished_list_url(x: int, y: int, rings: int) -> String:
+	return map_server.path_join("tiles/%s/%d/%d/%d/%d.json" % [ finished_format(), ZOOM, x, y, rings ])
+
+static func is_finished_file(file: String) -> bool:
+	return file.ends_with(".gz")
+
+func is_finished_tile(data: PackedByteArray) -> bool:
+	return data.size() > 5 and data.decode_u16(0) == TWM_ID and finished_format() == "%d-%d" % [ data[2], data[3] ]
+
+# Older versions of the game leave finished tiles that nothing reads anymore
+func remove_old_tiles():
+	for name in DirAccess.get_files_at(STORAGE[0]):
+		if is_finished_file(name) and !name.ends_with("."+finished_format()+".gz"):
+			DirAccess.remove_absolute(STORAGE[0].path_join(name))
+
+# True for a tile of this device that at most a new neighbor could change
+func has_twm(x: int, y: int) -> bool:
+	var file = FileAccess.open(twm_file(x, y), FileAccess.READ) if FileAccess.file_exists(twm_file(x, y)) else null
+	return file != null and is_finished_tile(file.get_buffer(6))
+
 # Tiles become outdated when a neighbor arrives whose bridges reach into them
 func is_twm_current(twm_file: String, x: int, y: int) -> bool:
 	var file = FileAccess.open(twm_file, FileAccess.READ)
@@ -358,19 +391,25 @@ func is_outdated(file: String) -> bool:
 # Swaps a stored map for its newer copy, and tiles that show it have to be converted again when it changed
 func replace_map(renewed: Dictionary):
 	http.put(renewed)
-	if !renewed.is_changed:
+	if !renewed.is_changed or is_finished_file(renewed.file):
 		return
-	recent_maps = recent_maps.filter(func(map): return map.file != renewed.file)
-	bridge_files.erase(renewed.file)
-	area_cache.clear()
+	forget_maps([ renewed.file ])
 	if renewed.file.get_file().begins_with("area_"):
 		# Any tile along a river may show its outline
 		for name in DirAccess.get_files_at(STORAGE[0]):
-			DirAccess.remove_absolute(STORAGE[0].path_join(name))
+			if !is_finished_file(name):
+				DirAccess.remove_absolute(STORAGE[0].path_join(name))
 		return
 	var place = renewed.file.get_basename().get_file().split("_")
 	for tile in [ Vector2i.ZERO ]+(NEIGHBORS if renewed.has_bridges else [ ]):
 		DirAccess.remove_absolute(twm_file(int(place[2])+tile.x, int(place[3])+tile.y))
+
+# Call this after files changed on disk, and only while no job runs
+func forget_maps(files: Array):
+	recent_maps = recent_maps.filter(func(map): return !files.has(map.file))
+	for file in files:
+		bridge_files.erase(file)
+		area_cache.erase(file.get_file().trim_prefix("area_").get_basename())
 
 func map_file(x: int, y: int) -> String:
 	return "user://tiles3d/osm/tile_"+str(ZOOM)+"_"+str(x)+"_"+str(y)+".osm"

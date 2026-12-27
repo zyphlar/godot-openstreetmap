@@ -1,9 +1,15 @@
 services:
   maps:
-    build: .
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
     restart: unless-stopped
     read_only: true
+    # Godot keeps its working files here
+    tmpfs: [/tmp]
     mem_limit: 1g
+    # Other containers come first while tiles get converted
+    cpu_shares: 256
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports: ["${MAP_PUBLISH:-127.0.0.1:8016}:8016"]

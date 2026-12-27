@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Serves OpenStreetMap data for the game in small tiles, and keeps what it gets from Overpass on disk.
 
-Needs Python 3.9 or newer and no other packages. See README.md for how to install it, and SETTINGS for what can be changed in the .env file or with environment variables.
+Also converts tiles for the game when MAP_GODOT names a Godot program. Needs Python 3.9 or newer and no other packages. See README.md for how to install it, and SETTINGS for what can be changed in the .env file or with environment variables.
 """
 
 import collections
 import gzip
+import hashlib
 import ipaddress
 import json
 import math
@@ -14,7 +15,9 @@ import re
 import shutil
 import signal
 import socketserver
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -37,6 +40,11 @@ SETTINGS = {
     "MAP_MAX_DOWNLOAD_MB": (100, "larger answers from Overpass get refused"),
     "MAP_MAX_CONNECTIONS": (64, "connections at the same time"),
     "MAP_TRUST_PROXY": (0, "set to 1 behind a reverse proxy to read the visitor from the last X-Forwarded-For address"),
+    "MAP_GODOT": ("", "Godot program that converts tiles for the game, and without one every device converts its own"),
+    "MAP_ADDON": ("", "folder of the openstreetmap addon, when it's neither in addons beside this file nor in the repository"),
+    "MAP_CONVERTERS": (1, "tiles to convert at the same time, and each one keeps a processor core busy"),
+    "MAP_TILES_PER_HOUR": (1500, "tiles to convert for each visitor"),
+    "MAP_TILES_PER_DAY": (15000, "tiles to convert for all visitors together"),
     "MAP_OVERPASS_URL": ("https://overpass-api.de/api/interpreter", "server to download from"),
     "MAP_USER_AGENT": ("godot-openstreetmap-map-server", "name for the Overpass server, and adding a way to contact you is polite"),
 }
@@ -48,6 +56,11 @@ SPLIT = 1 << (TILE_ZOOM - BLOCK_ZOOM)
 
 TILE_PATH = re.compile(r"/%d/(\d{1,5})/(\d{1,5})\.osm\.gz" % TILE_ZOOM)
 AREA_PATH = re.compile(r"/area/(\d{1,12})\.osm\.gz")
+# Tiles that Godot converted, and the first part names their format
+FINISHED_PATH = re.compile(r"/tile/(\d{1,4}-\d)/%d/(\d{1,5})/(\d{1,5})\.twm\.gz" % TILE_ZOOM)
+# Tells which tiles around a place are finished, and orders the others
+FINISHED_LIST_PATH = re.compile(r"/tiles/(\d{1,4}-\d)/%d/(\d{1,5})/(\d{1,5})/([0-8])\.json" % TILE_ZOOM)
+FINISHED_FILE = "tile.twm.gz"
 
 UPSTREAM_TIMEOUT = 45
 # Visitors wait this long for a download that somebody else is ahead of
@@ -58,6 +71,15 @@ MAX_VISITORS = 20000
 AREA_KEYS = {"natural", "water", "waterway", "landuse", "leisure", "amenity", "golf"}
 MAX_AREAS = 60
 MAX_KNOWN_AREAS = 50000
+# Tiles that wait for a converter, and the oldest orders make room for new ones
+MAX_ORDERS = 600
+CONVERTER_TIMEOUT = 180
+# Converters stop after this many seconds without work, and restart after this many tiles to give back memory
+CONVERTER_IDLE = 300
+CONVERTER_TILES = 300
+MAX_CONVERTER_FILES = 60
+# Tiles that failed don't get another chance for this many seconds
+BROKEN_TIME = 6 * 3600
 
 
 def read_env_file(path):
@@ -145,6 +167,29 @@ class Cache:
             return data, age
         except OSError:
             return None
+
+    def age(self, name, file):
+        """Returns the seconds since the content was new, or None."""
+        with self.lock:
+            if name not in self.sizes:
+                return None
+        try:
+            return time.time() - (self.folder / name / file).stat().st_mtime
+        except OSError:
+            return None
+
+    def renew(self, name, file):
+        """Makes the content count as new."""
+        try:
+            os.utime(self.folder / name / file)
+        except OSError:
+            pass
+
+    def keep_only(self, prefix, wanted):
+        """Removes everything that starts with one prefix but not with the other."""
+        with self.lock:
+            for name in [name for name in self.sizes if name.startswith(prefix) and not name.startswith(wanted)]:
+                self._remove(name)
 
     def write(self, name, files):
         size = sum(len(data) for data in files.values())
@@ -388,6 +433,241 @@ class Maps:
         return data
 
 
+class Converter:
+    """Runs Godot with the scripts of the game, and restarts it whenever that's needed."""
+
+    def __init__(self, godot, addon):
+        self.godot = godot
+        self.addon = addon
+        self.process = None
+        self.folder = None
+        self.files = collections.OrderedDict()
+        self.count = 0
+
+    def start(self):
+        """Returns the format of the tiles that this version of the game makes."""
+        if self.process:
+            return self.format
+        self.folder = tempfile.TemporaryDirectory(prefix="converter-")
+        folder = Path(self.folder.name)
+        project = folder / "project"
+        shutil.copytree(Path(__file__).resolve().with_name("converter"), project)
+        (project / "addons").mkdir()
+        (project / "addons" / "openstreetmap").symlink_to(self.addon, target_is_directory=True)
+        environment = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(folder), "XDG_DATA_HOME": str(folder / "data"), "XDG_CONFIG_HOME": str(folder / "config"), "XDG_CACHE_HOME": str(folder / "cache")}
+        # Visitors who download maps come first
+        command = ([shutil.which("nice"), "-n", "19"] if shutil.which("nice") else []) + [self.godot, "--headless", "--audio-driver", "Dummy"]
+        self.process = subprocess.Popen(command, cwd=project, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.count = 0
+        greeting = self.read_answer()
+        if "format" not in greeting:
+            self.stop()
+            raise OSError("Godot doesn't start, or the addon doesn't fit to this server")
+        self.format, self.maps = greeting["format"], Path(greeting["maps"])
+        return self.format
+
+    def stop(self):
+        process, self.process = self.process, None
+        self.files.clear()
+        if process:
+            process.kill()
+            process.wait()
+            process.stdin.close()
+            process.stdout.close()
+        if self.folder:
+            self.folder.cleanup()
+            self.folder = None
+
+    def read_answer(self):
+        """Returns an empty answer when Godot ends or takes too long."""
+        timer = threading.Timer(CONVERTER_TIMEOUT, self.process.kill)
+        timer.daemon = True
+        timer.start()
+        try:
+            for line in self.process.stdout:
+                if line.startswith(b"@"):
+                    return json.loads(line[1:])
+        except ValueError:
+            pass
+        finally:
+            timer.cancel()
+        return {}
+
+    def convert(self, x, y, files):
+        """Returns the finished tile or None, and the areas that Godot needs besides the given files."""
+        self.start()
+        new_files = []
+        for name, data in files.items():
+            digest = hashlib.sha256(data).digest()
+            if self.files.get(name) != digest:
+                (self.maps / name).write_bytes(data)
+                new_files.append("user://tiles3d/osm/" + name)
+            self.files[name] = digest
+            self.files.move_to_end(name)
+        while len(self.files) > max(MAX_CONVERTER_FILES, len(files)):
+            name, _ = self.files.popitem(last=False)
+            (self.maps / name).unlink(missing_ok=True)
+            new_files.append("user://tiles3d/osm/" + name)
+        output = Path(self.folder.name) / "tile.twm"
+        output.unlink(missing_ok=True)
+        try:
+            self.process.stdin.write(json.dumps({"x": x, "y": y, "new_files": new_files, "output": str(output)}).encode() + b"\n")
+            self.process.stdin.flush()
+            answer = self.read_answer()
+        except OSError:
+            answer = {}
+        if not answer:
+            self.stop()
+        tile = output.read_bytes() if answer.get("is_done") else None
+        self.count += 1
+        if self.count >= CONVERTER_TILES:
+            self.stop()
+        return tile, [str(int(id)) for id in answer.get("areas", [])]
+
+
+class FinishedTiles:
+    """Converts tiles in the background and keeps them in the cache of the maps."""
+
+    def __init__(self, settings, maps):
+        self.maps = maps
+        self.cache = maps.cache
+        self.max_age = settings["MAP_MAX_AGE_HOURS"] * 3600
+        self.visitor_tiles = RateLimit(settings["MAP_TILES_PER_HOUR"], 3600)
+        self.all_tiles = RateLimit(settings["MAP_TILES_PER_DAY"], 86400)
+        self.condition = threading.Condition()
+        self.orders = {}
+        self.running = set()
+        self.broken = collections.OrderedDict()
+        self.number = 0
+        self.is_open = True
+        self.format = ""
+        self.converters = []
+        if settings["MAP_GODOT"]:
+            try:
+                self.start(settings)
+            except OSError as error:
+                # Devices convert their own tiles until somebody repairs it
+                log("no tiles get converted, %s" % error)
+
+    def start(self, settings):
+        here = Path(__file__).resolve().parent
+        addons = [Path(settings["MAP_ADDON"]).resolve()] if settings["MAP_ADDON"] else [here / "addons/openstreetmap", here.parent / "addons/openstreetmap"]
+        addon = next((path for path in addons if (path / "global/osm.gd").is_file()), None)
+        if not addon:
+            raise OSError("the addon folder of the game is missing")
+        converters = [Converter(settings["MAP_GODOT"], addon) for _ in range(max(1, settings["MAP_CONVERTERS"]))]
+        self.format = converters[0].start()
+        self.converters = converters
+        self.cache.keep_only("done_", "done_%s_" % self.format)
+        for converter in converters:
+            threading.Thread(target=self.work, args=(converter,), daemon=True).start()
+
+    def name(self, x, y):
+        return "done_%s_%d_%d" % (self.format, x, y)
+
+    def read(self, x, y):
+        found = self.cache.read(self.name(x, y), FINISHED_FILE)
+        return found[0] if found else None
+
+    def list(self, center_x, center_y, rings, visitor):
+        """Returns a 1 for every finished tile and a 0 for the others, row by row, and orders what's missing or old."""
+        result = ""
+        with self.condition:
+            self.number += 1
+            for y in range(center_y - rings, center_y + rings + 1):
+                for x in range(center_x - rings, center_x + rings + 1):
+                    age = self.cache.age(self.name(x, y), FINISHED_FILE)
+                    result += "0" if age is None else "1"
+                    if (age is None or age > self.max_age) and 0 < x < (1 << TILE_ZOOM) - 1 and 0 < y < (1 << TILE_ZOOM) - 1:
+                        self.order((x, y), max(abs(x - center_x), abs(y - center_y)), visitor)
+            while len(self.orders) > MAX_ORDERS:
+                del self.orders[max(self.orders, key=lambda place: self.orders[place][0])]
+            self.condition.notify_all()
+        return result
+
+    def order(self, place, distance, visitor):
+        if place in self.running or time.monotonic() < self.broken.get(place, 0):
+            return
+        if place not in self.orders and (self.visitor_tiles.take(visitor) or self.all_tiles.take("all")):
+            return
+        # The latest question comes first, and in it the tiles closest to the center
+        self.orders[place] = ((-self.number, distance), visitor)
+
+    def work(self, converter):
+        while self.is_open:
+            with self.condition:
+                if not self.orders and not self.condition.wait_for(lambda: self.orders or not self.is_open, CONVERTER_IDLE):
+                    converter.stop()
+                    continue
+                if not self.is_open:
+                    break
+                place = min(self.orders, key=lambda place: self.orders[place][0])
+                _, visitor = self.orders.pop(place)
+                self.running.add(place)
+            try:
+                self.finish(converter, *place, visitor)
+            except Refused as refusal:
+                log("can't convert a tile yet, %s" % refusal)
+            except Exception as error:
+                # One strange map must not end the thread
+                log("the converter failed, %s" % type(error).__name__)
+                converter.stop()
+                self.remember_broken(place)
+            finally:
+                with self.condition:
+                    self.running.discard(place)
+        converter.stop()
+
+    def finish(self, converter, x, y, visitor):
+        """Tiles need the maps of their neighbors, because bridges reach across the border."""
+        files = {"tile_%d_%d_%d.osm" % (TILE_ZOOM, i, j): self.maps.get_tile(i, j, visitor) for j in range(y - 1, y + 2) for i in range(x - 1, x + 2)}
+        name = self.name(x, y)
+        found = self.cache.read(name, "source.json")
+        source = json.loads(found[0]) if found else {"areas": []}
+        for id in source["areas"]:
+            files["area_%s.osm" % id] = self.maps.get_area(id, visitor)
+        if found and source["digest"] == self.digest(files):
+            return self.cache.renew(name, FINISHED_FILE)
+        start = time.monotonic()
+        tile, areas = converter.convert(x, y, files)
+        missing = [id for id in areas if "area_%s.osm" % id not in files]
+        if tile is None and missing:
+            for id in missing:
+                files["area_%s.osm" % id] = self.maps.get_area(id, visitor)
+            start = time.monotonic()
+            tile, areas = converter.convert(x, y, files)
+        if tile is None:
+            log("a tile can't be converted")
+            return self.remember_broken((x, y))
+        used = {file: data for file, data in files.items() if not file.startswith("area_") or file[5:-4] in areas}
+        if not self.cache.write(name, {FINISHED_FILE: gzip.compress(tile, 6), "source.json": json.dumps({"areas": areas, "digest": self.digest(used)}).encode()}):
+            log("no space to store a tile")
+        log("converted a tile in %.1f s, %d more" % (time.monotonic() - start, len(self.orders)))
+
+    @staticmethod
+    def digest(files):
+        result = hashlib.sha256()
+        for name in sorted(files):
+            # Compressed files also contain the time of their creation
+            result.update(name.encode() + hashlib.sha256(gzip.decompress(files[name])).digest())
+        return result.hexdigest()
+
+    def remember_broken(self, place):
+        with self.condition:
+            self.broken[place] = time.monotonic() + BROKEN_TIME
+            while len(self.broken) > MAX_ORDERS:
+                self.broken.popitem(last=False)
+
+    def close(self):
+        with self.condition:
+            self.is_open = False
+            self.condition.notify_all()
+        for converter in self.converters:
+            process = converter.process
+            if process:
+                process.kill()
+
+
 def log(text):
     print(text, flush=True)
 
@@ -402,8 +682,11 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/status":
             cache = self.server.maps.cache
-            return self.answer(200, json.dumps({"areas": len(cache.sizes), "megabytes": cache.total // 1000000}).encode(), "application/json")
+            tiles = sum(name.startswith("done_") for name in list(cache.sizes))
+            status = {"areas": len(cache.sizes) - tiles, "tiles": tiles, "waiting": len(self.server.finished.orders), "megabytes": cache.total // 1000000}
+            return self.answer(200, json.dumps(status).encode(), "application/json")
         tile, area = TILE_PATH.fullmatch(path), AREA_PATH.fullmatch(path)
+        finished, finished_list = FINISHED_PATH.fullmatch(path), FINISHED_LIST_PATH.fullmatch(path)
         try:
             wait = self.server.requests.take(self.visitor())
             if wait > 0:
@@ -412,8 +695,13 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.server.maps.get_tile(*map(int, tile.groups()), self.visitor())
             elif area:
                 data = self.server.maps.get_area(area[1], self.visitor())
+            elif finished_list and finished_list[1] == self.server.finished.format:
+                states = self.server.finished.list(*map(int, finished_list.groups()[1:]), self.visitor())
+                return self.answer(200, json.dumps({"tiles": states}).encode(), "application/json", {"Cache-Control": "no-store"})
             else:
-                return self.answer(404, b"Not found\n")
+                data = self.server.finished.read(int(finished[2]), int(finished[3])) if finished and finished[1] == self.server.finished.format else None
+                if data is None:
+                    return self.answer(404, b"Not found\n", headers={"Cache-Control": "no-store"})
         except Refused as refusal:
             log("refused a request, %s" % refusal)
             return self.answer(refusal.status, b"Try again later\n", headers={"Retry-After": str(refusal.wait)})
@@ -455,10 +743,15 @@ class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
     def __init__(self, settings):
         self.maps = Maps(settings)
+        self.finished = FinishedTiles(settings, self.maps)
         self.requests = RateLimit(settings["MAP_REQUESTS_PER_MINUTE"], 60)
         self.trust_proxy = bool(settings["MAP_TRUST_PROXY"])
         self.connections = threading.BoundedSemaphore(settings["MAP_MAX_CONNECTIONS"])
         super().__init__((settings["MAP_HOST"], settings["MAP_PORT"]), Handler)
+
+    def server_close(self):
+        super().server_close()
+        self.finished.close()
 
     def process_request(self, request, client_address):
         if not self.connections.acquire(blocking=False):

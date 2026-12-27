@@ -2,6 +2,8 @@
 """Tests the map server against a made up Overpass server. Run it with python3 test_map_server.py."""
 
 import gzip
+import json
+import sys
 import tempfile
 import threading
 import time
@@ -27,6 +29,24 @@ def make_map():
         '<way id="10"><nd ref="1"/><nd ref="2"/><tag k="name" v="A &amp; B"/></way>'
         '<relation id="20"><member type="way" ref="10" role="outer"/><tag k="type" v="multipolygon"/></relation></osm>'
     ).encode()
+
+
+# Answers like Godot does, asks for one area and writes how many maps it got
+CONVERTER = """#!%s
+import json, os, sys, time
+maps = os.environ["XDG_DATA_HOME"] + "/maps"
+os.makedirs(maps)
+print("noise")
+print("@" + json.dumps({"format": "7-1", "maps": maps}), flush=True)
+for line in sys.stdin:
+    job = json.loads(line)
+    if %r == "crash":
+        sys.exit(1)
+    is_done = os.path.exists(maps + "/area_20.osm")
+    if is_done:
+        open(job["output"], "w").write("%%d %%d %%d" %% (job["x"], job["y"], len(os.listdir(maps))))
+    print("@" + json.dumps({"areas": ["20"], "is_done": is_done}), flush=True)
+"""
 
 
 class Overpass(BaseHTTPRequestHandler):
@@ -188,6 +208,82 @@ class MapServerTest(unittest.TestCase):
             path.write_text("# MAP_PORT=1\n\nMAP_PORT = 9000\nMAP_USER_AGENT=\"maps (https://example.org/?a=b)\"\n")
             settings = map_server.read_settings({**map_server.read_env_file(path), "MAP_CACHE_MB": "5"})
         self.assertEqual((settings["MAP_PORT"], settings["MAP_CACHE_MB"], settings["MAP_USER_AGENT"]), (9000, 5, "maps (https://example.org/?a=b)"))
+
+    def start_converter(self, mode="", **settings):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        godot = map_server.Path(folder.name) / "godot"
+        godot.write_text(CONVERTER % (sys.executable, mode))
+        godot.chmod(0o755)
+        self.start(MAP_GODOT=godot, **settings)
+
+    def finished(self, rings=0, x=X + 1, y=Y + 1, format="7-1"):
+        status, data, _ = self.get("/tiles/%s/16/%d/%d/%d.json" % (format, x, y, rings))
+        return json.loads(data)["tiles"] if status == 200 else status
+
+    def wait_for_tiles(self):
+        tiles = self.server.finished
+        for _ in range(500):
+            if not tiles.orders and not tiles.running:
+                return
+            time.sleep(0.01)
+        self.fail("the converter takes too long")
+
+    def test_converts_the_tiles_around_a_place(self):
+        self.start_converter()
+        self.assertEqual(self.finished(1), "0" * 9)
+        self.wait_for_tiles()
+        self.assertEqual(self.finished(1), "1" * 9)
+        status, data, _ = self.get("/tile/7-1/16/%d/%d.twm.gz" % (X + 1, Y + 1))
+        self.assertEqual((status, gzip.decompress(data).split()[:2]), (200, [b"%d" % (X + 1), b"%d" % (Y + 1)]))
+        self.assertEqual(self.get("/tile/7-1/16/%d/%d.twm.gz" % (X + 9, Y))[0], 404)
+        self.assertEqual(self.get("/tile/8-1/16/%d/%d.twm.gz" % (X + 1, Y + 1))[0], 404)
+
+    def test_only_offers_tiles_with_a_converter(self):
+        self.start()
+        self.assertEqual(self.finished(), 404)
+        self.start(MAP_GODOT="/bin/false")
+        self.assertEqual((self.finished(), self.tile()[0]), (404, 200))
+        self.start_converter()
+        self.assertEqual(self.finished(format="8-1"), 404)
+
+    def test_limits_the_tiles_of_a_visitor(self):
+        self.start_converter(MAP_TILES_PER_HOUR=4)
+        self.finished(1)
+        self.wait_for_tiles()
+        self.assertEqual(self.finished(1).count("1"), 4)
+
+    def test_gives_up_on_tiles_that_crash_the_converter(self):
+        self.start_converter("crash")
+        self.finished()
+        self.wait_for_tiles()
+        self.assertEqual(self.finished(), "0")
+        self.assertEqual((len(self.server.finished.orders), self.tile()[0]), (0, 200))
+
+    def test_old_tiles_stay_when_their_maps_did_not_change(self):
+        self.start_converter()
+        self.finished()
+        self.wait_for_tiles()
+        cache = self.server.maps.cache
+        file = cache.folder / self.server.finished.name(X + 1, Y + 1) / map_server.FINISHED_FILE
+        for change, is_new in [(b"", False), (b'<node id="4" lat="1" lon="1"><tag k="a" v="b"/></node>', False), (b'<way id="11"><nd ref="1"/><nd ref="2"/></way>', True)]:
+            for path in cache.folder.glob("*/*"):
+                map_server.os.utime(path, (0, 0))
+            file.write_bytes(b"old")
+            map_server.os.utime(file, (0, 0))
+            self.overpass.body = make_map().replace(b"</osm>", change + b"</osm>")
+            self.assertEqual(self.finished(), "1")
+            self.wait_for_tiles()
+            self.assertEqual(file.read_bytes() != b"old", is_new)
+            self.assertGreater(file.stat().st_mtime, 0)
+
+    def test_removes_tiles_of_other_versions(self):
+        self.start_converter()
+        cache = self.server.maps.cache
+        for name in ["done_6-1_1_1", "done_7-1_1_1", "tile_1_1"]:
+            cache.write(name, {"x": b"x"})
+        cache.keep_only("done_", "done_7-1_")
+        self.assertEqual(sorted(cache.sizes), ["done_7-1_1_1", "tile_1_1"])
 
     def test_serves_whole_areas(self):
         self.start()
