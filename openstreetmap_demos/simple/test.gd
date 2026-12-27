@@ -16,10 +16,64 @@ const START_LATITUDE = 48.74034
 const START_LONGITUDE = 9.101
 
 func _ready():
+	# The map and the interface go on while the rest waits for a new place to load
+	for node in [ map, $UserInterface, $Locations ]:
+		node.process_mode = PROCESS_MODE_ALWAYS
+	map.loading_started.connect(pause_game)
+	map.loading_finished.connect(resume_game)
 	map.redraw_started.connect(remember_heights)
 	map.redraw_finished.connect(follow_heights)
 	teleport(START_LATITUDE, START_LONGITUDE)
 	$Locations.show_location(START_LATITUDE, START_LONGITUDE)
+
+# Everything that the graphics card and the processor can do goes into loading
+func pause_game():
+	get_tree().paused = true
+	get_viewport().disable_3d = true
+	$UserInterface.show_loading(true)
+
+func resume_game():
+	await warm_up()
+	# Another place may have been chosen in the meantime
+	if map.is_loading or !is_inside_tree():
+		return
+	get_viewport().disable_3d = false
+	get_tree().paused = false
+	$UserInterface.show_loading(false)
+
+func _exit_tree():
+	get_tree().paused = false
+	get_viewport().disable_3d = false
+
+# Draws every kind of object once behind the loading screen, because graphics cards take long to prepare materials
+func warm_up():
+	var view = get_viewport().get_camera_3d()
+	var brake_lights = get_node_or_null("Car/BackLights")
+	var overview = Camera3D.new()
+	add_child(overview)
+	overview.look_at_from_position(Vector3(0, 1500, 0), Vector3.ZERO, Vector3.FORWARD)
+	overview.set_orthogonal(2*(2*map.size+1)*osm.TILE_SIZE, 1.0, 3000.0)
+	get_viewport().disable_3d = false
+	for camera in [ overview, view ]:
+		for is_braking in [ false, true ]:
+			if map.is_loading:
+				break
+			if camera != null:
+				camera.make_current()
+			if brake_lights != null:
+				brake_lights.visible = is_braking
+			# Waits until the picture is complete, and later frames find everything ready
+			await RenderingServer.frame_post_draw
+			await get_tree().process_frame
+			if !is_inside_tree():
+				return
+	if brake_lights != null:
+		brake_lights.hide()
+	if view != null:
+		view.make_current()
+	overview.queue_free()
+	if map.is_loading:
+		get_viewport().disable_3d = true
 
 func _on_Ground_input_event(_c, event, click_pos, _click_normal, _shape_idx):
 	if event is InputEventMouseButton:

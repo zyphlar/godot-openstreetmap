@@ -15,11 +15,23 @@ func _ready():
 func _process(_delta):
 	$FPS.text = "%d FPS" % Performance.get_monitor(Performance.TIME_FPS)
 	$Loading.text = get_loading_text()
+	if $LoadingScreen.visible:
+		$LoadingScreen/Progress.value = 100.0*map.get_loading_progress() if map.is_loading else 100.0
 	if $FullScreen.visible != can_fill_screen():
 		$FullScreen.visible = can_fill_screen()
 		place_buttons()
 
+# Hides everything but the menu and the location form while the game is paused
+func show_loading(is_open: bool):
+	$LoadingScreen.visible = is_open
+	$HUD.visible = !is_open
+	$FPS.visible = !is_open
+	$TouchControls.set_enabled(!is_open)
+	place_buttons()
+
 func get_loading_text() -> String:
+	if $LoadingScreen.visible and osm.map_server != "" and !http.is_waiting():
+		return "Loading map" if map.is_loading else "Almost ready"
 	# Tiles in the distance load without a message
 	if map == null or !map.is_center_missing():
 		return ""
@@ -61,9 +73,9 @@ func place_buttons():
 func show_locations(is_open: bool):
 	locations.visible = is_open
 	$Location.text = "Close" if is_open else "Location"
-	$TouchControls.set_enabled(!is_open)
+	$TouchControls.set_enabled(!is_open and !$LoadingScreen.visible)
 	# These would show through the form
-	$HUD.visible = !is_open
+	$HUD.visible = !is_open and !$LoadingScreen.visible
 	$Loading.visible = !is_open
 
 func _on_Location_pressed():
