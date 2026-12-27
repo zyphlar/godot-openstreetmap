@@ -15,7 +15,7 @@ func _process(_delta):
 	$Loading.text = get_loading_text()
 	if $LoadingScreen.visible:
 		$LoadingScreen/Progress.value = 100.0*map.get_loading_progress() if map.is_loading else 100.0
-	if $FullScreen.visible != can_fill_screen():
+	if $FullScreen.visible != can_switch_screen() or $FullScreen.text != get_screen_text():
 		place_buttons()
 
 # Hides everything but the buttons while the game is paused
@@ -39,12 +39,35 @@ func get_loading_text() -> String:
 		return "The map server is busy, trying again soon"
 	return "Loading map, %d of %d" % [ (2*map.size+1)*(2*map.size+1)-missing, (2*map.size+1)*(2*map.size+1) ]
 
-# Only browser pages need the button, and iPhones don't let pages fill the screen
-static func can_fill_screen() -> bool:
-	return OS.has_feature("web") and DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN and JavaScriptBridge.eval("document.fullscreenEnabled === true && !matchMedia('(display-mode: fullscreen)').matches", true)
+# Phones run the app in full screen anyway, and iPhones don't let pages fill the screen
+static func can_switch_screen() -> bool:
+	if OS.has_feature("web"):
+		return !is_full_screen() and JavaScriptBridge.eval("document.fullscreenEnabled === true && !matchMedia('(display-mode: fullscreen)').matches", true)
+	return OS.has_feature("pc")
 
-static func fill_screen():
-	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+static func is_full_screen() -> bool:
+	return DisplayServer.window_get_mode() in [ DisplayServer.WINDOW_MODE_FULLSCREEN, DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN ]
+
+static func get_screen_text() -> String:
+	return "Leave full screen" if is_full_screen() else "Full screen"
+
+# The window gets this mode back when it leaves full screen
+static var window_mode = DisplayServer.WINDOW_MODE_WINDOWED
+
+static func switch_screen():
+	if is_full_screen():
+		DisplayServer.window_set_mode(window_mode)
+	else:
+		window_mode = DisplayServer.window_get_mode()
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+# Browsers have their own shortcut
+static func switch_screen_with_key(event: InputEvent):
+	if event is InputEventKey and event.keycode == KEY_F11 and event.pressed and !event.echo and OS.has_feature("pc"):
+		switch_screen()
+
+func _unhandled_key_input(event):
+	switch_screen_with_key(event)
 
 func use_phone_layout():
 	is_phone_layout = true
@@ -55,7 +78,8 @@ func use_phone_layout():
 	place_buttons()
 
 func place_buttons():
-	$FullScreen.visible = can_fill_screen()
+	$FullScreen.visible = can_switch_screen()
+	$FullScreen.text = get_screen_text()
 	var y = 0.0
 	for control in [ $BackToMenu, $FullScreen, $FPS ]:
 		if control.visible:

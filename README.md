@@ -16,7 +16,7 @@ Open the project in Godot 4.8 and run it, then choose a place and a demo in the 
 - **Vehicle demo**: arrow keys to drive, space to brake
 - **Third person demo**: arrow keys to run
 
-Phones get a stick and buttons on the screen, and two fingers zoom in the simple demo. Upright phones drive the car with the stick alone, where pulling back brakes first and then reverses. Browsers also show a Full screen button where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
+Phones get a stick and buttons on the screen, and two fingers zoom in the simple demo. Upright phones drive the car with the stick alone, where pulling back brakes first and then reverses. The Full screen button is there on computers, where F11 does the same, and in browsers where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
 
 The red end of the compass at the top points north, and the vehicle and third person demos show your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both.
 

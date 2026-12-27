@@ -50,7 +50,11 @@ func fit_notice():
 	box.get_node("Downloads").columns = box.get_node("Buttons").columns
 
 func _process(_delta):
-	box.get_node("Buttons/FullScreen").visible = DemoInterface.can_fill_screen()
+	box.get_node("Buttons/FullScreen").visible = DemoInterface.can_switch_screen()
+	box.get_node("Buttons/FullScreen").text = DemoInterface.get_screen_text()
+
+func _unhandled_key_input(event):
+	DemoInterface.switch_screen_with_key(event)
 
 # The first press only asks, because all maps have to be downloaded again afterward
 var is_asking = false
@@ -70,7 +74,7 @@ func _on_Storage_pressed():
 		box.get_node("Buttons/Storage").text = "Delete all stored maps?"
 
 func _on_FullScreen_pressed():
-	DemoInterface.fill_screen()
+	DemoInterface.switch_screen()
 
 func start_last_demo():
 	_on_Button_pressed(game_state.get_var(DEMO_VARIABLE, DEFAULT_DEMO))

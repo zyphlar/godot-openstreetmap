@@ -92,5 +92,5 @@ focus_mode = 0
 text = "© OpenStreetMap contributors"
 uri = "https://www.openstreetmap.org/copyright"
 
-[connection signal="pressed" from="FullScreen" to="." method="fill_screen"]
+[connection signal="pressed" from="FullScreen" to="." method="switch_screen"]
 [connection signal="pressed" from="BackToMenu" to="." method="_on_BackToMenu_pressed"]
