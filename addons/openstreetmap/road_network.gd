@@ -46,6 +46,12 @@ const PIER_SPACING = 28.0
 const PIER_SIZE = 1.4
 # Free space between a pier and the roads and paths beside it
 const PIER_MARGIN = 1.6
+# Paths along a bridge keep this distance between the edges of both decks
+const PATH_GAP = 0.1
+# Paths that run farther above or below a road may overlap it
+const PATH_CLEARANCE = 1.75
+# How fast paths may move sideways, as a part of the distance along them
+const PATH_SHIFT = 0.12
 # Cells of the grid that finds the raised roads at a point
 const CELL = 12.0
 # Lower ends of a bridge rest on walls, and higher ones on piers
@@ -106,6 +112,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 			_add_controls(piece, node_tags, crossing_ways, junctions, ends, claimed, scale)
 		_add_stations(piece, rect, scale)
 	var raised = pieces.filter(func(piece): return piece.is_raised)
+	_move_paths_aside(pieces, raised, uses, scale)
 	Surface.smooth(raised, scale)
 	for ref in junctions:
 		if rect.has_point(nodes[ref]):
@@ -705,6 +712,82 @@ static func _add_stations(piece, rect, scale):
 				for i in range(bounds.size()):
 					bounds[i] = lerp(target[i], bounds[i], smoothstep(0.0, taper, distance))
 		piece.bounds.append(bounds)
+
+# Roads get typical widths, and paths that are mapped beside a bridge have to make room for them
+static func _move_paths_aside(pieces, raised, road_uses, scale):
+	var grid = _segment_grid(raised.filter(func(piece): return piece.level != PATH), CELL*scale)
+	if grid.is_empty():
+		return
+	var paths = pieces.filter(func(piece): return piece.level == PATH)
+	# Paths share their shift where they meet, and stay in place where they meet a road
+	var shared = { }
+	var is_moving = false
+	for path in paths:
+		path.shifts = PackedVector2Array()
+		for i in range(path.positions.size()):
+			path.shifts.append(_shift_from_roads(path, i, grid, scale) if path.is_raised else Vector2.ZERO)
+			is_moving = is_moving or path.shifts[i] != Vector2.ZERO
+	# Every round passes the shifts on to the next paths
+	for round in range(3 if is_moving else 0):
+		for path in paths:
+			for i in range(path.refs.size()):
+				var station = _station_at(path, path.distances[i])
+				if road_uses.has(path.refs[i]):
+					shared[path.refs[i]] = Vector2.ZERO
+				elif path.shifts[station].length_squared() > shared.get(path.refs[i], Vector2.ZERO).length_squared():
+					shared[path.refs[i]] = path.shifts[station]
+		for path in paths:
+			for i in range(path.refs.size()):
+				if shared.has(path.refs[i]):
+					path.shifts[_station_at(path, path.distances[i])] = shared[path.refs[i]]
+			_ease_shifts(path)
+			for i in range(path.refs.size()):
+				if road_uses.has(path.refs[i]):
+					for j in range(path.shifts.size()):
+						path.shifts[j] = path.shifts[j].limit_length(2.0*PATH_SHIFT*abs(path.s[j]-path.distances[i]))
+	for path in paths:
+		for i in range(path.positions.size()):
+			path.positions[i] += path.shifts[i]
+		path.erase("shifts")
+
+static func _station_at(piece, distance: float) -> int:
+	var i = clampi(piece.s.bsearch(distance), 0, piece.s.size()-1)
+	return i-1 if i > 0 and distance-piece.s[i-1] < piece.s[i]-distance else i
+
+# Shifts fade out along the path in both directions
+static func _ease_shifts(path):
+	var count = path.shifts.size()
+	for order in [ range(1, count), range(count-2, -1, -1) ]:
+		for i in order:
+			var before = i-1 if order[0] == 1 else i+1
+			var length = path.shifts[before].length()-PATH_SHIFT*abs(path.s[i]-path.s[before])
+			if length > path.shifts[i].length():
+				path.shifts[i] = path.shifts[before].normalized()*length
+
+# Returns how far a point of a path has to move until its deck fits beside the roads that run along it
+static func _shift_from_roads(path, station: int, grid, scale) -> Vector2:
+	var point = path.positions[station]
+	var direction = path.offsets[station].normalized()
+	var half_width = 0.5*(path.base_bounds[-1]-path.base_bounds[0])
+	var result = Vector2.ZERO
+	var cell = Vector2i((point/(CELL*scale)).floor())
+	for x in range(cell.x-1, cell.x+2):
+		for y in range(cell.y-1, cell.y+2):
+			for entry in grid.get(Vector2i(x, y), [ ]):
+				var road = entry[0]
+				var i = entry[1]
+				var along = road.positions[i+1]-road.positions[i]
+				var t = (point-road.positions[i]).dot(along)/along.length_squared()
+				var normal = _normal(along.normalized())
+				if t < 0 or t > 1 or abs(normal.dot(direction)) < 0.85 or abs(lerp(road.heights[i], road.heights[i+1], t)-path.heights[station]) > PATH_CLEARANCE*scale:
+					continue
+				var across = (point-road.positions[i]).dot(normal)
+				var side = 1.0 if across > lerp(road.bounds[i][0]+road.bounds[i][-1], road.bounds[i+1][0]+road.bounds[i+1][-1], t)*0.5 else -1.0
+				var edge = lerp(road.bounds[i][-1], road.bounds[i+1][-1], t) if side > 0 else -lerp(road.bounds[i][0], road.bounds[i+1][0], t)
+				var missing = edge+half_width+(2.0*DECK_EDGE+PATH_GAP)*scale-side*across
+				if missing > 0 and missing > result.dot(side*normal):
+					result += side*normal*(missing-result.dot(side*normal))
+	return result
 
 # Returns the point of a piece at a distance along it and an offset to its right
 static func point_at(piece: Dictionary, s: float, offset: float) -> Vector2:
