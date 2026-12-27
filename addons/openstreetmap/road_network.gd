@@ -147,7 +147,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	_add_decks(network, pieces, raised, creeks, scale)
 	for piece in pieces:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide", "box" ]:
 				piece.erase(key)
 			network.pieces.append(piece)
 	return network
@@ -889,6 +889,8 @@ static func _open_edges(pieces, scale):
 	var grid = _segment_grid(roads.filter(func(piece): return piece.is_junction[0] or piece.is_junction[1]), CELL*scale)
 	var step = 1.5*scale
 	for piece in roads:
+		if !piece.visible.has(1):
+			continue
 		for side in range(2):
 			var outer = piece.roadway.y if side == 1 else piece.roadway.x
 			for is_line in [ false, true ]:
@@ -1084,6 +1086,13 @@ static func _is_on_road(position, pieces, junctions) -> bool:
 			continue
 		var left = piece.base_bounds[piece.roadway.x]
 		var right = piece.base_bounds[piece.roadway.y]
+		if !piece.has("box"):
+			piece.box = Rect2(piece.points[0], Vector2.ZERO)
+			for point in piece.points:
+				piece.box = piece.box.expand(point)
+			piece.box = piece.box.grow(max(abs(left), abs(right))+0.1)
+		if !piece.box.has_point(position):
+			continue
 		for i in range(piece.points.size()-1):
 			var along = piece.points[i+1]-piece.points[i]
 			var offset = position-piece.points[i]

@@ -420,37 +420,48 @@ static func _smooth(graph, heights: PackedFloat32Array, fixed: Dictionary, lengt
 		edge = next
 	var order = active.keys().filter(func(index): return !fixed.has(index))
 	order.sort()
-	var weights = { }
-	var totals = { }
+	# Nodes along a road have two neighbors, and their numbers lie side by side because this takes most of the time
+	var starts = PackedInt32Array()
+	var others = PackedInt32Array()
+	var weights = PackedFloat32Array()
+	var totals = PackedFloat64Array()
 	for index in order:
-		var row = PackedFloat32Array()
+		starts.append(others.size())
 		var total = 1.0
 		var through = _through_roads(graph, heights, index)
 		for i in range(graph.cost[index].size()):
 			# Roads that overlap have no distance between them and stay together
 			var weight = strength*min(graph.step/max(graph.cost[index][i], 0.1), 10.0)*(1.0 if through[i] else SIDE_WEIGHT)
-			row.append(weight)
+			others.append(graph.to[index][i])
+			weights.append(weight)
 			total += weight
-		weights[index] = row
-		totals[index] = total
+		totals.append(total)
+	starts.append(others.size())
+	var indexes = PackedInt32Array(order)
+	var places = PackedInt32Array(range(order.size()))
 	# Neighboring tiles only agree at their border when this settles
 	var result = heights.duplicate() if guess.is_empty() else guess.duplicate()
 	for index in fixed:
 		result[index] = heights[index]
 	for turn in range(MAX_ROUNDS):
 		var change = 0.0
-		for index in order:
-			var to = graph.to[index]
-			var row = weights[index]
+		for place in places:
+			var index = indexes[place]
+			var first = starts[place]
+			var end = starts[place+1]
 			var sum = heights[index]
-			for i in range(to.size()):
-				sum += row[i]*result[to[i]]
-			var step = 1.75*(sum/totals[index]-result[index])
+			if end == first+2:
+				sum += weights[first]*result[others[first]]
+				sum += weights[first+1]*result[others[first+1]]
+			else:
+				for i in range(first, end):
+					sum += weights[i]*result[others[i]]
+			var step = 1.75*(sum/totals[place]-result[index])
 			result[index] += step
 			change = max(change, abs(step))
 		if change < 0.004:
 			break
-		order.reverse()
+		places.reverse()
 	for index in order:
 		result[index] = max(result[index], 0.0)
 	return result
