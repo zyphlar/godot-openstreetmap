@@ -109,11 +109,10 @@ static func add_deck(surface, deck, scale: float):
 	if !deck.is_grounded:
 		var below = corners(deck, -Network.DECK_THICKNESS*scale)
 		add_quad(surface, below[0], below[1], below[3], below[2], DECK_COLOR, Vector3.DOWN)
-	if deck.is_grounded:
-		# Closes the space below the deck, also where another road runs beside it or a bridge begins
-		for edge in [ [ 0, 1, deck.ends[0] ], [ 2, 3, deck.ends[1] ], [ 0, 2, !deck.has("mouth") and !deck.walls[0] ], [ 1, 3, deck.get("mouth", !deck.has("mouth") and !deck.walls[1]) ] ]:
-			if edge[2] and max(top[edge[0]].y, top[edge[1]].y) > OPEN_HEIGHT*scale:
-				add_curtain(surface, top[edge[0]], top[edge[1]], 0.25*(top[0]+top[1]+top[2]+top[3]))
+	# Closes the space inside the deck, also where another road runs beside it or a bridge begins
+	for edge in [ [ 0, 1, deck.ends[0] ], [ 2, 3, deck.ends[1] ], [ 0, 2, !deck.has("mouth") and !deck.walls[0] ], [ 1, 3, deck.get("mouth", !deck.has("mouth") and !deck.walls[1]) ] ]:
+		if edge[2] and max(top[edge[0]].y, top[edge[1]].y) > OPEN_HEIGHT*scale:
+			add_curtain(surface, top[edge[0]], top[edge[1]], 0.25*(top[0]+top[1]+top[2]+top[3]), deck, scale)
 	for side in range(2):
 		if !deck.walls[side]:
 			continue
@@ -135,11 +134,11 @@ static func add_deck(surface, deck, scale: float):
 			add_quad(surface, from+inside, to+inside, to+inside+up, from+inside+up, RAILING_COLOR, -outside)
 			add_quad(surface, from+up, to+up, to+inside+up, from+inside+up, RAILING_COLOR, Vector3.UP)
 
-static func add_curtain(surface, from: Vector3, to: Vector3, middle: Vector3):
+static func add_curtain(surface, from: Vector3, to: Vector3, middle: Vector3, deck, scale: float):
 	var outside = Vector3(to.z-from.z, 0, from.x-to.x).normalized()
 	if outside.dot(0.5*(from+to)-middle) < 0:
 		outside = -outside
-	add_quad(surface, from, to, Vector3(to.x, 0, to.z), Vector3(from.x, 0, from.z), DECK_COLOR, outside)
+	add_quad(surface, from, to, Vector3(to.x, wall_bottom(to.y+SINK*scale, deck, scale), to.z), Vector3(from.x, wall_bottom(from.y+SINK*scale, deck, scale), from.z), DECK_COLOR, outside)
 
 static func add_pier(surface, pier, scale: float):
 	var along = 0.5*Network.PIER_SIZE*scale*Vector3(pier.direction.x, 0, pier.direction.y)
@@ -162,7 +161,7 @@ static func collision_faces(network) -> PackedVector3Array:
 		for i in range(2):
 			# Stays below the deck, and wheels never touch it
 			var edge = [ top[2*i]-Vector3(0, 0.5*scale, 0), top[2*i+1]-Vector3(0, 0.5*scale, 0) ]
-			if deck.ends[i] and min(edge[0].y, edge[1].y) > scale:
+			if deck.ends[i] and deck.is_grounded and min(edge[0].y, edge[1].y) > scale:
 				_add_faces(faces, [ Vector3(edge[0].x, 0, edge[0].z), Vector3(edge[1].x, 0, edge[1].z), edge[1], edge[0] ])
 		for side in range(2):
 			var low = min(deck.heights[side], deck.heights[side+2])

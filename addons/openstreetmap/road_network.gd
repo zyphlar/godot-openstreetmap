@@ -1111,6 +1111,7 @@ static func _add_decks(network, pieces, raised, scale):
 		var start = piece.start_cut-0.4*scale if piece.start_cut > 0 else 0.0
 		var end = piece.length-(piece.end_cut-0.4*scale if piece.end_cut > 0 else 0.0)
 		var last = null
+		var last_index = -1
 		for i in range(piece.visible.size()):
 			if !piece.visible[i] or max(piece.heights[i], piece.heights[i+1]) < 0.02*scale or piece.s[i+1] <= start or piece.s[i] >= end:
 				continue
@@ -1132,12 +1133,14 @@ static func _add_decks(network, pieces, raised, scale):
 				insets[side] = 0.5*overlaps[0]
 				insets[side+2] = 0.5*overlaps[2]
 			var is_open = _is_above_road([ quad[0], quad[1], quad[2], quad[3], 0.5*(quad[0]+quad[2]), 0.5*(quad[1]+quad[3]) ], min(heights[0], heights[1]), below, scale)
-			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ s[0] == start and piece.start_cut > 0, s[1] == end and piece.end_cut > 0 ], is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
-			# An abutment closes the ground below a ramp where the bridge begins
-			if last != null and last.is_grounded != deck.is_grounded:
-				last.ends[1] = last.is_grounded
-				deck.ends[0] = deck.is_grounded
+			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
+			# Decks are hollow, so their ends get closed wherever the same kind doesn't continue
+			var continues = last != null and last_index == i-1 and last.is_grounded == deck.is_grounded
+			deck.ends = [ !continues, true ]
+			if continues:
+				last.ends[1] = false
 			last = deck
+			last_index = i
 			network.decks.append(deck)
 			if piece.is_bridge and piece.s[i+1] > next_pier and heights[1] > WALL_HEIGHT*scale:
 				var width = piece.base_bounds[-1]-piece.base_bounds[0]
