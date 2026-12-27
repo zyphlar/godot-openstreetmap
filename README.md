@@ -13,7 +13,7 @@ Exported apps contain the address that's in `.env` during the export, and nothin
 Open the project in Godot 4.8 and run it, then choose a place and a demo in the menu. Tiles come from a map server and are cached under `user://tiles3d`. The demos wait and try again when the server is busy. The menu shows how much space that takes and can clear it. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
 
 - **Simple demo**: map view, arrow keys to move, drag to rotate, wheel to zoom
-- **Vehicle demo**: arrow keys to drive, space to brake
+- **Vehicle demo**: arrow keys to drive, space to brake. The top speed is 75 mph, which `MAX_SPEED` in `vehicle.gd` sets
 - **Third person demo**: arrow keys to run
 
 Phones get a stick and buttons on the screen, and two fingers zoom in the simple demo. Upright phones drive the car with the stick alone, where pulling back brakes first and then reverses. The Full screen button is there on computers, where F11 does the same, and in browsers where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.

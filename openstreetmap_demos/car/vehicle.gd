@@ -14,6 +14,10 @@ const ROLL_STIFFNESS = 900.0
 const ROLL_DAMPING = 90.0
 # A car that lies on its side or roof for this many seconds gets back on its wheels
 const MAX_FLIPPED_TIME = 2.0
+# The top speed in real meters per second, which is 75 mph
+const MAX_SPEED = 33.53
+# The engine fades out within this many meters per second of the top speed
+const SPEED_FADE = 0.2
 
 var steer_angle = 0
 var steer_target = 0
@@ -30,7 +34,7 @@ func _physics_process(delta):
 	var brake_action = Input.get_action_strength("ui_select")
 	var force = max_engine_force*Input.get_axis("ui_down", "ui_up")
 	steer_target = get_steer_limit()*Input.get_axis("ui_right", "ui_left")
-	set_engine_force(force)
+	set_engine_force(limit_speed(force))
 	set_brake(max_brake*brake_action)
 	if (steer_target < steer_angle):
 		steer_angle -= STEER_SPEED*delta
@@ -51,6 +55,15 @@ func _physics_process(delta):
 		map = get_node("../Map")
 	else:
 		map.set_center(Vector2(position.x, position.z))
+
+# Reaches the same top speed at every latitude, and holds the car back when it rolls downhill faster than that
+func limit_speed(force: float) -> float:
+	var scale = 1.0 if map == null else osm.units_per_meter(int(map.reference_position.y))
+	var ahead = linear_velocity.dot(global_basis.z)/scale
+	var room = clamp((MAX_SPEED-abs(ahead))/SPEED_FADE, -1.0, 1.0)
+	if room < 0:
+		return max_engine_force*room*sign(ahead)
+	return force*room*lerp(1.0, scale, abs(ahead)/MAX_SPEED) if force*ahead > 0 else force
 
 # Full steering when parking, and a narrower angle as the car gets faster
 func get_steer_limit():
