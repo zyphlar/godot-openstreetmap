@@ -66,7 +66,7 @@ Finished tiles share `MAP_CACHE_MB` with the maps. A dense city center takes abo
 
 Ask for a place once to have it ready before anyone visits, with its tile numbers and up to 8 rings around it:
 ```sh
-curl http://127.0.0.1:8016/tiles/41-1/16/32745/21794/3.json
+curl http://127.0.0.1:8016/tiles/42-1/16/32745/21794/3.json
 ```
 
 ## Limits
