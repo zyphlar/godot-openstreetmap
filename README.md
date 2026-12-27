@@ -73,7 +73,7 @@ Roads show their real lanes, with center lines, lane lines, turn arrows, bike la
 - `roads_poly.tscn` is a simpler choice that draws one flat strip per way in a material of your own.
 
 ### Bridges
-Bridges rise just far enough to leave room above the roads, railways and paths below, which is the mapped `maxheight` or 5 meters for vehicles and 3 meters for people. Mapped layers only tell which road is on top. Where nothing passes below, bridges climb towards 5.5 meters and short ones stay low. Ramps climb at about 6% and continue on the connected roads when a bridge is too short. Heights are smoothed for an even ride, and intersections on a ramp are level.
+Bridges rise just far enough to leave room above the roads, railways and paths below, which is the mapped `maxheight` or 5 meters for vehicles and 3 meters for people. Mapped layers only tell which road is on top. Bridges above a creek only rise by about a meter, which `CREEK_CLEARANCE` sets. Where nothing passes below, bridges climb towards 5.5 meters and short ones stay low. Ramps climb at about 6% and continue on the connected roads when a bridge is too short. Heights are smoothed for an even ride, and intersections on a ramp are level.
 
 - `elevation.gd` works out the heights when a tile is converted. Change `SMOOTH_LENGTH` and `SLOPE` there for gentler or shorter ramps. Tiles with bridges use the maps of their neighbors, and a tile is converted and drawn again when a neighbor arrives later. A map emits `redraw_started` and `redraw_finished` around that, and the demos keep the car on the road with them.
 - `road_surface.gd` joins the decks of roads that split or merge into one surface without steps.

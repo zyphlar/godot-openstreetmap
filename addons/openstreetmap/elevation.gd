@@ -6,10 +6,13 @@ extends RefCounted
 const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
+const Areas = preload("res://addons/openstreetmap/areas.gd")
 
 # These are in meters, and clearance is the free space below a bridge
 const CLEARANCE = 5.0
 const PATH_CLEARANCE = 3.0
+# Creeks need little room, and more of it makes the short bridges above them steeper
+const CREEK_CLEARANCE = 0.4
 const DECK = 0.8
 # Bridges that cross nothing on the map, such as rivers, aim for this height
 const BASE_HEIGHT = 5.5
@@ -83,7 +86,11 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 			boxes[way.id] = _box(way, nodes)
 			for ref in way.refs:
 				uses[ref] = uses.get(ref, 0)+1
-	var crossings = _find_crossings(bridges, ways, boxes, nodes)
+	var creeks = { }
+	for way in ways.values():
+		if Areas.is_creek(way):
+			creeks[way.id] = _box(way, nodes)
+	var crossings = _find_crossings(bridges, ways, boxes, creeks, nodes)
 	var roads = _make_graph(ways, boxes, uses, nodes, scale, bridges.filter(func(way): return !_is_path(way)), false)
 	var meetings = _find_meetings(roads, ways, scale)
 	_link_merging_roads(roads, meetings, scale)
@@ -244,17 +251,18 @@ static func _link_merging_roads(graph, meetings, scale):
 						linked = closest
 
 # Lists where bridges cross something that lies on a lower layer
-static func _find_crossings(bridges, ways, boxes, nodes) -> Array:
+static func _find_crossings(bridges, ways, roads, creeks, nodes) -> Array:
 	var result = [ ]
+	var boxes = roads.merged(creeks)
 	for bridge in bridges:
-		if !boxes.has(bridge.id):
+		if !roads.has(bridge.id):
 			continue
 		var layer = _layer(bridge.tags)
 		for id in boxes:
 			var other = ways[id]
 			if id == bridge.id or !boxes[id].intersects(boxes[bridge.id], true) or _layer(other.tags) >= layer:
 				continue
-			var clearance = PATH_CLEARANCE if _is_path(other) else CLEARANCE
+			var clearance = CREEK_CLEARANCE if creeks.has(id) else PATH_CLEARANCE if _is_path(other) else CLEARANCE
 			for key in [ "maxheight", "maxheight:physical" ]:
 				var mapped = Heights.parse_length(other.tags.get(key, ""))
 				if mapped > 0:

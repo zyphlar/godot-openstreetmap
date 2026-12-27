@@ -42,6 +42,8 @@ const JOIN_REACH = 120.0
 const MAX_SHARED = 3.0
 const DECK_EDGE = 0.3
 const DECK_THICKNESS = 0.8
+# Decks stay open below when there is at least this much room above a creek
+const CREEK_SPACE = 0.2
 const PIER_SPACING = 28.0
 const PIER_SIZE = 1.4
 # Free space between a pier and the roads and paths beside it
@@ -60,7 +62,7 @@ const WALL_HEIGHT = 2.4
 const STOP_SIGNS = [ "stop", "US:R1-1", "CA:R1-1", "DE:206" ]
 
 # Units per meter grows with latitude because tiles are drawn at the same size everywhere, and elevations come from elevation.gd
-static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary) -> Dictionary:
+static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ]) -> Dictionary:
 	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ], decks = [ ], piers = [ ] }
 	var roads = [ ]
 	var crossing_ways = { }
@@ -142,7 +144,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 		if rect.has_point(nodes[ref]):
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
 	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale)
-	_add_decks(network, pieces, raised, scale)
+	_add_decks(network, pieces, raised, creeks, scale)
 	for piece in pieces:
 		if piece.visible.has(1):
 			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide" ]:
@@ -1178,7 +1180,7 @@ static func _corner_curve(center, a, b, right_extra, left_extra, scale) -> Packe
 	return curve
 
 # Adds the structure that carries raised roads as quads with a wall flag for both sides, and the piers below them
-static func _add_decks(network, pieces, raised, scale):
+static func _add_decks(network, pieces, raised, creeks, scale):
 	var grid = _segment_grid(raised, CELL*scale)
 	var links = _links(pieces)
 	var edge = DECK_EDGE*scale
@@ -1215,7 +1217,7 @@ static func _add_decks(network, pieces, raised, scale):
 				walls.append(overlaps.max() < INF)
 				insets[side] = 0.5*overlaps[0]
 				insets[side+2] = 0.5*overlaps[2]
-			var is_open = _is_above_road([ quad[0], quad[1], quad[2], quad[3], 0.5*(quad[0]+quad[2]), 0.5*(quad[1]+quad[3]) ], min(heights[0], heights[1]), below, scale)
+			var is_open = _is_above_road([ quad[0], quad[1], quad[2], quad[3], 0.5*(quad[0]+quad[2]), 0.5*(quad[1]+quad[3]) ], min(heights[0], heights[1]), below, scale) or (piece.is_bridge and min(heights[0], heights[1]) > (DECK_THICKNESS+CREEK_SPACE)*scale and _is_above_creek([ quad[0], quad[1], quad[3], quad[2] ], creeks))
 			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
 			# Decks are hollow, so their ends get closed wherever the same kind doesn't continue
 			var continues = last != null and last_index == i-1 and last.is_grounded == deck.is_grounded
@@ -1288,6 +1290,9 @@ static func _is_above_road(points, height, below, scale) -> bool:
 			if t >= 0 and t <= 1 and across > piece.bounds[i][0] and across < piece.bounds[i][-1]:
 				return true
 	return false
+
+static func _is_above_creek(outline, creeks) -> bool:
+	return creeks.any(func(strip): return !Geometry2D.intersect_polygons(PackedVector2Array(outline), strip).is_empty())
 
 # Lists the pieces and segments whose deck may reach into each cell
 static func _segment_grid(raised, cell: float) -> Dictionary:
