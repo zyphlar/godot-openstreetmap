@@ -5,6 +5,7 @@ extends StaticBody3D
 @export var bridges : bool = true
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+const Passages = preload("res://addons/openstreetmap/passages.gd")
 
 func _ready():
 	if ground:
@@ -65,8 +66,11 @@ static func wall_faces(buildings: Array) -> PackedVector3Array:
 		for polygon in [ b.points ]+b.holes:
 			var p1 = polygon[-1]
 			for p2 in polygon:
-				var corners = [ Vector3(p1.x, b.bottom, p1.y), Vector3(p1.x, b.eave, p1.y), Vector3(p2.x, b.bottom, p2.y), Vector3(p2.x, b.eave, p2.y) ]
-				for i in [ 0, 1, 2, 1, 3, 2 ]:
-					faces.append(corners[i])
+				for wall in Passages.solid_walls(p1, p2, b.bottom, b.eave, b.get("openings", [ ])):
+					var from = wall[0]
+					var to = wall[1]
+					var corners = [ Vector3(from.x, wall[2], from.y), Vector3(from.x, wall[3], from.y), Vector3(to.x, wall[2], to.y), Vector3(to.x, wall[3], to.y) ]
+					for i in [ 0, 1, 2, 1, 3, 2 ]:
+						faces.append(corners[i])
 				p1 = p2
 	return faces

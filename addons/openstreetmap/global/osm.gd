@@ -257,10 +257,15 @@ func existing_neighbors(x: int, y: int) -> int:
 			mask |= 1 << i
 	return mask
 
+# Road tunnels raise the streets around them just like bridges
+static func mentions_bridges(data: PackedByteArray) -> bool:
+	var text = data.get_string_from_ascii()
+	return text.contains('k="bridge"') or text.contains('k="tunnel"')
+
 func has_bridges(file: String) -> bool:
 	map_lock.lock()
 	if !bridge_files.has(file):
-		bridge_files[file] = read_file(file).get_string_from_ascii().contains('k="bridge"')
+		bridge_files[file] = mentions_bridges(read_file(file))
 	var result = bridge_files[file]
 	map_lock.unlock()
 	return result
@@ -515,13 +520,21 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	out.store_8(int(literal_buildings))
 	out.store_8(neighbors)
 	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, part_color)
-	out.store_var(buildings)
-	out.store_var(Areas.build(map.ways, map.relations, nodes, rect, rings, scale))
+	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale)
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
-	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), Elevation.build(bridge_map.ways, bridge_map.nodes, Rect2(0, 0, TILE_SIZE, TILE_SIZE), scale), Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale))
+	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)
+	var elevations = Elevation.build(bridge_map.ways, bridge_map.nodes, Rect2(0, 0, TILE_SIZE, TILE_SIZE), scale, tunnels)
+	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings)
+	for list in [ trees, rocks, post_boxes, fountains ]:
+		for i in range(list.size()-1, -1, -1):
+			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):
+				list.remove_at(i)
+	network.erase("tunnel_areas")
 	network.merge(Parking.build(map.ways, map.relations, nodes, rect, scale))
 	# Center lines are yellow in the Americas and white almost everywhere else
 	network.yellow_center = position.x < -30
+	out.store_var(buildings)
+	out.store_var(areas)
 	out.store_var(network)
 	store_list(out, trees)
 	store_list(out, rocks)

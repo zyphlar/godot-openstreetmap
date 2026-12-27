@@ -6,6 +6,7 @@ const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd"
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Guides = preload("res://addons/openstreetmap/guide_signs.gd")
 const Surface = preload("res://addons/openstreetmap/road_surface.gd")
+const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 
 enum { PATH, SERVICE, ROAD }
@@ -62,12 +63,12 @@ const WALL_HEIGHT = 2.4
 const STOP_SIGNS = [ "stop", "US:R1-1", "CA:R1-1", "DE:206" ]
 
 # Units per meter grows with latitude because tiles are drawn at the same size everywhere, and elevations come from elevation.gd
-static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ]) -> Dictionary:
+static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ]) -> Dictionary:
 	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ], decks = [ ], piers = [ ] }
 	var roads = [ ]
 	var crossing_ways = { }
 	for way in ways:
-		_add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations)
+		_add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations, tunnels)
 	var uses = { }
 	for road in roads:
 		if road.level != PATH:
@@ -144,6 +145,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 		if rect.has_point(nodes[ref]):
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
 	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale)
+	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
 	_add_decks(network, pieces, raised, creeks, scale)
 	for piece in pieces:
 		if piece.visible.has(1):
@@ -191,7 +193,7 @@ static func _circle_shape(center, road, scale) -> Dictionary:
 		if lane.type == Lanes.SIDEWALK:
 			corners.append({ inner = _circle(center, radius), outer = _circle(center, radius+lane.width*scale), curb = false, has_curb = road.curbs[0] or road.curbs[1] })
 			break
-	return { center = center, outline = _circle(center, radius), corners = corners, surface = road.surface, layer = road.layer, is_raised = false }
+	return { center = center, outline = _circle(center, radius), corners = corners, surface = road.surface, layer = road.layer, is_raised = false, is_tunnel = false }
 
 static func _circle(center, radius) -> PackedVector2Array:
 	var points = PackedVector2Array()
@@ -199,10 +201,10 @@ static func _circle(center, radius) -> PackedVector2Array:
 		points.append(center+Vector2(radius, 0).rotated(TAU*i/32))
 	return points
 
-static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations):
+static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations, tunnels):
 	var tags = way.tags
 	var highway = tags.get("highway", "")
-	if highway in HIDDEN or tags.get("indoor", "no") == "yes" or tags.get("tunnel", "no") == "yes":
+	if highway in HIDDEN or tags.get("indoor", "no") == "yes" or (tags.get("tunnel", "no") == "yes" and !tunnels.has(way.get("id", ""))):
 		return
 	var refs = [ ]
 	for ref in way.refs:
@@ -257,6 +259,8 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		elevation = elevation,
 		is_raised = elevation != null,
 		is_bridge = elevation != null and elevation.is_bridge,
+		is_tunnel = tunnels.has(way.get("id", "")),
+		is_passage = Passages.is_passage(tags),
 		surface = surface,
 		lanes = lanes,
 		bounds = lane_bounds(lanes, tags, scale, drive_on_left),
@@ -1155,7 +1159,7 @@ static func _junction_shape(center, ends, raised, scale) -> Dictionary:
 	for end in ends:
 		if end.piece.lanes.size() > main.lanes.size():
 			main = end.piece
-	var result = { center = center, outline = outline, corners = corners, surface = main.surface, layer = main.layer, is_raised = is_raised, sides = sides, is_bridge = main.is_bridge, pieces = end_pieces }
+	var result = { center = center, outline = outline, corners = corners, surface = main.surface, layer = main.layer, is_raised = is_raised, is_tunnel = end_pieces.all(func(piece): return piece.is_tunnel), sides = sides, is_bridge = main.is_bridge, pieces = end_pieces }
 	if is_raised:
 		result.center_height = Surface.height_at(center, end_pieces, raised, scale)
 		result.heights = Surface.ring_heights(center, outline, Surface.ring_count(center, outline, scale), end_pieces, raised, scale)

@@ -1,5 +1,6 @@
 extends MeshInstance3D
 
+const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Kinds = preload("res://addons/openstreetmap/building_kinds.gd")
 # Bays are this many tile units wide, from one column or window to the next
 const BAYS = { Kinds.PLAIN: 4.0, Kinds.HOUSE: 4.6, Kinds.CHURCH: 5.6, Kinds.RETAIL: 5.0, Kinds.OFFICE: 2.2, Kinds.GOVERNMENT: 5.0, Kinds.PARKING: 8.5 }
@@ -29,8 +30,15 @@ func build(data) -> Mesh:
 		if b.bottom > 0.1:
 			custom.x = -custom.x
 		for ring in b.walls:
-			walls.add(ring.points, b.wall_color, b.eave, 0.5, b.rows, windows, b.bottom)
-			walls.add_custom(custom)
+			if b.get("openings", [ ]).is_empty():
+				walls.add(ring.points, b.wall_color, b.eave, 0.5, b.rows, windows, b.bottom)
+				walls.add_custom(custom)
+			else:
+				for i in range(ring.points.size()):
+					for wall in Passages.solid_walls(ring.points[i-1], ring.points[i], b.bottom, b.eave, b.openings):
+						var rows = b.rows*(wall[3]-wall[2])/max(b.eave-b.bottom, 0.001)
+						walls.add(PackedVector2Array([ wall[0], wall[1] ]), b.wall_color, wall[3], 0.5, rows, windows, wall[2])
+						walls.add_custom(Vector2(custom.x if wall[2] == b.bottom else -abs(custom.x), rows))
 			var top = b.eave
 			for t in ring.tops:
 				top = max(top, t)

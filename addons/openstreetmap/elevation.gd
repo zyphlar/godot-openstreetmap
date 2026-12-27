@@ -39,6 +39,12 @@ const FLAT = 0.15
 # How far a bridge may change the height of the roads around it
 const APPROACH = 450.0
 const PASSES = 3
+# Streets go over road tunnels, and longer tunnels stay hidden because they would raise half a city. Neighboring tiles only agree below the size of a tile
+const MAX_TUNNEL = 420.0
+# Bridges count as stacked when the middle of one lies this far inside the other
+const MIN_STACKED = 1.0
+# Roads that come down to a tunnel may be this steep
+const TUNNEL_SLOPE = 0.1
 const MAX_ROUNDS = 80
 # Stairs climb this much faster than paths
 const STAIRS = 10.0
@@ -48,8 +54,32 @@ const RAILWAYS = [ "rail", "light_rail", "tram", "narrow_gauge", "subway", "mono
 static func is_bridge(tags: Dictionary) -> bool:
 	return tags.get("highway", "") != "" and !(tags.highway in RoadNetwork.HIDDEN) and !(tags.get("bridge", "no") in [ "no", "" ]) and tags.get("tunnel", "no") != "yes" and tags.get("indoor", "no") != "yes" and tags.get("area", "no") != "yes"
 
+static func is_road_tunnel(tags: Dictionary) -> bool:
+	return tags.get("highway", "") != "" and !(tags.highway in RoadNetwork.HIDDEN+RoadNetwork.PATHS+[ "service" ]) and tags.get("tunnel", "no") == "yes" and tags.get("indoor", "no") != "yes" and tags.get("area", "no") != "yes"
+
+# Returns the ids of all road tunnels that are short enough to draw
+static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float) -> Dictionary:
+	var waiting = ways.values().filter(func(way): return is_road_tunnel(way.tags) and way.refs.size() > 1)
+	var result = { }
+	while !waiting.is_empty():
+		var chain = [ waiting.pop_back() ]
+		var next = 0
+		while next < chain.size():
+			var refs = chain[next].refs
+			next += 1
+			for way in waiting.filter(func(other): return other.refs.any(func(ref): return refs.has(ref))):
+				waiting.erase(way)
+				chain.append(way)
+		var box = chain.reduce(func(sum, way): return sum.merge(_box(way, nodes)), _box(chain[0], nodes))
+		if box.size.length() < MAX_TUNNEL*scale:
+			for way in chain:
+				result[way.id] = true
+	return result
+
 static func _layer(tags) -> int:
 	var layer = int(tags.get("layer", "0"))
+	if is_road_tunnel(tags):
+		return min(layer, -1)
 	return clampi(max(layer, 1), 1, 5) if is_bridge(tags) else layer
 
 static func _is_path(way) -> bool:
@@ -64,7 +94,7 @@ static func _is_upstairs(tags) -> bool:
 static func bridge_areas(ways: Dictionary, nodes: Dictionary, scale: float) -> Array:
 	var areas = [ ]
 	for way in ways.values():
-		if is_bridge(way.tags):
+		if is_bridge(way.tags) or is_road_tunnel(way.tags):
 			areas.append(_box(way, nodes).grow(APPROACH*scale))
 	return areas
 
@@ -75,7 +105,7 @@ static func _box(way, nodes) -> Rect2:
 	return box
 
 # Returns distances and heights along every way that leaves the ground in or near the area, by way id
-static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float) -> Dictionary:
+static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float, tunnel_ids: Dictionary = { }) -> Dictionary:
 	# Neighboring tiles only get the same heights when they go through the ways in the same order
 	var order = ways.keys()
 	order.sort()
@@ -84,12 +114,13 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 		sorted[id] = ways[id]
 	ways = sorted
 	var bridges = ways.values().filter(func(way): return is_bridge(way.tags) and way.refs.size() > 1 and _box(way, nodes).grow(APPROACH*scale).intersects(rect))
-	if bridges.is_empty():
+	var tunnels = order.filter(func(id): return tunnel_ids.has(id)).map(func(id): return ways[id]).filter(func(way): return _box(way, nodes).grow(APPROACH*scale).intersects(rect))
+	if bridges.is_empty() and tunnels.is_empty():
 		return { }
 	var boxes = { }
 	var uses = { }
 	for way in ways.values():
-		if (way.tags.has("highway") or way.tags.get("railway", "") in RAILWAYS) and way.refs.size() > 1 and !(way.tags.get("highway", "") in RoadNetwork.HIDDEN) and way.tags.get("tunnel", "no") in [ "no", "" ] and way.tags.get("indoor", "no") != "yes":
+		if (way.tags.has("highway") or way.tags.get("railway", "") in RAILWAYS) and way.refs.size() > 1 and !(way.tags.get("highway", "") in RoadNetwork.HIDDEN) and (way.tags.get("tunnel", "no") in [ "no", "" ] or tunnel_ids.has(way.id)) and way.tags.get("indoor", "no") != "yes":
 			boxes[way.id] = _box(way, nodes)
 			for ref in way.refs:
 				uses[ref] = uses.get(ref, 0)+1
@@ -98,12 +129,20 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 		if Areas.is_creek(way):
 			creeks[way.id] = _box(way, nodes)
 	var crossings = _find_crossings(bridges, ways, boxes, creeks, nodes)
-	var roads = _make_graph(ways, boxes, uses, nodes, scale, bridges.filter(func(way): return !_is_path(way)), false)
+	crossings.append_array(_find_overlaps(tunnels, bridges, ways, boxes, nodes, scale))
+	var roads = _make_graph(ways, boxes, uses, nodes, scale, bridges.filter(func(way): return !_is_path(way))+tunnels, false)
 	var meetings = _find_meetings(roads, ways, scale)
 	_link_merging_roads(roads, meetings, scale)
 	_level_intersections(roads, meetings, scale)
-	var road_heights = _solve(roads, crossings, roads, null, { })
-	var paths = _make_graph(ways, boxes, uses, nodes, scale, bridges, true)
+	crossings = crossings.filter(func(crossing): return !crossing.has("is_along") or _can_separate(roads, crossing))
+	# Tunnels stay on the ground unless they cross another one
+	var grounded = { }
+	for tunnel in tunnels:
+		if roads.samples.has(tunnel.id) and !crossings.any(func(crossing): return crossing.bridge == tunnel.id):
+			for index in roads.samples[tunnel.id].indexes:
+				grounded[index] = 0.0
+	var road_heights = _solve(roads, crossings, roads, null, grounded)
+	var paths = _make_graph(ways, boxes, uses, nodes, scale, bridges+tunnels, true)
 	# Paths that touch a raised road meet it at its height
 	var fixed = { }
 	for ref in paths.ids:
@@ -290,6 +329,88 @@ static func _find_crossings(bridges, ways, roads, creeks, nodes) -> Array:
 				distance += a.distance_to(b)
 	return result
 
+static func _half_width(way, scale: float) -> float:
+	var edges = RoadNetwork.lane_bounds(Lanes.parse(way.tags, false), way.tags, scale, false)
+	return max(-edges[0], edges[-1])
+
+# Lists the places where a way covers the whole width of a tunnel, and where a bridge runs along above another road
+static func _find_overlaps(tunnels, bridges, ways, boxes, nodes, scale) -> Array:
+	var result = [ ]
+	var pairs = [ ]
+	for tunnel in tunnels:
+		for id in boxes:
+			if boxes[tunnel.id].grow(20.0*scale).intersects(boxes[id], true) and ways[id].tags.has("highway") and _layer(ways[id].tags) > _layer(tunnel.tags):
+				pairs.append([ ways[id], tunnel, true ])
+	var stacked = bridges.filter(func(bridge): return !_is_path(bridge) and boxes.has(bridge.id))
+	for bridge in stacked:
+		var box = boxes[bridge.id].grow(20.0*scale)
+		for other in stacked:
+			var id = other.id
+			if box.intersects(boxes[id], true):
+				if _layer(other.tags) < _layer(bridge.tags):
+					pairs.append([ bridge, ways[id], false ])
+	var widths = { }
+	for pair in pairs:
+		var upper = pair[0]
+		var lower = pair[1]
+		for way in [ upper, lower ]:
+			if !widths.has(way.id):
+				widths[way.id] = _half_width(way, scale)
+		var reach = widths[upper.id]+widths[lower.id]+scale if pair[2] else max(widths[upper.id], widths[lower.id])-MIN_STACKED*scale
+		var distance = 0.0
+		for i in range(upper.refs.size()-1):
+			var from = nodes[upper.refs[i]]
+			var to = nodes[upper.refs[i+1]]
+			var length = from.distance_to(to)
+			var steps = max(1, ceili(length/(0.5*STEP*scale)))
+			if Rect2(from, Vector2.ZERO).expand(to).grow(reach).intersects(boxes[lower.id], true):
+				for j in range(steps):
+					var place = _closest_place(from.lerp(to, float(j)/steps), lower, nodes)
+					var is_along = abs(place.direction.dot((to-from)/max(length, 0.001))) > 0.8
+					# Roads that continue out of a tunnel don't pass above it
+					var is_joined = place.is_end or !is_along and lower.refs.any(func(ref): return upper.refs.has(ref) and nodes[ref].distance_to(from.lerp(to, float(j)/steps)) < 2.0*reach)
+					if place.offset < (max(widths[upper.id], widths[lower.id]) if is_along and pair[2] else reach) and (is_along or pair[2]) and !is_joined:
+						var overlap = { bridge = upper.id, distance = distance+length*j/steps, other = lower.id, other_distance = place.distance, space = CLEARANCE+DECK }
+						if is_along:
+							overlap.is_along = true
+						result.append(overlap)
+			distance += length
+	return result
+
+static func _closest_place(point: Vector2, way, nodes) -> Dictionary:
+	var result = { offset = INF, distance = 0.0, direction = Vector2.RIGHT, is_end = false }
+	var distance = 0.0
+	for i in range(way.refs.size()-1):
+		var a = nodes[way.refs[i]]
+		var b = nodes[way.refs[i+1]]
+		var closest = Geometry2D.get_closest_point_to_segment(point, a, b)
+		var offset = closest.distance_to(point)
+		if offset < result.offset:
+			result = { offset = offset, distance = distance+a.distance_to(closest), direction = (b-a).normalized(), is_end = (i == 0 and closest == a) or (i == way.refs.size()-2 and closest == b) }
+		distance += a.distance_to(b)
+	return result
+
+# Tells whether two roads that overlap are far enough from where they join to run at different heights
+static func _can_separate(graph, crossing) -> bool:
+	if !graph.samples.has(crossing.bridge) or !graph.samples.has(crossing.other):
+		return true
+	var target = _sample_at(graph.samples[crossing.other], crossing.other_distance)
+	var reached = { _sample_at(graph.samples[crossing.bridge], crossing.distance): 0.0 }
+	var queue = reached.keys()
+	while !queue.is_empty():
+		var next = { }
+		for index in queue:
+			for i in range(graph.to[index].size()):
+				var other = graph.to[index][i]
+				var cost = reached[index]+graph.cost[index][i]
+				if cost < 1.5*crossing.space/SLOPE and cost < reached.get(other, INF)-0.001:
+					if other == target:
+						return false
+					reached[other] = cost
+					next[other] = true
+		queue = next.keys()
+	return true
+
 static func _sample_at(samples, distance) -> int:
 	var i = clampi(samples.distances.bsearch(distance), 1, samples.indexes.size()-1)
 	return samples.indexes[i if samples.distances[i]-distance < distance-samples.distances[i-1] else i-1]
@@ -320,9 +441,10 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 			if turn > 0:
 				need.extra += max(0.0, need.height-heights[need.index])
 			targets[need.index] = max(targets.get(need.index, 0.0), need.height+need.extra)
-		heights = _spread(graph, targets)
+		heights = _spread(graph, targets, fixed)
 		if !graph.for_paths:
 			_fill_dips(graph, heights)
+			_come_down(graph, heights, needs, fixed)
 		var length = PATH_SMOOTH_LENGTH if graph.for_paths else SMOOTH_LENGTH
 		first = _smooth(graph, heights, fixed, length, first)
 		second = _smooth(graph, first, fixed, length, second)
@@ -333,7 +455,9 @@ static func _solve(graph, crossings, lower, lower_heights, fixed) -> PackedFloat
 		for index in range(count):
 			if heights[index] > 0.01:
 				targets[index] = heights[index]
-		heights = _smooth(graph, _spread(graph, targets), fixed, 0.4*SMOOTH_LENGTH, heights)
+		var spread = _spread(graph, targets, fixed)
+		_come_down(graph, spread, needs, fixed)
+		heights = _smooth(graph, spread, fixed, 0.4*SMOOTH_LENGTH, heights)
 	return heights
 
 # Bridges rise from their ends towards a usual height, and skybridges between buildings have no ends
@@ -363,13 +487,13 @@ static func _base_heights(graph, fixed) -> Dictionary:
 		result[index] = fixed[index]
 	return result
 
-# Lowers the road on all sides of its high points
-static func _spread(graph, targets: Dictionary) -> PackedFloat32Array:
-	var slope = PATH_SLOPE if graph.for_paths else SLOPE
+# Lowers the road on all sides of its high points, and what's fixed to the ground stays there
+static func _spread(graph, targets: Dictionary, fixed: Dictionary, steepest = 0.0) -> PackedFloat32Array:
+	var slope = steepest if steepest > 0 else PATH_SLOPE if graph.for_paths else SLOPE
 	var heights = PackedFloat32Array()
 	heights.resize(graph.points.size())
 	for index in targets:
-		heights[index] = targets[index]
+		heights[index] = targets[index] if fixed.get(index, 1.0) > 0 else 0.0
 	# Starting at the top visits most nodes only once
 	var queue = targets.keys()
 	queue.sort_custom(func(a, b): return targets[a] > targets[b])
@@ -380,11 +504,37 @@ static func _spread(graph, targets: Dictionary) -> PackedFloat32Array:
 			var cost = graph.cost[index]
 			for i in range(to.size()):
 				var height = heights[index]-slope*cost[i]
-				if height > heights[to[i]]+0.001:
+				if height > heights[to[i]]+0.001 and fixed.get(to[i], 1.0) > 0:
 					heights[to[i]] = height
 					next[to[i]] = true
 		queue = next.keys()
 	return heights
+
+# Lowers the roads on the way to a tunnel, except where they cross something
+static func _come_down(graph, heights: PackedFloat32Array, needs: Array, fixed: Dictionary):
+	var limits = { }
+	for index in fixed:
+		if fixed[index] == 0:
+			limits[index] = 0.0
+	if limits.is_empty():
+		return
+	var queue = limits.keys()
+	while !queue.is_empty():
+		var next = { }
+		for index in queue:
+			for i in range(graph.to[index].size()):
+				var other = graph.to[index][i]
+				var limit = limits[index]+TUNNEL_SLOPE*graph.cost[index][i]
+				if limit < heights[other] and limit < limits.get(other, INF)-0.001:
+					limits[other] = limit
+					next[other] = true
+		queue = next.keys()
+	var targets = { }
+	for need in needs:
+		targets[need.index] = max(targets.get(need.index, 0.0), need.height)
+	var lowest = _spread(graph, targets, fixed, TUNNEL_SLOPE)
+	for index in limits:
+		heights[index] = max(min(heights[index], limits[index]), lowest[index])
 
 # Takes the highest value nearby and then the lowest of those, which leaves everything but narrow dips as it was
 static func _fill_dips(graph, heights: PackedFloat32Array):

@@ -208,5 +208,5 @@ func save(file: String, answer: Dictionary):
 	elif !write(file+NEW, packed):
 		return
 	answer.is_changed = data != old_data
-	answer.has_bridges = [ data, old_data ].any(func(bytes): return bytes.get_string_from_ascii().contains('k="bridge"'))
+	answer.has_bridges = [ data, old_data ].any(func(bytes): return osm.mentions_bridges(bytes))
 	answer.is_valid = true

@@ -43,6 +43,9 @@ static func build(data) -> Dictionary:
 		for lot in data.road_network.lots:
 			for piece in lot.pieces:
 				add_polygon(picture, piece, ROAD)
+		# Nothing grows inside of tunnels
+		for ceiling in data.road_network.passage_ceilings:
+			add_polygon(picture, ceiling.points, ROAD)
 	var circle = PackedVector2Array(range(CORNERS).map(func(i): return Vector2.from_angle(TAU*i/CORNERS)))
 	for road in data.get("roads", [ ]):
 		# Stays inside the road mesh to keep blurry splatmap edges out of sight

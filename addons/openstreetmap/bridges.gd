@@ -1,8 +1,9 @@
 extends MeshInstance3D
 
-# Draws the decks, walls, railings and piers below raised roads, and also builds their collision faces
+# Draws the decks, walls, railings and piers below raised roads and the tubes of tunnels, and also builds their collision faces
 
 const Network = preload("res://addons/openstreetmap/road_network.gd")
+const Passages = preload("res://addons/openstreetmap/passages.gd")
 
 @export var material : Material
 
@@ -15,6 +16,7 @@ const RAILING_HEIGHT = 0.95
 const RAILING_WIDTH = 0.22
 # Lower edges stay open so that people can step off
 const OPEN_HEIGHT = 0.5
+const CEILING_COLOR = Color(0.46, 0.45, 0.43, 0.0)
 # Keeps the top of the deck below the road surface
 const SINK = 0.02
 
@@ -33,6 +35,7 @@ func build(data) -> Mesh:
 		add_deck(surface, deck, network.scale)
 	for pier in network.piers:
 		add_pier(surface, pier, network.scale)
+	add_passages(surface, network)
 	var result = surface.commit()
 	if result != null and result.get_surface_count() > 0:
 		result.surface_set_material(0, material)
@@ -151,6 +154,47 @@ static func add_pier(surface, pier, scale: float):
 			var b = center+side*axes[0]+axes[1]
 			add_quad(surface, a, b, b+up, a+up, DECK_COLOR, side*axes[0].normalized())
 
+# Tunnels have thick walls and a roof, and passages inside a building only show their inner side
+static func add_passages(surface, network):
+	var scale = network.scale
+	var roof = Vector3(0, Passages.ROOF*scale, 0)
+	for wall in network.passage_walls:
+		var from = Vector3(wall.from.x, 0, wall.from.y)
+		var to = Vector3(wall.to.x, 0, wall.to.y)
+		var inward = Vector3(wall.inward.x, 0, wall.inward.y)
+		var normal = Vector3(to.z-from.z, 0, from.x-to.x).normalized()
+		if normal.dot(inward) < 0:
+			normal = -normal
+		var top = Vector3(0, wall.top, 0)
+		add_quad(surface, from, to, to+top, from+top, RAILING_COLOR, normal)
+		if wall.is_tunnel:
+			var outside = -Passages.THICKNESS*scale*normal
+			var along = (to-from).normalized()
+			add_quad(surface, from+outside, to+outside, to+outside+roof, from+outside+roof, DECK_COLOR, -normal)
+			add_quad(surface, from, from+outside, from+outside+roof, from+roof, DECK_COLOR, -along)
+			add_quad(surface, to, to+outside, to+outside+roof, to+roof, DECK_COLOR, along)
+			add_quad(surface, from+roof, to+roof, to+outside+roof, from+outside+roof, DECK_COLOR, Vector3.UP)
+	for ceiling in network.passage_ceilings:
+		var points = Array(ceiling.points).map(func(p): return Vector3(p.x, ceiling.height, p.y))
+		var indices = Geometry2D.triangulate_polygon(ceiling.points)
+		for i in range(0, indices.size(), 3):
+			_add_triangle(surface, points[indices[i]], points[indices[i+1]], points[indices[i+2]], CEILING_COLOR, Vector3.DOWN)
+			if ceiling.is_tunnel:
+				var up = Vector3(0, roof.y-ceiling.height, 0)
+				_add_triangle(surface, points[indices[i]]+up, points[indices[i+1]]+up, points[indices[i+2]]+up, DECK_COLOR, Vector3.UP)
+		if ceiling.is_tunnel and points.size() == 4:
+			# Shows at both ends of a tunnel
+			for end in [ [ 0, 1, 2 ], [ 3, 2, 1 ] ]:
+				var up = Vector3(0, roof.y-ceiling.height, 0)
+				var ahead = points[end[0]]-points[end[2]]
+				add_quad(surface, points[end[0]], points[end[1]], points[end[1]]+up, points[end[0]]+up, DECK_COLOR, ahead.normalized())
+
+static func _add_triangle(surface, a: Vector3, b: Vector3, c: Vector3, color: Color, normal: Vector3):
+	surface.set_color(color)
+	surface.set_normal(normal)
+	for p in [ a, c, b ] if (b-a).cross(c-a).dot(normal) > 0 else [ a, b, c ]:
+		surface.add_vertex(p)
+
 # Returns triangles that vehicles and people drive on and bump into
 static func collision_faces(network) -> PackedVector3Array:
 	var faces = PackedVector3Array()
@@ -179,6 +223,11 @@ static func collision_faces(network) -> PackedVector3Array:
 		var center = Vector3(pier.position.x, 0, pier.position.y)
 		var up = Vector3(0, pier.height, 0)
 		_add_faces(faces, [ center-across, center+across, center+across+up, center-across+up ])
+	for wall in network.passage_walls:
+		var from = Vector3(wall.from.x, 0, wall.from.y)
+		var to = Vector3(wall.to.x, 0, wall.to.y)
+		var top = Vector3(0, wall.top, 0)
+		_add_faces(faces, [ from, to, to+top, from+top ])
 	return faces
 
 # Both directions are solid

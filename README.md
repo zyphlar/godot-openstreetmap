@@ -83,9 +83,17 @@ Bridges rise just far enough to leave room above the roads, railways and paths b
 - `road_surface.gd` joins the decks of roads that split or merge into one surface without steps.
 - `bridges.tscn` draws decks, railings and piers. Piers stay off the roads and paths below. Add it to the `map_objects` next to `roads.tscn`.
 - `collider.tscn` makes the decks solid. Turn off `bridges` if you don't need that.
+- Bridges with two decks, like the Fremont Bridge in Portland, get room for the traffic between them.
 - `height_at` on a map returns the height of the road at a position, and that's how the demos put you on top of a bridge.
 
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
+
+### Tunnels
+Road tunnels run along the ground in a tube, because the ground is flat. Streets that cross above them go up like a bridge, and buildings above them stand on the roof of the tunnel.
+
+- `elevation.gd` picks the tunnels to draw with `MAX_TUNNEL`, because streets above a long one would all go up.
+- `passages.gd` works out the walls and ceilings when a tile is converted. It also opens buildings where a road runs through, such as `tunnel=building_passage`.
+- `bridges.tscn` draws tunnels and passages, and `collider.tscn` makes them solid together with the bridges.
 
 ## Traffic
 Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings on) to get a few cars, cyclists and pedestrians. It's on in the demos and off for other projects, and a map without it does no extra work. Settings can differ by platform, and the demos turn traffic off in browsers with `openstreetmap/traffic.web`.
@@ -111,12 +119,12 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 
 ## Known limits
 - Seas aren't drawn, and neither is a tile in the middle of a lake that no shoreline passes through.
-- The ground is flat, and tunnels and railways aren't drawn.
+- The ground is flat, and railways aren't drawn. Tunnels for paths and service roads aren't either, nor are road tunnels longer than about 400 meters.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and get a single level.
 - Traffic doesn't know turn restrictions, and it stays out of driveways, parking lots and bus lanes.
 - Traffic light poles and signs stand where the curb is estimated to be, and nothing collides with them.
-- Vehicles and people can't pass through arches, except below parts that start more than 3 units above the ground.
+- Buildings are only open where a mapped road or path runs through them, and driveways that end inside stop at the wall.
 - A multipolygon building is skipped when some of its outer ways are missing from the tile that holds its center.
 
 ## Credits
