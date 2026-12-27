@@ -35,15 +35,17 @@ const PATH_LAYER = 0.0
 const PATH_MARKING_LAYER = 0.001
 # Plazas and footways cover the bike paths they cross, and every surface has a height of its own because equal heights flicker
 const PLAZA_LAYERS = { "unpaved": 0.002, "paving": 0.0024, "asphalt": 0.0028, "concrete": 0.0032 }
-const FOOTWAY_LAYERS = { "unpaved": 0.0036, "paving": 0.004, "asphalt": 0.0044, "concrete": 0.0048 }
-const SIDEWALK_LAYER = 0.006
-const CURB_LAYER = 0.012
-const SERVICE_LAYER = 0.018
-const ROAD_LAYER = 0.024
-const BIKE_LANE_LAYER = 0.026
-const JUNCTION_LAYER = 0.028
-const MARKING_LAYER = 0.034
-const BRIDGE_LAYER = 0.04
+const FOOTWAY_LAYERS = { "unpaved": 0.0036, "paving": 0.0054, "asphalt": 0.0072, "concrete": 0.009 }
+# Footways of one surface that overlap differ by this for every order, and FOOTWAY_ORDERS of them have to fit between two surfaces
+const FOOTWAY_STEP = 0.0003
+const SIDEWALK_LAYER = 0.012
+const CURB_LAYER = 0.018
+const SERVICE_LAYER = 0.024
+const ROAD_LAYER = 0.03
+const BIKE_LANE_LAYER = 0.032
+const JUNCTION_LAYER = 0.034
+const MARKING_LAYER = 0.04
+const BRIDGE_LAYER = 0.046
 
 const LINE_WIDTH = 0.12
 # Markings are never further than this from the middle of their road, in meters
@@ -251,7 +253,7 @@ func add_piece(piece):
 					from = to
 		height = bridge+(ROAD_LAYER if piece.level == Network.ROAD else SERVICE_LAYER)
 	else:
-		height = bridge+(PATH_LAYER if is_bike_path(piece) else FOOTWAY_LAYERS[piece.surface])
+		height = bridge+(PATH_LAYER if is_bike_path(piece) else FOOTWAY_LAYERS[piece.surface]+piece.order*FOOTWAY_STEP)
 	var color = SURFACES[piece.surface]
 	if is_bike_path(piece):
 		color = BIKE_PATH

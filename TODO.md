@@ -53,12 +53,6 @@ Railways aren't drawn yet. Draw the tracks first, then crossings, and then a tra
 - Some streets have tracks in the road.
 - Trains belong behind the traffic setting. Barriers have to close early enough, and cars from `traffic.gd` have to stop.
 
-## Flickering where footways overlap
-Footways that lie on top of each other flicker (z-fighting).
-
-- `FOOTWAY_LAYERS` in `roads.gd` only separates different surfaces, so two footways with the same surface have the same height.
-- Merging footways of one surface into one shape per tile would avoid the overlap. A tiny height difference per way is the simpler choice, but it can still flicker from far away.
-
 ## Disabled parking spaces that stand out
 Disabled spaces only have blue lines instead of white ones (`parking.gd` and `roads.gd`).
 

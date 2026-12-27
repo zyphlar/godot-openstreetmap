@@ -36,6 +36,8 @@ const MAX_ARM = 16.0
 # Lights without an intersection stand this far behind the place where cars stop
 const LIGHT_DISTANCE = 12.0
 # Shorter roads between two traffic lights belong to the middle of one large intersection
+# At most this many footways lie on top of each other without flickering
+const FOOTWAY_ORDERS = 6
 const INTERSECTION_SIZE = 40.0
 const DRIVEWAY_SIZE = 6.0
 # Decks that overlap only lose their walls when they join within this many meters
@@ -151,6 +153,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
 	_add_decks(network, pieces, raised, creeks, scale)
 	_open_ground(network, pieces, junctions, nodes, raised, rect, scale)
+	_order_footways(pieces, scale)
 	for piece in pieces:
 		if piece.visible.has(1):
 			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide", "box" ]:
@@ -1410,6 +1413,38 @@ static func _segment_grid(raised, cell: float) -> Dictionary:
 						grid[key] = [ ]
 					grid[key].append([ piece, i ])
 	return grid
+
+# Gives footways that overlap different orders, and roads.gd draws every order at a height of its own
+static func _order_footways(pieces, scale):
+	var footways = pieces.filter(func(piece): return piece.level == PATH and piece.visible.has(1))
+	for i in range(footways.size()):
+		footways[i].id = i
+	var grid = _segment_grid(footways, CELL*scale)
+	var overlaps = { }
+	for cell in grid.values():
+		for i in range(cell.size()):
+			for j in range(i):
+				var a = cell[i][0]
+				var b = cell[j][0]
+				if is_same(a, b) or a.surface != b.surface or overlaps.get(a.id, { }).has(b.id):
+					continue
+				if _segments_overlap(a, cell[i][1], b, cell[j][1], 0.5*scale):
+					for pair in [ [ a, b ], [ b, a ] ]:
+						if !overlaps.has(pair[0].id):
+							overlaps[pair[0].id] = { }
+						overlaps[pair[0].id][pair[1].id] = pair[1]
+	for piece in footways:
+		var taken = overlaps.get(piece.id, { }).values().map(func(other): return other.get("order", -1))
+		var free = range(FOOTWAY_ORDERS).filter(func(order): return !taken.has(order))
+		piece.order = free[0] if !free.is_empty() else FOOTWAY_ORDERS-1
+	for piece in footways:
+		piece.erase("id")
+
+static func _segments_overlap(a, i: int, b, j: int, reach: float) -> bool:
+	if a.visible[i] == 0 or b.visible[j] == 0 or abs(a.heights[i]-b.heights[j]) > reach and abs(a.heights[i+1]-b.heights[j+1]) > reach:
+		return false
+	var closest = Geometry2D.get_closest_points_between_segments(a.positions[i], a.positions[i+1], b.positions[j], b.positions[j+1])
+	return closest[0].distance_to(closest[1]) < 0.5*(a.bounds[i][-1]-a.bounds[i][0]+b.bounds[j][-1]-b.bounds[j][0])
 
 static func _area_of(piece) -> Rect2:
 	var area = Rect2(piece.positions[0], Vector2.ZERO)
