@@ -18,7 +18,7 @@ static func smooth(raised: Array, scale: float):
 		piece.area = piece.area.grow(widest+REACH*scale)
 	var results = [ ]
 	for piece in raised:
-		var near = neighbors(piece, raised)
+		var near = _parts_near(neighbors(piece, raised), piece.area, scale)
 		var heights = piece.heights.duplicate()
 		var tilts = piece.tilts.duplicate()
 		for i in range(piece.positions.size()):
@@ -47,16 +47,37 @@ static func neighbors(piece, raised: Array) -> Array:
 
 # Returns the height at any point of a junction between the given pieces
 static func height_at(p: Vector2, ends: Array, raised: Array, scale: float) -> float:
+	var box = Rect2(p, Vector2.ZERO)
+	return _junction_height(p, _parts_near(ends, box, scale, true), _parts_near(raised.filter(func(piece): return piece.level > 0 and piece.area.has_point(p)), box, scale), scale)
+
+static func _junction_height(p: Vector2, ends: Array, near: Array, scale: float) -> float:
 	var nearest = INF
 	var own = null
 	var height = 0.0
-	for piece in ends:
-		var place = _locate(p, piece)
+	for part in ends:
+		var place = _locate(p, part)
 		if place.x+place.y < nearest:
 			nearest = place.x+place.y
 			height = place.z
-			own = piece
-	return _blend(p, height, raised.filter(func(piece): return !is_same(piece, own) and piece.level > 0 and piece.area.has_point(p)), scale)
+			own = part.piece
+	return _blend(p, height, near.filter(func(part): return !is_same(part.piece, own)), scale)
+
+# Limits pieces to the segments that may reach into a box, because long ones take most of the time
+static func _parts_near(pieces: Array, box: Rect2, scale: float, keep_all = false) -> Array:
+	var result = [ ]
+	for piece in pieces:
+		var first = -1
+		var last = -1
+		for i in range(piece.positions.size()-1):
+			var reach = max(-piece.bounds[i][0], piece.bounds[i][-1], -piece.bounds[i+1][0], piece.bounds[i+1][-1])*1.5+(REACH+1.0)*scale
+			if Rect2(piece.positions[i], Vector2.ZERO).expand(piece.positions[i+1]).grow(reach).intersects(box, true):
+				first = i if first < 0 else first
+				last = i
+		if first >= 0:
+			result.append({ piece = piece, first = first, last = last })
+		elif keep_all:
+			result.append({ piece = piece, first = 0, last = piece.positions.size()-2 })
+	return result
 
 # Splits the way from the center of a junction to its edge into steps that follow the slope
 static func ring_count(center: Vector2, points: PackedVector2Array, scale: float) -> int:
@@ -71,21 +92,22 @@ static func ring_heights(center: Vector2, points: PackedVector2Array, rings: int
 	var box = Rect2(center, Vector2.ZERO)
 	for p in points:
 		box = box.expand(p)
-	var near = raised.filter(func(piece): return piece.level > 0 and piece.area.intersects(box, true))
+	var near = _parts_near(raised.filter(func(piece): return piece.level > 0 and piece.area.intersects(box, true)), box, scale)
+	var own = _parts_near(ends, box, scale, true)
 	for ring in range(rings+1):
 		var heights = PackedFloat32Array()
 		for p in points:
-			heights.append(height_at(center.lerp(p, float(ring)/rings), ends, near, scale))
+			heights.append(_junction_height(center.lerp(p, float(ring)/rings), own, near, scale))
 		result.append(heights)
 	return result
 
 static func _blend(p: Vector2, height: float, near: Array, scale: float) -> float:
 	var total = 1.0
 	var sum = height
-	for piece in near:
-		if !piece.area.has_point(p):
+	for part in near:
+		if !part.piece.area.has_point(p):
 			continue
-		var place = _locate(p, piece)
+		var place = _locate(p, part)
 		var step = abs(place.z-height)/(MAX_STEP*scale)
 		if place.y > 0.05*scale or place.x > REACH*scale or step > 1.0:
 			continue
@@ -96,11 +118,12 @@ static func _blend(p: Vector2, height: float, near: Array, scale: float) -> floa
 	return sum/total
 
 # Returns the distance beside a piece, the distance beyond its ends and the height at the closest point
-static func _locate(p: Vector2, piece) -> Vector3:
+static func _locate(p: Vector2, part) -> Vector3:
+	var piece = part.piece
 	var nearest = INF
-	var closest = 0
+	var closest = part.first
 	var closest_t = 0.0
-	for i in range(piece.positions.size()-1):
+	for i in range(part.first, part.last+1):
 		var a = piece.positions[i]
 		var along = piece.positions[i+1]-a
 		var t = clamp((p-a).dot(along)/along.length_squared(), 0.0, 1.0)

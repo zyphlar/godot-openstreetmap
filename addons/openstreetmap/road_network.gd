@@ -1199,7 +1199,11 @@ static func _add_decks(network, pieces, raised, creeks, scale):
 		if raised.any(func(piece): return piece.area.intersects(areas[i])):
 			below.append(pieces[i])
 	below = _segment_grid(below, CELL*scale)
+	# Most points only have few junctions nearby
+	var crowns = network.junctions.filter(func(junction): return junction.is_raised)
+	var boxes = crowns.map(func(junction): return _box(junction.outline))
 	for piece in raised:
+		var near = range(crowns.size()).filter(func(i): return boxes[i].intersects(piece.area)).map(func(i): return crowns[i])
 		var next_pier = 0.5*PIER_SPACING*scale
 		# Decks stop where a junction takes over
 		var start = piece.start_cut-0.4*scale if piece.start_cut > 0 else 0.0
@@ -1222,11 +1226,11 @@ static func _add_decks(network, pieces, raised, creeks, scale):
 			var insets = [ 0.0, 0.0, 0.0, 0.0 ]
 			for side in range(2):
 				var ends = [ quad[side], 0.5*(quad[side]+quad[side+2]), quad[side+2] ]
-				var overlaps = ends.map(func(point): return _deck_overlap(point, 0.5*(heights[0]+heights[1]), [ piece ], grid, network.junctions, links, scale))
+				var overlaps = ends.map(func(point): return _deck_overlap(point, 0.5*(heights[0]+heights[1]), [ piece ], grid, near, links, scale))
 				walls.append(overlaps.max() < INF)
 				insets[side] = 0.5*overlaps[0]
 				insets[side+2] = 0.5*overlaps[2]
-			var is_open = _is_above_road([ quad[0], quad[1], quad[2], quad[3], 0.5*(quad[0]+quad[2]), 0.5*(quad[1]+quad[3]) ], min(heights[0], heights[1]), below, scale) or (piece.is_bridge and min(heights[0], heights[1]) > (DECK_THICKNESS+CREEK_SPACE)*scale and _is_above_creek([ quad[0], quad[1], quad[3], quad[2] ], creeks))
+			var is_open = _is_above_road(PackedVector2Array([ quad[0], quad[1], quad[3], quad[2] ]), min(heights[0], heights[1]), below, scale) or (piece.is_bridge and min(heights[0], heights[1]) > (DECK_THICKNESS+CREEK_SPACE)*scale and _is_above_creek([ quad[0], quad[1], quad[3], quad[2] ], creeks))
 			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
 			# Decks are hollow, so their ends get closed wherever the same kind doesn't continue
 			var continues = last != null and last_index == i-1 and last.is_grounded == deck.is_grounded
@@ -1249,12 +1253,14 @@ static func _add_decks(network, pieces, raised, creeks, scale):
 	for junction in network.junctions:
 		if junction.is_raised:
 			junction.is_grounded = !_is_above_road(junction.outline, junction.center_height, below, scale) and (!junction.is_bridge or junction.center_height < WALL_HEIGHT*scale)
+			var box = _box(junction.outline).grow(MAX_CUT*scale)
+			var near = range(crowns.size()).filter(func(i): return boxes[i].intersects(box)).map(func(i): return crowns[i])
 			for side in junction.sides:
 				side.walls = [ ]
 				for i in range(side.points.size()-1):
 					var middle = 0.5*(side.points[i]+side.points[i+1])
 					var height = 0.5*(side.heights[-1][i]+side.heights[-1][i+1])
-					side.walls.append([ side.points[i], middle, side.points[i+1] ].all(func(point): return _deck_overlap(point, height, junction.pieces, grid, network.junctions, links, scale, junction) < INF))
+					side.walls.append([ side.points[i], middle, side.points[i+1] ].all(func(point): return _deck_overlap(point, height, junction.pieces, grid, near, links, scale, junction) < INF))
 
 	for junction in network.junctions:
 		junction.erase("pieces")
@@ -1285,20 +1291,32 @@ static func _joins_near(point, from: Array, to: Array, links, scale) -> bool:
 						reached.append(other)
 	return false
 
-# Checks for roads and paths that need an opening below a deck
-static func _is_above_road(points, height, below, scale) -> bool:
-	for point in points:
-		for entry in below.get(Vector2i((point/(CELL*scale)).floor()), [ ]):
-			var piece = entry[0]
-			var i = entry[1]
-			if !piece.visible[i] or max(piece.heights[i], piece.heights[i+1]) > height-DECK_THICKNESS*scale:
-				continue
-			var along = piece.positions[i+1]-piece.positions[i]
-			var t = (point-piece.positions[i]).dot(along)/along.length_squared()
-			var across = (point-piece.positions[i]).dot(_normal(along.normalized()))
-			if t >= 0 and t <= 1 and across > piece.bounds[i][0] and across < piece.bounds[i][-1]:
-				return true
+# Checks for roads and paths that need an opening below a deck or junction
+static func _is_above_road(outline: PackedVector2Array, height, below, scale) -> bool:
+	var box = _box(outline)
+	var from = Vector2i((box.position/(CELL*scale)).floor())
+	var to = Vector2i((box.end/(CELL*scale)).floor())
+	var checked = { }
+	for x in range(from.x, to.x+1):
+		for y in range(from.y, to.y+1):
+			for entry in below.get(Vector2i(x, y), [ ]):
+				var piece = entry[0]
+				var i = entry[1]
+				if checked.has(entry) or max(piece.heights[i], piece.heights[i+1]) > height-DECK_THICKNESS*scale:
+					continue
+				checked[entry] = true
+				var strip = PackedVector2Array()
+				for corner in [ [ i, 0 ], [ i, -1 ], [ i+1, -1 ], [ i+1, 0 ] ]:
+					strip.append(piece.positions[corner[0]]+piece.bounds[corner[0]][corner[1]]*piece.offsets[corner[0]])
+				if !Geometry2D.intersect_polygons(outline, strip).is_empty():
+					return true
 	return false
+
+static func _box(points: PackedVector2Array) -> Rect2:
+	var box = Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		box = box.expand(point)
+	return box
 
 static func _is_above_creek(outline, creeks) -> bool:
 	return creeks.any(func(strip): return !Geometry2D.intersect_polygons(PackedVector2Array(outline), strip).is_empty())
