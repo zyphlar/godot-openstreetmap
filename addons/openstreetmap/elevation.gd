@@ -49,9 +49,8 @@ const MIN_STACKED = 1.0
 const EDGE = 0.5
 # Roads that come down to a tunnel may be this steep
 const TUNNEL_SLOPE = 0.1
-# Ramps may be this steep after a crosswalk, and they start this many meters later than they could
+# Ramps may be this steep after a crosswalk
 const CROSSWALK_SLOPE = 0.075
-const CROSSWALK_MARGIN = 15.0
 # Large roads run through a hill or below a lid and stay on the ground, and all other streets dip below it
 const LEVEL_TUNNELS = [ "motorway", "trunk" ]
 const DIP_SLOPE = 0.09
@@ -654,7 +653,7 @@ static func _keep_level(graph, needs: Array, fixed: Dictionary, crosswalks: Arra
 		return fixed
 	var targets = { }
 	for need in needs:
-		targets[need.index] = max(targets.get(need.index, 0.0), need.height+need.extra+CROSSWALK_SLOPE*CROSSWALK_MARGIN)
+		targets[need.index] = max(targets.get(need.index, 0.0), need.height+need.extra)
 	var lowest = _spread(graph, targets, fixed, CROSSWALK_SLOPE)
 	var result = fixed.duplicate()
 	for index in crosswalks:
