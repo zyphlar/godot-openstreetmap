@@ -36,7 +36,8 @@ SETTINGS = {
     "MAP_MAX_AGE_HOURS": (168, "older maps stay in use until a new version is ready"),
     "MAP_REQUESTS_PER_MINUTE": (240, "requests for each visitor"),
     "MAP_NEW_REGIONS_PER_HOUR": (12, "regions to prepare for each visitor"),
-    "MAP_NEW_REGIONS_PER_DAY": (200, "regions to prepare for all visitors together"),
+    "MAP_VISITOR_REGIONS_PER_DAY": (30, "regions to prepare for each visitor on a day"),
+    "MAP_NEW_REGIONS_PER_DAY": (100, "regions to prepare for all visitors together"),
     "MAP_NEW_BLOCKS_PER_HOUR": (300, "blocks of tiles to cut out of the regions for each visitor"),
     "MAP_MAX_EXTRACT_MB": (1500, "larger extracts from Geofabrik don't get downloaded"),
     "MAP_MAX_NODES": (15000000, "largest region to prepare, and a dense metro area has about this many nodes"),
@@ -290,6 +291,7 @@ class Maps:
         self.cache = Cache(settings["MAP_CACHE"], settings["MAP_CACHE_MB"] * megabyte, settings["MAP_MIN_FREE_MB"] * megabyte)
         self.new_blocks = RateLimit(settings["MAP_NEW_BLOCKS_PER_HOUR"], 3600)
         self.new_regions = RateLimit(settings["MAP_NEW_REGIONS_PER_HOUR"], 3600)
+        self.visitor_regions = RateLimit(settings["MAP_VISITOR_REGIONS_PER_DAY"], 86400)
         self.all_regions = RateLimit(settings["MAP_NEW_REGIONS_PER_DAY"], 86400)
         self.cutter = threading.Lock()
         self.regions = geofabrik.Regions(settings, self.cache, self.take_region, log, self.forget)
@@ -297,7 +299,7 @@ class Maps:
             log("the program %s is missing, see README.md" % settings["MAP_CUTTER"])
 
     def take_region(self, visitor):
-        wait = self.new_regions.take(visitor) if visitor else 0
+        wait = self.new_regions.take(visitor) or self.visitor_regions.take(visitor) if visitor else 0
         if wait > 0:
             raise Refused(429, wait, "too many new regions for one visitor")
         wait = self.all_regions.take("all")

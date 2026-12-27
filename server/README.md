@@ -88,7 +88,8 @@ Change these in `.env` or with environment variables. `python3 map_server.py --h
 | `MAP_CACHE_MB` | 6000 | Your disk. What nobody used for the longest time gets removed first. An extract takes 100 to 1000 MB, and a region 10 MB around a town or 120 MB in Paris. |
 | `MAP_MIN_FREE_MB` | 2000 | Your disk. Maps still get served but not stored when less space is left. |
 | `MAP_NEW_REGIONS_PER_HOUR` | 12 | Geofabrik and your processor, from a single visitor who scans the map. Regions that are already stored don't count. |
-| `MAP_NEW_REGIONS_PER_DAY` | 200 | Geofabrik and your processor, from all visitors together. |
+| `MAP_VISITOR_REGIONS_PER_DAY` | 30 | Other visitors, from one who uses up the regions of the day. |
+| `MAP_NEW_REGIONS_PER_DAY` | 100 | Geofabrik and your processor, from all visitors together. |
 | `MAP_NEW_BLOCKS_PER_HOUR` | 300 | Your processor, from a single visitor. A block has 8 by 8 tiles, and takes about a second. |
 | `MAP_MAX_EXTRACT_MB` | 1500 | Your disk. Only a few countries without smaller extracts are larger. |
 | `MAP_MAX_NODES` | 15000000 | Your memory. Paris needs about 350 MB. |

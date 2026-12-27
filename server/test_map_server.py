@@ -269,6 +269,10 @@ class MapServerTest(unittest.TestCase):
         self.assertGreater(int(self.tile(X + 128)[2]["Retry-After"]), 60)
         self.assertEqual(self.tile(X)[0], 200)
 
+    def test_limits_the_regions_of_a_visitor_on_a_day(self):
+        self.start(MAP_VISITOR_REGIONS_PER_DAY=1)
+        self.assertEqual([self.tile()[0], self.tile(NEXT_X)[0]], [200, 429])
+
     def test_limits_new_blocks(self):
         self.start(MAP_NEW_BLOCKS_PER_HOUR=1)
         self.assertEqual([self.tile(X)[0], self.tile(X + 1)[0], self.tile(X + 16)[0]], [200, 200, 429])
