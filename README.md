@@ -25,6 +25,8 @@ Type a latitude and longitude at the top right and press Enter to go anywhere. I
 ## Map server
 The game never downloads from OpenStreetMap itself. A map server does it once for everyone, with limits for disk space and requests, and [server](server/README.md) has it with instructions. Projects that only use the addon can set `openstreetmap/map_server` in the project settings instead of `.env`.
 
+The map node also downloads the maps around the visible ones, and builds the hidden tiles behind the borders that the center moves to. `rings_ahead` and `build_ahead` on the map change that, and phones with little memory do better without `build_ahead`.
+
 Maps stay on the device. Those older than a day get downloaded again while their area is open, and the stored ones stay in use until then and without internet. Set `osm.max_map_age_hours` to change that, and 0 keeps them forever.
 
 ## Downloads on the web

@@ -1,11 +1,16 @@
 extends Node3D
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+const ALL_NEIGHBORS = 255
 const TRAFFIC = "res://addons/openstreetmap/traffic.tscn"
 
 @export var tile_model: String = "res://addons/openstreetmap/tile3d.tscn"
 @export_range(0,4) var size : int = 1
 @export var map_objects: Array = []
+# Rings of maps to download around the visible tiles, so that driving there needs no waiting
+@export_range(1,4) var rings_ahead : int = 2
+# Also builds the hidden tiles behind the closest borders, which takes more memory
+@export var build_ahead : bool = true
 # Hangs a large sign with the loading state above every tile, for debugging
 @export var show_tile_states: bool = false
 
@@ -21,6 +26,11 @@ var y = null
 var tiles = []
 # Position of the center in the scene
 var center = Vector2.ZERO
+# Average direction of the last movements, and shorter than 1 after turns and stops
+var heading = Vector2.ZERO
+const HEADING_DISTANCE = 60.0
+# Points from the center tile to the borders that get their hidden tiles
+var ahead = Vector2i.ONE
 # Moves the road users when openstreetmap/traffic is on in the project settings
 var traffic = null
 
@@ -57,21 +67,36 @@ var running_job = null
 # One of each map object that can build its mesh outside the main thread, and they never enter the scene
 var builders = [ ]
 
+# Covers the visible tiles, and the hidden ones behind the closest borders
+func is_needed(tile) -> bool:
+	return is_in_view(tile.x, tile.y) or is_ahead(tile.x, tile.y)
+
+func is_in_view(tile_x: int, tile_y: int) -> bool:
+	return x != null and max(abs(tile_x-x), abs(tile_y-y)) <= size
+
+func is_ahead(tile_x: int, tile_y: int) -> bool:
+	if !build_ahead or x == null or is_in_view(tile_x, tile_y):
+		return false
+	return (tile_x == x+ahead.x*(size+1) and abs(tile_y-y) <= size) or (tile_y == y+ahead.y*(size+1) and abs(tile_x-x) <= size)
+
 func queue_job(job):
 	if !(jobs+[ running_job ]).any(func(other): return other != null and other.tile == job.tile and other.x == job.x and other.y == job.y):
 		jobs.append(job)
 
 func _process(_delta):
+	download_next()
 	if osm.is_busy():
 		return
 	if running_job != null:
 		var job = running_job
 		running_job = null
 		job.tile.finish_job(job)
-	jobs = jobs.filter(func(job): return job.tile.is_visible() and job.tile.x == job.x and job.tile.y == job.y)
+	jobs = jobs.filter(func(job): return is_needed(job.tile) and job.tile.x == job.x and job.tile.y == job.y)
 	if jobs.is_empty():
 		work_quietly()
-	var next = jobs.find_custom(is_ready)
+	var next = jobs.find_custom(func(job): return is_in_view(job.x, job.y) and is_ready(job))
+	if next == -1:
+		next = jobs.find_custom(is_ready)
 	if next != -1:
 		running_job = jobs.pop_at(next)
 		running_job.builders = builders
@@ -89,32 +114,83 @@ var quiet_downloads = [ ]
 
 func check_neighbors(_file = ""):
 	unchecked_tiles = tiles.duplicate()
+	if x != null:
+		plan_hidden_tiles()
 
 # Does one small thing in a frame while no tile is waiting, because file access takes long on phones
 func work_quietly():
 	if !http.renewed.is_empty():
 		replace_map(http.renewed.pop_front())
-	elif !quiet_downloads.is_empty() and http.can_download_quietly() and osm.map_server != "":
-		var next = quiet_downloads.pop_front()
-		if !FileAccess.file_exists(next.file) or osm.is_outdated(next.file):
-			http.download_quietly(next.url, next.file)
+	elif !unprepared_tiles.is_empty() and http.is_idle():
+		prepare_tile(unprepared_tiles.pop_front())
 	elif !unchecked_tiles.is_empty() and http.is_idle() and !http.is_downloading_quietly():
 		# Comes last so that a tile only gets drawn again once for all of its new neighbors
 		var t = unchecked_tiles.pop_back()
-		if t.is_visible() and !t.data.is_empty() and osm.existing_neighbors(t.x, t.y) & ~t.data.neighbors != 0:
+		if is_needed(t) and !t.data.is_empty() and osm.existing_neighbors(t.x, t.y) & ~t.data.neighbors != 0:
 			t.refresh()
+
+# Also goes on while a tile gets converted, and looks at one file in a frame
+func download_next():
+	if quiet_downloads.is_empty() or !http.can_download_quietly() or osm.map_server == "":
+		return
+	var next = quiet_downloads.pop_front()
+	if !FileAccess.file_exists(next.file) or osm.is_outdated(next.file):
+		http.download_quietly(next.url, next.file)
+	if quiet_downloads.is_empty():
+		plan_hidden_tiles()
 
 func replace_map(renewed: Dictionary):
 	osm.replace_map(renewed)
 	if renewed.is_changed:
 		for t in tiles:
-			if t.is_visible() and !t.data.is_empty() and !FileAccess.file_exists(osm.twm_file(t.x, t.y)):
+			if is_needed(t) and !t.data.is_empty() and !FileAccess.file_exists(osm.twm_file(t.x, t.y)):
 				t.refresh()
 
-# Looks for newer copies of the maps in view, and gets the ring around them ready for the next border
+# Hidden tiles that may be able to start, and every arriving map gives them another chance
+var unprepared_tiles = [ ]
+
+func plan_hidden_tiles():
+	unprepared_tiles = [ ]
+	if build_ahead:
+		for i in range(-size, size+1):
+			unprepared_tiles.append(Vector2i(x+i, y+ahead.y*(size+1)))
+			unprepared_tiles.append(Vector2i(x+ahead.x*(size+1), y+i))
+		# Starts with those that the center moves to
+		var middle = reference_position+center/osm.TILE_SIZE+2.0*heading-Vector2(0.5, 0.5)
+		unprepared_tiles.sort_custom(func(a, b): return middle.distance_squared_to(a) < middle.distance_squared_to(b))
+
+func prepare_tile(place: Vector2i):
+	var tile = get_node_or_null(tile_name(place.x, place.y))
+	if tile != null:
+		# Tiles lose their downloads when the center moves
+		if !http.is_downloading_quietly():
+			tile.resume_loading()
+	elif FileAccess.file_exists(osm.map_file(place.x, place.y)) and (quiet_downloads.is_empty() or osm.existing_neighbors(place.x, place.y) == ALL_NEIGHBORS):
+		# Tiles that start after their neighbors arrived don't have to be converted again
+		tile = get_free_tile()
+		tile.hide()
+		tile.set_tile(place.x, place.y)
+
+static func tile_name(tile_x: int, tile_y: int) -> String:
+	return "tile_3d_"+str(tile_x)+"_"+str(tile_y)
+
+# Returns the tile that's farthest away when enough exist
+func get_free_tile():
+	var free_tiles = tiles.filter(func(t): return !is_needed(t))
+	if !free_tiles.is_empty() and (!build_ahead or tiles.size() >= (2*size+1)*(2*size+3)):
+		free_tiles.sort_custom(tile_order)
+		return free_tiles.back()
+	var tile = tile_class.instantiate()
+	add_child(tile)
+	tiles.append(tile)
+	for o in map_objects:
+		tile.add_child(o.instantiate())
+	return tile
+
+# Looks for newer copies of the maps in view, and gets the rings around them ready for the next borders
 func plan_quiet_downloads():
 	quiet_downloads = [ ]
-	for ring in range(size+2):
+	for ring in range(size+rings_ahead+1):
 		for tile_x in range(x-ring, x+ring+1):
 			for tile_y in range(y-ring, y+ring+1):
 				if max(abs(tile_x-x), abs(tile_y-y)) == ring:
@@ -136,6 +212,16 @@ func set_reference_position(p):
 	for t in tiles:
 		t.update_position()
 
+# Follows the heading, and picks the closest border while the center moves along it
+func choose_ahead(place: Vector2):
+	for axis in [ 0, 1 ]:
+		var offset = heading[axis] if abs(heading[axis]) > 0.4 else place[axis]-0.5
+		# Turning around in the middle of a tile must not build tiles all the time
+		if abs(offset) > 0.08 and signf(offset) != ahead[axis]:
+			ahead[axis] = int(signf(offset))
+			if x != null:
+				plan_hidden_tiles()
+
 func tile_distance(t):
 	return sqrt((t.x-x)*(t.x-x)+(t.y-y)*(t.y-y))
 
@@ -143,44 +229,32 @@ func tile_order(t1, t2):
 	return tile_distance(t1) < tile_distance(t2)
 
 func set_center(p):
+	var step = p-center
+	# Longer steps are jumps to another place
+	if step.length() < HEADING_DISTANCE:
+		heading = heading.lerp(step.normalized(), step.length()/HEADING_DISTANCE)
 	center = p
 	var map_pos = reference_position + p/osm.TILE_SIZE
 	var _x = int(map_pos.x)
 	var _y = int(map_pos.y)
+	choose_ahead(map_pos-Vector2(_x, _y))
 	if x != _x or y != _y:
 		x = _x
 		y = _y
 		http.cancel()
-		for t in tiles:
-			t.hide()
 		var needed_tiles = []
-		for __x in range(2*size+1):
-			for __y in range(2*size+1):
-				var t = { x=int(x+__x-size), y=int(y+__y-size) }
-				var name = "tile_3d_"+str(t.x)+"_"+str(t.y)
-				if has_node(name):
-					get_node(name).show()
-					get_node(name).resume_loading()
+		for tile_x in range(x-size, x+size+1):
+			for tile_y in range(y-size, y+size+1):
+				var tile = get_node_or_null(tile_name(tile_x, tile_y))
+				if tile == null:
+					needed_tiles.append({ x = tile_x, y = tile_y })
 				else:
-					needed_tiles.append(t)
-		var free_tiles = []
-		for t in tiles:
-			if !t.is_visible():
-				free_tiles.append(t)
+					tile.resume_loading()
 		needed_tiles.sort_custom(tile_order)
 		for t in needed_tiles:
-			var tile
-			if free_tiles.is_empty():
-				tile = tile_class.instantiate()
-				add_child(tile)
-				tiles.append(tile)
-				for o in map_objects:
-					tile.add_child(o.instantiate())
-			else:
-				tile = free_tiles.back()
-				free_tiles.pop_back()
-			tile.set_tile(t.x, t.y)
-			tile.show()
+			get_free_tile().set_tile(t.x, t.y)
+		for t in tiles:
+			t.visible = is_in_view(t.x, t.y)
 		check_neighbors()
 		plan_quiet_downloads()
 	for t in tiles:

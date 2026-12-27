@@ -4,6 +4,11 @@ extends Node2D
 const WILD_GRASS = Color(0, 1, 0)
 const LAWN = Color(0, 0.85, 0)
 
+const WATER = Color(0, 0, 1)
+const BARE = Color(0, 0, 0)
+const ROAD = Color(1, 0, 0)
+const CORNERS = 12
+
 var data = null : set = set_data
 
 func _ready():
@@ -14,34 +19,56 @@ func set_data(d):
 	queue_redraw()
 
 func _draw():
-	var empty_vec2_array = PackedVector2Array()
 	var viewport_size = get_parent().size
 	scale = Vector2(viewport_size.x/osm.TILE_SIZE, viewport_size.y/osm.TILE_SIZE)
-	draw_rect(Rect2(0, 0, osm.TILE_SIZE, osm.TILE_SIZE), Color(0, 0, 0))
+	draw_rect(Rect2(0, 0, osm.TILE_SIZE, osm.TILE_SIZE), BARE)
 	if data == null:
 		return
+	var picture = data.ground if data.has("ground") else build(data)
+	if !picture.indices.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), picture.indices, picture.points, picture.colors)
+
+# Tiles call this outside the main thread, and later triangles cover the earlier ones
+static func build(data) -> Dictionary:
+	var picture = { points = PackedVector2Array(), colors = PackedColorArray(), indices = PackedInt32Array() }
 	# Details such as grass blades only grow where the color matches exactly
-	for grass in [ [ "grass", LAWN ], [ "wild_grass", WILD_GRASS ] ]:
-		for g in data.get(grass[0], [ ]):
-			draw_colored_polygon(g, grass[1], empty_vec2_array, null) # Careful: antialiasing 
-	if data.has("water"):
-		for w in data.water:
-			draw_colored_polygon(w, Color(0, 0, 1), empty_vec2_array, null) # Careful: antialiasing 
-	if data.has("buildings"):
-		for g in data.buildings:
-			if g.bottom > 1.0:
-				continue
-			for piece in g.pieces:
-				draw_colored_polygon(piece, Color(0, 0, 0), empty_vec2_array, null) # Careful: antialiasing
+	for area in [ [ "grass", LAWN ], [ "wild_grass", WILD_GRASS ], [ "water", WATER ] ]:
+		for polygon in data.get(area[0], [ ]):
+			add_polygon(picture, polygon, area[1])
+	for building in data.get("buildings", [ ]):
+		if building.bottom <= 1.0:
+			for piece in building.pieces:
+				add_polygon(picture, piece, BARE)
 	if data.has("road_network"):
 		for lot in data.road_network.lots:
 			for piece in lot.pieces:
-				draw_colored_polygon(piece, Color(1, 0, 0), empty_vec2_array, null)
-	if data.has("roads"):
-		for r in data.roads:
-			# Stays inside the road mesh to keep blurry splatmap edges out of sight
-			var width = max(0.5, 0.5*r.width-1)
-			for i in range(r.points.size()):
-				if i > 0:
-					draw_line(r.points[i-1], r.points[i], Color(1, 0, 0), 2*width)
-				draw_circle(r.points[i], width, Color(1, 0, 0))
+				add_polygon(picture, piece, ROAD)
+	var circle = PackedVector2Array(range(CORNERS).map(func(i): return Vector2.from_angle(TAU*i/CORNERS)))
+	for road in data.get("roads", [ ]):
+		# Stays inside the road mesh to keep blurry splatmap edges out of sight
+		var width = max(0.5, 0.5*road.width-1)
+		for i in range(road.points.size()):
+			var p = road.points[i]
+			if i > 0 and p != road.points[i-1]:
+				var side = width*(p-road.points[i-1]).normalized().orthogonal()
+				add_fan(picture, PackedVector2Array([ road.points[i-1]-side, road.points[i-1]+side, p+side, p-side ]), ROAD)
+			add_fan(picture, Transform2D(0.0, Vector2(width, width), 0.0, p)*circle, ROAD)
+	return picture
+
+static func add_polygon(picture: Dictionary, polygon: PackedVector2Array, color: Color):
+	add_triangles(picture, polygon, Geometry2D.triangulate_polygon(polygon), color)
+
+# Only for convex outlines
+static func add_fan(picture: Dictionary, outline: PackedVector2Array, color: Color):
+	var indices = PackedInt32Array()
+	for i in range(2, outline.size()):
+		indices.append_array([ 0, i-1, i ])
+	add_triangles(picture, outline, indices, color)
+
+static func add_triangles(picture: Dictionary, points: PackedVector2Array, indices: PackedInt32Array, color: Color):
+	var first = picture.points.size()
+	picture.points.append_array(points)
+	for i in indices:
+		picture.indices.append(first+i)
+	for i in range(points.size()):
+		picture.colors.append(color)
