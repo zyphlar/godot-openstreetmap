@@ -19,6 +19,14 @@ The overhead sign for "405 North, 26 West, City Center" and "5 North to 84, Seat
 - `signs_at` in `guide_signs.gd` is the first place to look. When no post position is free, it places both posts half a meter beside the road without another check. A longer gantry, a single post or a spot farther ahead of the split could solve it.
 - Check whether the barricade ends because of the junction shape or because two decks overlap (`_deck_overlap` in `road_network.gd`).
 
+## Bumpy Marquam Bridge in Portland
+The I-5 bridge over the Willamette is extremely bumpy and can flip a car, for example on the way north from the sign near Macadam Avenue to OMSI.
+
+- The northbound deck consists of ways 30474374, 356882079, 595610338, 123689401, 5520326 and 98833361, from 45.50307,-122.67342 to 45.51200,-122.66732. The ramp from I-405 joins through 44762903 and 356882080.
+- The first suspect is the merge near 45.50690,-122.67090. The `layer` drops there from 4 to 3 on I-5 and from 5 to 3 on the ramp, within pieces of only about 20 meters, and the southbound deck splits right beside it. `elevation.gd` computes the heights.
+- The borders between tiles are the second suspect, since the bridge crosses several of them.
+- Test it by driving both ways at 27 and 75 mph, from I-5 and from the I-405 ramp.
+
 ## Advance signs ahead of highway exits
 Exits and splits only have a sign about 30 meters ahead (`DISTANCE` in `guide_signs.gd`), which leaves no room to change lanes. Add advance signs like those in the MUTCD, chapter 2E. The section numbers and distances below come from the Texas edition of 2025, which follows the federal 11th edition.
 
