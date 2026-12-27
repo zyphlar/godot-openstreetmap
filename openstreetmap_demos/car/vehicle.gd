@@ -12,9 +12,13 @@ const MAX_TURN_ACCELERATION = 10.0
 # Keeps the car on its wheels when it scrapes along a railing, and lower values make it lean more
 const ROLL_STIFFNESS = 900.0
 const ROLL_DAMPING = 90.0
+# A car that lies on its side or roof for this many seconds gets back on its wheels
+const MAX_FLIPPED_TIME = 2.0
 
 var steer_angle = 0
 var steer_target = 0
+
+var flipped_time = 0.0
 
 var map = null
 
@@ -38,6 +42,7 @@ func _physics_process(delta):
 			steer_angle=steer_target
 	set_steering(steer_angle)
 	resist_rolling(self)
+	stand_up_when_flipped(delta)
 	if force < 0 || brake_action > 0:
 		$BackLights.show()
 	else:
@@ -61,7 +66,19 @@ static func resist_rolling(car: VehicleBody3D):
 	var lean = car.global_basis.y.cross(up).dot(ahead)
 	car.apply_torque(ahead*(ROLL_STIFFNESS*lean-ROLL_DAMPING*car.angular_velocity.dot(ahead)))
 
-# This also puts a flipped car back on its wheels
+# Turns the car upright in the same place, facing the way that it did before
+func stand_up_when_flipped(delta):
+	var is_flipped = global_basis.y.y < 0.4 and linear_velocity.length() < 1.0
+	flipped_time = flipped_time+delta if is_flipped else 0.0
+	if flipped_time < MAX_FLIPPED_TIME:
+		return
+	flipped_time = 0.0
+	rotation = Vector3(0, atan2(global_basis.z.x, global_basis.z.z), 0)
+	position.y += 1.0
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	reset_physics_interpolation()
+
 func teleport(lat, lon):
 	position = Vector3(0, 0, 0)
 	rotation = Vector3(0, 0, 0)
