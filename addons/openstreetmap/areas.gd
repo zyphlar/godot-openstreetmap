@@ -4,6 +4,7 @@ extends RefCounted
 
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
 const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
+const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
 
 # Add a value here to draw more kinds of land as lawn
 const GREEN = {
@@ -12,6 +13,12 @@ const GREEN = {
 	"amenity": [ "school", "university", "college", "kindergarten", "grave_yard" ],
 	"golf": [ "fairway", "green", "tee" ],
 }
+# Usual widths in meters of the waterways that are only mapped as a line
+const CREEKS = { "river": 10.0, "canal": 5.0, "stream": 5.0, "ditch": 2.0, "drain": 1.5 }
+const MAX_CREEK_WIDTH = 60.0
+# Long creeks get cut into strips of this many points
+const CREEK_POINTS = 8
+
 const GRASS_SPORTS = [ "soccer", "american_football", "football", "rugby", "rugby_union", "baseball", "softball", "cricket", "lacrosse", "field_hockey" ]
 
 # Tall grass grows here, and everything else gets mowed
@@ -25,8 +32,7 @@ const WILD = {
 # Returns "grass", "wild_grass", "water" or an empty string for areas that aren't drawn
 static func kind_of(tags: Dictionary) -> String:
 	if tags.get("natural", "") == "water" or tags.has("water") or tags.has("waterway") or tags.get("leisure", "") == "swimming_pool":
-		var is_hidden = tags.get("tunnel", "no") != "no" or tags.get("covered", "no") == "yes" or tags.get("indoor", "no") == "yes" or tags.get("location", "") == "underground"
-		return "" if is_hidden else "water"
+		return "" if _is_hidden(tags) else "water"
 	if tags.get("building", "no") != "no" or tags.has("building:part") or tags.get("indoor", "no") == "yes":
 		return ""
 	var surface = tags.get("surface", "")
@@ -42,12 +48,33 @@ static func kind_of(tags: Dictionary) -> String:
 			return "grass"
 	return ""
 
+static func _is_hidden(tags) -> bool:
+	return tags.get("tunnel", "no") != "no" or tags.get("covered", "no") == "yes" or tags.get("indoor", "no") == "yes" or tags.get("location", "") == "underground"
+
+# Creeks are open waterways that are mapped as a line, and those that fall dry don't count
+static func is_creek(way: Dictionary) -> bool:
+	return CREEKS.has(way.tags.get("waterway", "")) and way.refs.size() > 1 and !_is_hidden(way.tags) and way.tags.get("intermittent", "no") != "yes"
+
+# Returns overlapping strips of water along the creeks that reach into an area
+static func creek_strips(ways: Dictionary, nodes: Dictionary, area: Rect2, scale: float) -> Array:
+	var strips = [ ]
+	for way in ways.values():
+		if !is_creek(way):
+			continue
+		var mapped = Heights.parse_length(way.tags.get("width", ""))
+		var half_width = 0.5*scale*(min(mapped, MAX_CREEK_WIDTH) if mapped > 0 else CREEKS[way.tags.waterway])
+		for first in range(0, way.refs.size()-1, CREEK_POINTS-1):
+			var line = PackedVector2Array(way.refs.slice(first, first+CREEK_POINTS).map(func(ref): return nodes[ref]))
+			if _bounds(line).grow(half_width).intersects(area):
+				strips.append_array(Geometry2D.offset_polyline(line, half_width, Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND).filter(func(strip): return !Geometry2D.is_polygon_clockwise(strip)))
+	return strips
+
 # Tiles only contain the outer ways that touch them, and this lists the relations that need a download of their own
 static func incomplete_relations(relations: Array, ways: Dictionary) -> Array:
 	return relations.filter(func(relation): return kind_of(relation.tags) != "" and relation.members.any(func(member): return !ways.has(member.id))).map(func(relation): return relation.id)
 
 # Pass the outer and inner rings of downloaded relations by their id as rings
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, rings: Dictionary) -> Dictionary:
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, rings: Dictionary, scale: float) -> Dictionary:
 	var result = { grass = [ ], wild_grass = [ ], water = [ ] }
 	for relation in relations:
 		var kind = kind_of(relation.tags)
@@ -68,6 +95,7 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 			var kind = kind_of(way.tags)
 			if kind != "":
 				_add(result[kind], [ _points(way.refs, nodes) ], [ ], rect)
+	_add(result.water, creek_strips(ways, nodes, rect, scale), [ ], rect)
 	return result
 
 static func _points(refs, nodes) -> PackedVector2Array:

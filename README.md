@@ -103,10 +103,10 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 - Murals, reliefs and plaques hang on the closest wall, and murals show a made-up pattern.
 
 ## Grass and water
-`areas.gd` collects mapped parks, gardens, lawns, woods, cemeteries, school grounds and residential land as grass, plus rivers, lakes and pools as water. Meadows, heath and woods get tall grass in the vehicle demo, and everything else is a mowed lawn. Change its `GREEN` and `WILD` lists to pick other kinds of land. A river's outline often continues for miles outside a tile, so the complete outline is downloaded once and shared by every tile along it.
+`areas.gd` collects mapped parks, gardens, lawns, woods, cemeteries, school grounds and residential land as grass, plus rivers, lakes and pools as water. Meadows, heath and woods get tall grass in the vehicle demo, and everything else is a mowed lawn. Change its `GREEN` and `WILD` lists to pick other kinds of land. Creeks, canals and ditches that are only mapped as a line get their mapped `width` or a usual one from `CREEKS`, and stay hidden where they run through a tunnel or culvert. A river's outline often continues for miles outside a tile, so the complete outline is downloaded once and shared by every tile along it.
 
 ## Known limits
-- Seas aren't drawn, and neither is a tile in the middle of a lake that no shoreline passes through. Streams mapped as a single line aren't drawn either.
+- Seas aren't drawn, and neither is a tile in the middle of a lake that no shoreline passes through.
 - The ground is flat, and tunnels and railways aren't drawn.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and get a single level.

@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 37
+const TWM_VERSION = 38
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -496,7 +496,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	out.store_8(neighbors)
 	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, part_color)
 	out.store_var(buildings)
-	out.store_var(Areas.build(map.ways, map.relations, nodes, rect, rings))
+	out.store_var(Areas.build(map.ways, map.relations, nodes, rect, rings, scale))
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), Elevation.build(bridge_map.ways, bridge_map.nodes, Rect2(0, 0, TILE_SIZE, TILE_SIZE), scale))
 	network.merge(Parking.build(map.ways, map.relations, nodes, rect, scale))
