@@ -22,6 +22,7 @@ const INTERVAL = 0.5
 const MIN_RANGE = 150.0
 const MAX_RANGE = 4000.0
 const MARGIN = 24.0
+const WHEEL_ZOOM = 0.85
 const CIRCLE = 48
 # A press that moves farther than this drags the large map
 const CLICK_DISTANCE = 8.0
@@ -99,6 +100,8 @@ var viewport : SubViewport
 var world : Node2D
 var colors : ShaderMaterial
 var press = null
+# Place of the scene that a drag holds under the pointer, or null until the pointer moves
+var held = null
 var is_dragging = false
 var fingers = { }
 
@@ -151,6 +154,7 @@ func open(wants_large: bool):
 	place = null
 	fingers.clear()
 	press = null
+	held = null
 	owner.get_node("TouchControls").set_enabled(!is_large)
 	place_map()
 
@@ -298,14 +302,22 @@ func _draw():
 func get_label(vehicle) -> String:
 	return vehicle.title if "title" in vehicle else ""
 
+# Returns the place of the scene at a point of the large map, also before the picture catches up
+func to_scene(at: Vector2) -> Vector2:
+	return get_center()+(at-0.5*size)*large_range/size.x
+
+# Moves the large map until a place of the scene is at this point
+func hold(target: Vector2, at: Vector2):
+	place = target-(at-0.5*size)*large_range/size.x
+
 func zoom(factor: float, at: Vector2):
-	var old_range = large_range
+	var target = to_scene(at)
 	large_range = clamp(large_range*factor, MIN_RANGE, MAX_RANGE)
-	# Keeps the place below the mouse or fingers where it is
-	place = get_center()+(at-0.5*size)*(old_range-large_range)/size.x
+	hold(target, at)
 
 func _gui_input(event):
 	if event is InputEventScreenTouch:
+		held = null
 		if event.pressed:
 			fingers[event.index] = event.position
 		else:
@@ -319,18 +331,21 @@ func _gui_input(event):
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			press = event.position
+			held = null
 			is_dragging = false
 		elif press != null:
 			press = null
 			if !is_dragging:
 				open(!is_large)
 	elif event is InputEventMouseButton and event.pressed and is_large and event.button_index in [ MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN ]:
-		zoom(0.85 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0/0.85, event.position)
+		# Touchpads send many small turns of the wheel
+		zoom(pow(WHEEL_ZOOM, clamp(event.factor, 0.0, 1.0)*(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)), event.position)
 	elif event is InputEventMouseMotion and press != null and is_large and fingers.size() < 2:
 		is_dragging = is_dragging or event.position.distance_to(press) > CLICK_DISTANCE
-		if is_dragging:
-			# Several of these can arrive in one frame
-			place = get_center()-event.relative*shown_range/size.x
+		if is_dragging and held == null:
+			held = to_scene(event.position)
+		elif is_dragging:
+			hold(held, event.position)
 	accept_event()
 
 func _unhandled_input(event):
