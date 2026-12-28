@@ -185,7 +185,7 @@ func add_access_aisle(points: PackedVector2Array):
 func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vector2.ZERO, uv_b = Vector2.ZERO, uv_c = Vector2.ZERO, raises = Vector3.ZERO):
 	if slope_piece != null and raises == Vector3.ZERO:
 		raises = Vector3(slope_height(a), slope_height(b), slope_height(c))
-		is_bridge = !Network.is_on_ground(slope_piece, slope_index)
+		is_bridge = !Network.is_low(slope_piece, slope_index)
 	is_stiff.append(int(is_bridge))
 	vertices.append(Vector3(a.x, height+raises.x, a.y))
 	uvs.append(uv_a)
@@ -267,7 +267,7 @@ func add_strip(piece, from: float, to: float, left: int, left_extra: float, righ
 		var raises = [ h0+l0*tilt0, h0+r0*tilt0, h1+r1*tilt1, h1+l1*tilt1 ]
 		for j in range(4 if piece.is_raised else 0):
 			raises[j] += Network.slant_at(piece, i, t0 if j < 2 else t1, corners[j])
-		is_bridge = piece.is_raised and !Network.is_on_ground(piece, i)
+		is_bridge = piece.is_raised and !Network.is_low(piece, i)
 		add_triangle(corners[0], corners[1], corners[2], color, Vector2(u0, 0), Vector2(u0, v), Vector2(u1, v), Vector3(raises[0], raises[1], raises[2]))
 		add_triangle(corners[0], corners[2], corners[3], color, Vector2(u0, 0), Vector2(u1, v), Vector2(u1, 0), Vector3(raises[0], raises[2], raises[3]))
 
@@ -369,7 +369,7 @@ func add_curb_faces(piece, from: float, to: float, edge: int, outer: int, side: 
 		var s1 = min(to, piece.s[i+1])
 		var h0 = Network.height_at(piece, s0, piece.bounds[i][edge])
 		var h1 = Network.height_at(piece, s1, piece.bounds[i+1][edge])
-		is_bridge = piece.is_raised and !Network.is_on_ground(piece, i)
+		is_bridge = piece.is_raised and !Network.is_low(piece, i)
 		add_face(lane_edge(piece, i, edge, s0, 0.0), lane_edge(piece, i, edge, s1, 0.0), h0, h1, top)
 		# The back shows behind the sidewalk, or behind the curb without one
 		var back = behind if edge == outer else 0.0

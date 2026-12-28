@@ -860,13 +860,16 @@ static func height_at(piece: Dictionary, s: float, offset: float = 0.0) -> float
 
 # Raised pieces stay flat across a slope, and this tells how much higher the ground is below their middle than below another point
 static func slant_at(piece: Dictionary, i: int, t: float, point: Vector2) -> float:
-	if !piece.is_raised or piece.get("terrain") == null or is_on_ground(piece, i):
+	if !piece.is_raised or piece.get("terrain") == null:
 		return 0.0
-	return lerp(piece.grounds[i], piece.grounds[i+1], t)-piece.terrain.ground_at(point)
+	var share = smoothstep(0.0, LOW, abs(lerp(piece.heights[i], piece.heights[i+1], t)))
+	return share*(lerp(piece.grounds[i], piece.grounds[i+1], t)-piece.terrain.ground_at(point)) if share > 0 else 0.0
 
-# True for the parts of a raised piece before its ramp begins
-static func is_on_ground(piece: Dictionary, i: int) -> bool:
-	return max(piece.heights[i], piece.heights[i+1]) < 0.05 and min(piece.heights[i], piece.heights[i+1]) > -0.001
+# Ramps bend with the ground until they reach this height in units, and become as straight as a bridge on the way
+const LOW = 1.5
+
+static func is_low(piece: Dictionary, i: int) -> bool:
+	return max(abs(piece.heights[i]), abs(piece.heights[i+1])) < LOW
 
 static func is_visible_at(piece: Dictionary, s: float) -> bool:
 	return piece.visible[clampi(piece.s.bsearch(s)-1, 0, piece.visible.size()-1)] == 1

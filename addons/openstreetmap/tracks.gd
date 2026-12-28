@@ -48,7 +48,7 @@ static func add_track(surface, track, scale: float, is_stiff: PackedByteArray):
 		if track.visible[i] == 0:
 			continue
 		var is_street = track.embedded[i] == 1
-		var is_bridge = track.is_raised and !Network.is_on_ground(track, i)
+		var is_bridge = track.is_raised and !Network.is_low(track, i)
 		for triangle in range(8 if is_street else 14):
 			is_stiff.append(int(is_bridge))
 		if !is_street:
