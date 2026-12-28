@@ -209,7 +209,8 @@ func flatten(roads: Array, scale: float):
 						continue
 					var weight = (1.0-smoothstep(inner, outer, distance))*_presence(sides, column, row, BORDER*scale)
 					var index = row*wide+column
-					var share = weight*weight/(1.0+distance)
+					# Close to its middle a road wins over all others beside it
+					var share = weight*weight/(0.02+pow(distance/inner, 4))
 					best[index] = max(best[index], weight)
 					totals[index] += share
 					sums[index] += share*smooth_at(closest)

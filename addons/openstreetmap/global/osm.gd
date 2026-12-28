@@ -490,7 +490,7 @@ func missing_downloads(in_file: String, x: int, y: int) -> Array:
 	for id in Areas.incomplete_relations(map.relations, map.ways):
 		downloads.append({ url = area_url(id), file = area_file(id) })
 	downloads = downloads.filter(func(download): return !is_valid(download.file))
-	return downloads+(Terrain.missing_pictures(x, y).map(func(place): return { url = picture_url(place), file = Terrain.picture_file(place.x, place.y) }) if terrain else [ ])
+	return downloads+(Terrain.missing_pictures(x, y).map(func(place): return { url = picture_url(place), file = Terrain.picture_file(place.x, place.y) }) if terrain and map_server != "" else [ ])
 
 # Collects the ways and nodes of a tile and of the neighbors that share its bridges, and the cells of elevation.gd that every way is in
 func add_bridge_maps(map: Dictionary) -> Dictionary:
