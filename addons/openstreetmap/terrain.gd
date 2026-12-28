@@ -11,7 +11,7 @@ const PIXELS = TILES*CELLS
 # Roads flatten the ground to this distance beside them, in meters
 const SHOULDER = 1.5
 const BLEND = 9.0
-# Leaves the ground at the borders alone, because the neighbors know other roads
+# Roads fade out at borders that they don't cross, because the neighbor doesn't know them
 const BORDER = 14.0
 
 var place : Vector2i
@@ -116,6 +116,33 @@ func highest() -> float:
 func ground_at(p: Vector2) -> float:
 	return sample(grid, p, size)
 
+# Lists the borders that a road crosses, as left, top, right and bottom
+func _crossed_sides(points: Array) -> Array:
+	var result = [ false, false, false, false ]
+	for i in range(points.size()-1):
+		for axis in range(2):
+			for end in range(2):
+				var a = points[i][axis]-end*size
+				var b = points[i+1][axis]-end*size
+				if (a > 0) != (b > 0):
+					var along = lerpf(points[i][1-axis], points[i+1][1-axis], a/(a-b))
+					if along >= 0 and along <= size:
+						result[axis+2*end] = true
+	return result
+
+# Tells how much a road may change a corner of the grid. Both neighbors get the same answer on the border between them
+func _presence(sides: Array, column: int, row: int, reach: float) -> float:
+	var distances = [ column, row, CELLS-column, CELLS-row ]
+	# Four tiles share a corner, and some of them may not know the road
+	if distances.count(0) > 1:
+		return 0.0
+	var is_on_border = distances.has(0)
+	var result = 1.0
+	for i in range(4):
+		if !sides[i] or (is_on_border and distances[i] != 0):
+			result *= smoothstep(0.0, reach, distances[i]*size/CELLS)
+	return result
+
 # Makes the grid of this tile, and flattens it across roads. Roads are dictionaries with points and half of their width
 func flatten(roads: Array, scale: float):
 	var smooth = _block(Vector2i.ZERO)
@@ -130,6 +157,7 @@ func flatten(roads: Array, scale: float):
 		# The next corner of the grid also has to be level, or the ground would cut into the edge of the road
 		var inner = road.reach+SHOULDER*scale+0.5*cell
 		var outer = inner+BLEND*scale
+		var sides = _crossed_sides(road.points)
 		for i in range(road.points.size()-1):
 			var a = road.points[i]
 			var b = road.points[i+1]
@@ -144,19 +172,16 @@ func flatten(roads: Array, scale: float):
 					var distance = p.distance_to(closest)
 					if distance >= outer:
 						continue
-					var weight = 1.0-smoothstep(inner, outer, distance)
+					var weight = (1.0-smoothstep(inner, outer, distance))*_presence(sides, column, row, BORDER*scale)
 					var index = row*wide+column
 					var share = weight*weight/(1.0+distance)
 					best[index] = max(best[index], weight)
 					totals[index] += share
 					sums[index] += share*smooth_at(closest)
 	grid = smooth.duplicate()
-	for row in range(1, CELLS):
-		for column in range(1, CELLS):
-			var i = row*wide+column
-			if best[i] > 0:
-				var border = cell*min(row, column, CELLS-row, CELLS-column)
-				grid[i] = lerpf(smooth[i], sums[i]/max(totals[i], 0.000001), best[i]*smoothstep(0.0, BORDER*scale, border))
+	for i in range(grid.size()):
+		if totals[i] > 0:
+			grid[i] = lerpf(smooth[i], sums[i]/totals[i], best[i])
 
 # Returns the height of a grid at a place in its tile. Every cell consists of two triangles, and the ground has the same ones
 static func sample(heights: PackedFloat32Array, p: Vector2, tile_size: float) -> float:
