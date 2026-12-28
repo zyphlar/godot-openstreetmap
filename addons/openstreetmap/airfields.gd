@@ -18,6 +18,26 @@ const DASH_GAP = 24.0
 const STRIPE_LENGTH = 30.0
 const STRIPE_WIDTH = 1.8
 const LINE_WIDTH = 0.9
+const NUMBER_HEIGHT = 9.0
+const NUMBER_WIDTH = 4.0
+# Strokes of the characters in runway numbers, from the lower left corner at 0, 0 to the upper right one at 1, 2
+const STROKES = {
+	"0": [ [ 0, 0, 1, 0 ], [ 1, 0, 1, 2 ], [ 1, 2, 0, 2 ], [ 0, 2, 0, 0 ] ],
+	"1": [ [ 0.5, 0, 0.5, 2 ], [ 0.5, 2, 0.1, 1.6 ] ],
+	"2": [ [ 0, 2, 1, 2 ], [ 1, 2, 1, 1 ], [ 1, 1, 0, 1 ], [ 0, 1, 0, 0 ], [ 0, 0, 1, 0 ] ],
+	"3": [ [ 0, 2, 1, 2 ], [ 1, 2, 1, 0 ], [ 0.2, 1, 1, 1 ], [ 1, 0, 0, 0 ] ],
+	"4": [ [ 0, 2, 0, 1 ], [ 0, 1, 1, 1 ], [ 1, 2, 1, 0 ] ],
+	"5": [ [ 1, 2, 0, 2 ], [ 0, 2, 0, 1 ], [ 0, 1, 1, 1 ], [ 1, 1, 1, 0 ], [ 1, 0, 0, 0 ] ],
+	"6": [ [ 1, 2, 0, 2 ], [ 0, 2, 0, 0 ], [ 0, 0, 1, 0 ], [ 1, 0, 1, 1 ], [ 1, 1, 0, 1 ] ],
+	"7": [ [ 0, 2, 1, 2 ], [ 1, 2, 0.35, 0 ] ],
+	"8": [ [ 0, 0, 1, 0 ], [ 1, 0, 1, 2 ], [ 1, 2, 0, 2 ], [ 0, 2, 0, 0 ], [ 0, 1, 1, 1 ] ],
+	"9": [ [ 0, 0, 1, 0 ], [ 1, 0, 1, 2 ], [ 1, 2, 0, 2 ], [ 0, 2, 0, 1 ], [ 0, 1, 1, 1 ] ],
+	"L": [ [ 0, 2, 0, 0 ], [ 0, 0, 1, 0 ] ],
+	"C": [ [ 1, 2, 0, 2 ], [ 0, 2, 0, 0 ], [ 0, 0, 1, 0 ] ],
+	"R": [ [ 0, 0, 0, 2 ], [ 0, 2, 1, 2 ], [ 1, 2, 1, 1 ], [ 1, 1, 0, 1 ], [ 0.4, 1, 1, 0 ] ],
+}
+# Airfields without a mapped runway or helipad get a helicopter when they're smaller than this, in meters
+const SMALL_AIRFIELD = 1500.0
 # Aircraft stand this far beside the edge of the runway and from its start, with nothing ahead of the biplane
 const PARKING_DISTANCE = 11.0
 const BIPLANE_PLACE = 40.0
@@ -51,6 +71,12 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, node_ta
 			# Small airfields are often a single point
 			_park(result, "biplane", nodes[id]+scale*Vector2(-7, 0), Vector2.UP, "node/"+str(id), rect)
 			_park(result, "helicopter", nodes[id]+scale*Vector2(9, 0), Vector2.UP, "node/"+str(id), rect)
+	if !has_runway and result.aircraft.is_empty():
+		for way in ways.values():
+			if way.tags.get("aeroway", "") in [ "aerodrome", "heliport" ] and way.refs.size() > 3 and way.refs[0] == way.refs[-1]:
+				var center = _center(way.refs.slice(1), nodes)
+				if way.refs.all(func(ref): return nodes[ref].distance_to(center) < 0.5*SMALL_AIRFIELD*scale):
+					_park(result, "helicopter", center, Vector2.UP, "way/%s/runway" % way.get("id", ""), rect)
 	# Pads on a roof stay, and nothing parks inside a hangar
 	result.aircraft = result.aircraft.filter(func(aircraft): return !aircraft.id.ends_with("runway") or !buildings.any(func(building): return Geometry2D.is_point_in_polygon(aircraft.position, building.points)))
 	return result
@@ -100,6 +126,8 @@ static func _add_strip(result: Dictionary, way: Dictionary, kind: String, nodes:
 		if !pieces.is_empty():
 			result.lots.append({ pieces = pieces, surface = RoadNetwork.surface_of(way.tags, ""), order = PAVED[kind].order })
 		_add_markings(result.field_lines, line, kind, half, size, scale, owns)
+		if kind == "runway":
+			_add_ends(result.field_lines, line, way, half, size, scale, owns, runways)
 	if kind == "runway" and !_continues(way, runways):
 		var ahead = (line[1]-line[0]).normalized()
 		var side = ahead.orthogonal()
@@ -136,13 +164,51 @@ static func _add_markings(lines: Array, line: PackedVector2Array, kind: String, 
 					add.call(from+offset, to+offset, LINE_WIDTH, false)
 			at = end
 		passed += length
-	if is_runway and passed > 6*STRIPE_LENGTH:
-		var stripes = int((half/scale-3.0)/(2*STRIPE_WIDTH))
-		for end in [ [ line[0], (line[1]-line[0]).normalized() ], [ line[-1], (line[-2]-line[-1]).normalized() ] ]:
-			for i in range(1, stripes+1):
-				for side in [ -1, 1 ]:
-					var from = end[0]+6.0*scale*end[1]+side*(2*i-0.5)*STRIPE_WIDTH*scale*end[1].orthogonal()
-					add.call(from, from+STRIPE_LENGTH*scale*end[1], STRIPE_WIDTH, false)
+
+# Threshold stripes with the number behind them, seen from a landing aircraft
+static func _add_ends(lines: Array, line: PackedVector2Array, way: Dictionary, half: float, size: float, scale: float, owns: Callable, runways: Array):
+	var length = 0.0
+	for i in range(line.size()-1):
+		length += line[i].distance_to(line[i+1])/scale
+	if length < 6*STRIPE_LENGTH:
+		return
+	var add = func(from, to, width):
+		if owns.call(RoadNetwork._tile_of(0.5*(from+to), size)):
+			lines.append({ from = from, to = to, width = width*scale, is_yellow = false })
+	var stripes = int((half/scale-3.0)/(2*STRIPE_WIDTH))
+	for end in [ [ line[0], line[1], way.refs[0] ], [ line[-1], line[-2], way.refs[-1] ] ]:
+		# Mappers split runways into several ways
+		if runways.any(func(other): return other.get("id", "") != way.get("id", "") and end[2] in [ other.refs[0], other.refs[-1] ]):
+			continue
+		var ahead = (end[1]-end[0]).normalized()
+		var right = Vector2(-ahead.y, ahead.x)
+		for i in range(1, stripes+1):
+			for side in [ -1, 1 ]:
+				var from = end[0]+6.0*scale*ahead+side*(2*i-0.5)*STRIPE_WIDTH*scale*right
+				add.call(from, from+STRIPE_LENGTH*scale*ahead, STRIPE_WIDTH)
+		var number = runway_number(way.tags.get("ref", ""), ahead)
+		var digits = number.trim_suffix("L").trim_suffix("C").trim_suffix("R")
+		var place = 12.0+STRIPE_LENGTH
+		for text in [ number.substr(digits.length()), digits ]:
+			for i in range(text.length()):
+				var corner = end[0]+scale*(place*ahead+(i-0.5*(text.length()-1))*1.7*NUMBER_WIDTH*right-0.5*NUMBER_WIDTH*right)
+				for stroke in STROKES.get(text[i], [ ]):
+					var from = corner+scale*(stroke[0]*NUMBER_WIDTH*right+0.5*stroke[1]*NUMBER_HEIGHT*ahead)
+					var to = corner+scale*(stroke[2]*NUMBER_WIDTH*right+0.5*stroke[3]*NUMBER_HEIGHT*ahead)
+					var over = 0.5*LINE_WIDTH*scale*(to-from).normalized()
+					add.call(from-over, to+over, LINE_WIDTH)
+			if text != "":
+				place += NUMBER_HEIGHT+5.0
+
+# Returns the part of a tag such as 10L/28R that belongs to this direction, or nothing when neither fits
+static func runway_number(ref: String, ahead: Vector2) -> String:
+	var heading = rad_to_deg(atan2(ahead.x, -ahead.y))
+	for part in ref.split("/"):
+		var number = part.strip_edges().to_upper()
+		# Numbers follow the magnetic compass, which can be off by a lot
+		if number.to_int() > 0 and abs(wrapf(10.0*number.to_int()-heading, -180.0, 180.0)) < 60.0:
+			return number
+	return ""
 
 static func _add_helipad(result: Dictionary, center: Vector2, id: String, tags: Dictionary, rect: Rect2, scale: float):
 	if !rect.has_point(center) or result.aircraft.any(func(other): return other.position.distance_to(center) < 2.0*PAD_RADIUS*scale):
