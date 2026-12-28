@@ -9,7 +9,7 @@ To try it, turn the setting on and put Terrarium pictures of zoom 14 into `user:
 - The map server has to download, store and serve the pictures. The converter needs those around a tile too, and tiles without a picture count as sea level at the moment.
 - Add the credits that Terrain Tiles asks for. Each country has its own source, and the list is in `docs/attribution.md` of the tilezen/joerd repository.
 - Raise `TWM_VERSION` before a release turns the setting on.
-- Roads still tilt sideways by up to 40 percent in a few places, mostly beside tile borders that they come close to without crossing. The neighbor would have to know them.
+- Roads still tilt sideways by up to 44 percent in a few places. Some lie beside tile borders that a road comes close to without crossing, and the neighbor would have to know it. The others need a closer look.
 - Steep hills need smoother roads. Cars get shaken more than on flat ground.
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea.
