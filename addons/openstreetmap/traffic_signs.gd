@@ -6,6 +6,7 @@ extends MeshInstance3D
 @export var text_material : Material
 @export var dark_text_material : Material
 
+const Parking = preload("res://addons/openstreetmap/parking.gd")
 const Text = preload("res://addons/openstreetmap/letters.gd")
 
 const POLE = Color(0.42, 0.44, 0.45)
@@ -105,6 +106,8 @@ func build(data) -> Mesh:
 		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, traffic_sign.height, traffic_sign.position.y))
 		if traffic_sign.kind == "stop":
 			add_stop_sign()
+		elif traffic_sign.kind == "disabled_parking":
+			add_disabled_parking_sign()
 		elif traffic_sign.kind == "guide":
 			add_guide_sign(text, dark_text, traffic_sign, network.yellow_center)
 		elif traffic_sign.kind == "one_way":
@@ -168,6 +171,22 @@ func add_stop_sign():
 	add_disc(center+Vector3(0, 0, 0.006), 0.93*SIGN_RADIUS, 8, SIGN_RED)
 	add_words("STOP", center+Vector3(0, 0, 0.012), LETTER_SIZE, SIGN_WHITE)
 
+func add_disabled_parking_sign():
+	var center = Vector3(0, 1.9, 0.05)
+	var size = 0.46
+	add_box(Vector3(0, 0.5*(center.y+0.5*size), 0), Vector3(0.06, center.y+0.5*size, 0.06), POLE)
+	add_plate(center, 1.12*size*Vector2.ONE, SIGN_WHITE)
+	add_rectangle(center+Vector3(0, 0, 0.018), size*Vector2.ONE, SIGN_BLUE)
+	var corner = center+Vector3(-0.42*size, 0.42*size, 0.024)
+	for stroke in Parking.SYMBOL:
+		for i in range(0, stroke.size()-2, 2):
+			add_stroke(corner+0.84*size*Vector3(stroke[i], -stroke[i+1], 0), corner+0.84*size*Vector3(stroke[i+2], -stroke[i+3], 0), 0.05*size, SIGN_WHITE)
+
+func add_stroke(a: Vector3, b: Vector3, half_width: float, color: Color):
+	var along = half_width*(b-a).normalized()
+	var side = Vector3(-along.y, along.x, 0)
+	add_face([ a-along-side, b+along-side, b+along+side, a-along+side ], Vector3.BACK, color)
+
 # Only knows the characters in LETTERS
 func add_words(words: String, center: Vector3, size: Vector2, color: Color):
 	for i in range(words.length()):
@@ -176,9 +195,7 @@ func add_words(words: String, center: Vector3, size: Vector2, color: Color):
 		for j in range(0, letter.size()-2, 2):
 			var a = corner+Vector3(letter[j]*size.x, -letter[j+1]*size.y, 0)
 			var b = corner+Vector3(letter[j+2]*size.x, -letter[j+3]*size.y, 0)
-			var along = 0.07*size.y*(b-a).normalized()
-			var side = Vector3(-along.y, along.x, 0)
-			add_face([ a-along-side, b+along-side, b+along+side, a-along+side ], Vector3.BACK, color)
+			add_stroke(a, b, 0.07*size.y, color)
 
 # Returns where the center of a sign goes when this many others hang below it
 func add_post(stack: int) -> Vector3:

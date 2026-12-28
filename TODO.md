@@ -35,13 +35,6 @@ Railways aren't drawn yet. Draw the tracks first, then crossings, and then a tra
 - Some streets have tracks in the road.
 - Trains belong behind the traffic setting. Barriers have to close early enough, and cars from `traffic.gd` have to stop.
 
-## Disabled parking spaces that stand out
-Disabled spaces only have blue lines instead of white ones (`parking.gd` and `roads.gd`).
-
-- Paint the wheelchair symbol on the ground, with a blue background or blue lines.
-- Add a striped access aisle beside the space, and a sign at its end where there's room.
-- Use `capacity:disabled` for lots without mapped spaces.
-
 ## Proof of concept for elevation
 The ground is flat everywhere. Try real elevation in one small area with hills, such as the West Hills in Portland, before changing everything.
 

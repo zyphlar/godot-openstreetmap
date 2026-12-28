@@ -3,6 +3,7 @@ extends MeshInstance3D
 # Draws the road network of a tile with its lanes, markings, curbs, sidewalks and crossings
 
 const Network = preload("res://addons/openstreetmap/road_network.gd")
+const Parking = preload("res://addons/openstreetmap/parking.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 
 @export var material : Material
@@ -96,6 +97,10 @@ func build(data) -> Mesh:
 		for space in network.spaces:
 			for i in range(space.points.size()):
 				add_line(space.points[i-1], space.points[i], 0.1*scale_factor, BLUE if space.disabled else WHITE)
+			if space.disabled and space.points.size() == 4:
+				add_wheelchair(space.points)
+		for aisle in network.access_aisles:
+			add_access_aisle(aisle)
 		for i in range(0, network.space_lines.size(), 2):
 			add_line(network.space_lines[i], network.space_lines[i+1], 0.1*scale_factor, WHITE)
 	for area in network.areas:
@@ -134,6 +139,38 @@ func build(data) -> Mesh:
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
 	result.surface_set_material(0, material)
 	return result
+
+# The first two corners are where cars drive in, and drivers see the symbol upright from there
+func add_wheelchair(points: PackedVector2Array):
+	var back = 0.5*(points[2]+points[3]-points[0]-points[1])
+	var across = Network._normal(back.normalized())
+	var size = min(1.6*scale_factor, 0.7*points[0].distance_to(points[1]), 0.5*back.length())
+	var transform = Transform2D(size*across, -size*back.normalized(), 0.25*(points[0]+points[1]+points[2]+points[3])-0.5*size*across+0.5*size*back.normalized())
+	var frame = [ Vector2(-0.12, -0.12), Vector2(1.12, -0.12), Vector2(1.12, 1.12), Vector2(-0.12, 1.12) ].map(func(p): return transform*p)
+	add_triangle(frame[0], frame[1], frame[2], BLUE)
+	add_triangle(frame[0], frame[2], frame[3], BLUE)
+	height += 0.002
+	for stroke in Parking.SYMBOL:
+		for i in range(0, stroke.size()-2, 2):
+			var a = transform*Vector2(stroke[i], stroke[i+1])
+			var b = transform*Vector2(stroke[i+2], stroke[i+3])
+			var overlap = 0.04*size*(b-a).normalized()
+			add_line(a-overlap, b+overlap, 0.1*size, WHITE)
+	height -= 0.002
+
+# Keeps the space for ramps and doors beside a disabled space free
+func add_access_aisle(points: PackedVector2Array):
+	for i in range(4):
+		add_line(points[i-1], points[i], 0.1*scale_factor, BLUE)
+	var width = points[0].distance_to(points[1])
+	var length = points[1].distance_to(points[2])
+	var spacing = 0.9*scale_factor
+	for i in range(1, int((length+width)/spacing)+1):
+		# Stripes run at 45 degrees and end at the lines around them
+		var from = i*spacing
+		var a = points[0].lerp(points[3], from/length) if from < length else points[3].lerp(points[2], (from-length)/width)
+		var b = points[0].lerp(points[1], from/width) if from < width else points[1].lerp(points[2], (from-width)/length)
+		add_line(a, b, 0.1*scale_factor, BLUE)
 
 # Pass raises for the height of every corner above the ground when it isn't that of the slope piece
 func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vector2.ZERO, uv_b = Vector2.ZERO, uv_c = Vector2.ZERO, raises = Vector3.ZERO):
