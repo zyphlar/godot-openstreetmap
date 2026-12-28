@@ -13,7 +13,7 @@ var collision_exception=[]
 @export var autoturn_speed=50
 # Moves the camera closer when something stands between it and its target
 @export var stops_at_walls=false
-var max_height = 2.0
+@export var max_height = 2.0
 var min_height = 0
 
 func _physics_process(dt):

@@ -1,7 +1,7 @@
 extends Node
 
 # Decides what the player controls. The use_vehicle action gets out of a vehicle that stands still, and into the nearest one
-# Every node in the group of vehicles needs is_driven, map, a cambase/Camera and get_doors, which returns places beside it to get out
+# Every node in the group of vehicles needs is_driven, map, a cambase/Camera, can_leave, and get_doors for the places beside it where people get out
 
 signal changed
 
@@ -9,8 +9,6 @@ const Person = preload("res://openstreetmap_demos/person/person.tscn")
 const VEHICLES = "vehicles"
 # Distance to the middle of a vehicle that a person can get into
 const REACH = 5.0
-# Nobody gets out above this speed
-const MAX_EXIT_SPEED = 4.0
 const PERSON_RADIUS = 0.35
 const PERSON_HEIGHT = 1.7
 # Parked vehicles stop moving below this speed, because the ground below them may disappear in the distance
@@ -42,7 +40,7 @@ func find_vehicle():
 func get_offer() -> String:
 	if is_walking():
 		return "Get in" if find_vehicle() != null else ""
-	return "Get out" if body != null and body.linear_velocity.length() < MAX_EXIT_SPEED else ""
+	return "Get out" if body != null and body.can_leave() else ""
 
 func _physics_process(_delta):
 	if Input.is_action_just_pressed("use_vehicle"):
@@ -84,7 +82,7 @@ func control(next):
 		next.is_driven = true
 	var camera = next.get_node("cambase/Camera")
 	if old_camera != null and old_camera != camera:
-		camera.far = old_camera.far
+		camera.far = max(camera.far, old_camera.far if osm.terrain else 0.0)
 		camera.global_transform = old_camera.global_transform
 		camera.reset_physics_interpolation()
 	camera.make_current()

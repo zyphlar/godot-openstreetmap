@@ -28,6 +28,12 @@ var map = null
 # The driver node sets this, and parked cars ignore the keys
 var is_driven = true
 
+# Nobody gets out above this speed
+const MAX_EXIT_SPEED = 4.0
+
+func can_leave() -> bool:
+	return linear_velocity.length() < MAX_EXIT_SPEED
+
 # Places beside the car for people who get out, and the roof comes last
 func get_doors() -> Array:
 	return [ Vector3(1.6, 0.5, 0.3), Vector3(-1.6, 0.5, 0.3), Vector3(0, 0.5, -3.2), Vector3(0, 0.5, 3.4), Vector3(0, 1.6, 0) ]
