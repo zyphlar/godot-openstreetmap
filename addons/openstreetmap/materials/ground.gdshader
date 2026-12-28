@@ -4,6 +4,8 @@ render_mode cull_disabled;
 // Tiles look like dirt until their splatmap is ready
 uniform sampler2D splatmap : repeat_disable, hint_default_black;
 uniform sampler2D grass_albedo : source_color;
+// Lower values give a darker lawn, for each of the three colors
+uniform vec3 grass_tint = vec3(1.0);
 uniform float grassres = 1.0;
 uniform sampler2D road_albedo : source_color;
 uniform sampler2D road_nm : hint_normal;
@@ -36,7 +38,7 @@ void fragment() {
 	float dirtval = max(0.0, 1.0-grassval-roadval-waterval);
 
 	vec4 dirtcol = dirtval * texture(dirt_albedo, dirt_uv);
-	vec4 grasscol = grassval * texture(grass_albedo, dirt_uv);
+	vec4 grasscol = grassval * texture(grass_albedo, dirt_uv) * vec4(grass_tint, 1.0);
 	vec4 roadcol = roadval * texture(road_albedo, road_uv);
 	vec4 watercol = waterval * texture(water_albedo, water_uv);
 

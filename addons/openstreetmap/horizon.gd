@@ -9,7 +9,7 @@ const SHADER = preload("res://addons/openstreetmap/materials/horizon.gdshader")
 const RINGS = 1
 # Cells across a picture
 const CELLS = 32
-const LAND = Color(0.42, 0.56, 0.3)
+const LAND = Color(0.4, 0.48, 0.28)
 const ROCK = Color(0.45, 0.4, 0.32)
 const WATER = Color(0.1, 0.55, 0.8)
 # The simple ground lies this far below the tiles and reaches this far under their edges, in units

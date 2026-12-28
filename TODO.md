@@ -11,8 +11,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Smaller things
 - The touch controls are about 20 percent smaller in the Android app than in mobile browsers. Make them as large in the app.
-- The grass is far too bright. Tone it down.
-- Disabled parking spaces show up where nobody mapped any, and some mapped ones are missing.
 - Let players look around freely by dragging the view, with a finger, the mouse or the right stick of a gamepad.
 
 ## Better flying

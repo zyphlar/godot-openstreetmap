@@ -9,6 +9,7 @@
 [sub_resource type="ShaderMaterial" id="1"]
 shader = ExtResource("2")
 shader_parameter/grassres = 300.0
+shader_parameter/grass_tint = Vector3(0.6, 0.42, 0.5)
 shader_parameter/roadres = 300.0
 shader_parameter/dirtres = 300.0
 shader_parameter/waterres = 300.0
