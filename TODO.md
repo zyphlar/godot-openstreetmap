@@ -15,3 +15,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Better map
 - The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.
+
+## Ideas
+- Woods are green ground with tall grass and only get the trees that are mapped one by one. Scattered trees would look better, but they need a simple mesh for phones.

@@ -60,7 +60,8 @@ static func find_water(tiles: Dictionary, width: int) -> Array:
 				var edge = osm.TILE_SIZE-1.0
 				var point = [ Vector2(along, 1.0), Vector2(edge, along), Vector2(along, edge), Vector2(1.0, along) ][side]
 				is_wet.append(tiles[place].any(func(polygon): return Geometry2D.is_point_in_polygon(point, polygon)))
-		result.append(is_wet)
+		# Creeks are too narrow to go on
+		result.append(range(is_wet.size()).map(func(i): return is_wet[i] and ((i > 0 and is_wet[i-1]) or (i < is_wet.size()-1 and is_wet[i+1]))))
 	return result
 
 static func build_strips(sides: Array) -> ArrayMesh:
