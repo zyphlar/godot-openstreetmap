@@ -1,12 +1,19 @@
 # TODO
 
-## Proof of concept for elevation
-The ground is flat everywhere. Try real elevation in one small area with hills, such as the West Hills in Portland, before changing everything.
+## Finish the elevation prototype
+Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The setting is part of `finished_format()`, and tiles without it stay the same as before. `terrain.gd` explains how heights work.
 
-- Look for elevation data with an open license that the map server can store in a few GB, such as USGS 3DEP or the Terrain Tiles on AWS. Check the credits each one asks for.
-- Start with the ground and roads. Buildings, bridges, tunnels, water and the collider all expect the ground at zero.
-- Ground heights have to match at tile borders, and roads need a smooth grade across the slope.
-- Keep it behind a project setting that is off by default. It has to be part of `finished_format()`, and `TWM_VERSION` has to rise.
+To try it, turn the setting on and put Terrarium pictures of zoom 14 into `user://tiles3d/dem` as `14_x_y.png`. They come from `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/14/x/y.png`, and one of them covers 16 tiles with about 100 kB. San Francisco and the West Hills in Portland are good places to test.
+
+- Load faster. Cutting roads along the bends of the ground turns 143,000 triangles into 775,000 and takes about half a second per tile, so a place loads in 4 to 8 seconds where flat ground needs about one. Cut only where the ground bends, or let the map server do it.
+- The map server has to download, store and serve the pictures. The converter needs those around a tile too, and tiles without a picture count as sea level at the moment.
+- Add the credits that Terrain Tiles asks for. Each country has its own source, and the list is in `docs/attribution.md` of the tilezen/joerd repository.
+- Raise `TWM_VERSION` before a release turns the setting on.
+- Roads still tilt sideways by up to 40 percent in a few places, mostly beside tile borders that they come close to without crossing. The neighbor would have to know them.
+- Steep hills need smoother roads. Cars get shaken more than on flat ground.
+- Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
+- Places below sea level end up at sea level, because the pictures also contain the floor of the sea.
+- Hills end visibly at the edge of the loaded tiles. Simple ground from the pictures could continue them into the distance.
 
 ## Walking, helicopters and biplanes in the vehicle demo
 Remove the third person demo and let players get out of the car and walk in the vehicle demo.
