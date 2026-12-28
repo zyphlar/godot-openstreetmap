@@ -44,10 +44,12 @@ const FOOTWAY_LAYERS = { "unpaved": 0.0036, "paving": 0.0054, "asphalt": 0.0072,
 const FOOTWAY_STEP = 0.0003
 const SIDEWALK_LAYER = 0.012
 const CURB_LAYER = 0.018
-const SERVICE_LAYER = 0.024
-const ROAD_LAYER = 0.03
+# Asphalt covers all other surfaces where two roads meet, and ramps stay below the road they join
+const SERVICE_LAYERS = { "unpaved": 0.0205, "paving": 0.0212, "concrete": 0.022, "asphalt": 0.024 }
+const RAMP_LAYERS = { "unpaved": 0.0252, "paving": 0.0256, "concrete": 0.026, "asphalt": 0.0264 }
+const ROAD_LAYERS = { "unpaved": 0.027, "paving": 0.0277, "concrete": 0.0284, "asphalt": 0.03 }
 const BIKE_LANE_LAYER = 0.032
-const JUNCTION_LAYER = 0.034
+const JUNCTION_LAYERS = { "unpaved": 0.0273, "paving": 0.028, "concrete": 0.0288, "asphalt": 0.034 }
 const MARKING_LAYER = 0.04
 const BRIDGE_LAYER = 0.046
 
@@ -308,7 +310,7 @@ func add_piece(piece):
 							height = bridge
 							add_curb_faces(piece, from, to, edge, outer, 1.0 if side == 1 else -1.0, rise+CURB_LAYER)
 					from = to
-		height = bridge+(ROAD_LAYER if piece.level == Network.ROAD else SERVICE_LAYER)
+		height = bridge+(SERVICE_LAYERS if piece.level != Network.ROAD else RAMP_LAYERS if piece.is_link else ROAD_LAYERS)[piece.surface]
 	else:
 		height = bridge+(PATH_LAYER if is_bike_path(piece) else FOOTWAY_LAYERS[piece.surface]+piece.order*FOOTWAY_STEP)
 	var color = SURFACES[piece.surface]
@@ -402,7 +404,7 @@ func add_junction(junction):
 			height = bridge+rise+(CURB_LAYER if corner.curb else SIDEWALK_LAYER)
 			add_triangle(corner.inner[i], corner.outer[i], corner.outer[i+1], color, Vector2(i, 0), Vector2(i, 1.8), Vector2(i+1, 1.8), Vector3(h0, outer0, outer1))
 			add_triangle(corner.inner[i], corner.outer[i+1], corner.inner[i+1], color, Vector2(i, 0), Vector2(i+1, 1.8), Vector2(i+1, 0), Vector3(h0, outer1, h1))
-	height = bridge+JUNCTION_LAYER
+	height = bridge+JUNCTION_LAYERS[junction.surface]
 	var count = junction.outline.size()
 	var rings = junction.heights.size()-1 if junction.is_raised else 1
 	for i in range(count):

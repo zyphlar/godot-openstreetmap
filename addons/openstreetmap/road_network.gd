@@ -44,6 +44,11 @@ const LIGHT_DISTANCE = 12.0
 const FOOTWAY_ORDERS = 6
 const INTERSECTION_SIZE = 40.0
 const DRIVEWAY_SIZE = 6.0
+# One-way roads that meet another road at a smaller angle are ramps, and the road may bend this much there
+const MAX_RAMP_ANGLE = deg_to_rad(38.0)
+# Mapped exits often start with a sharp bend in the middle of the freeway
+const MAX_LINK_ANGLE = deg_to_rad(60.0)
+const MAX_THROUGH_BEND = deg_to_rad(30.0)
 # Decks that overlap only lose their walls when they join within this many meters
 const JOIN_REACH = 120.0
 # Deeper overlaps come from inaccurate maps, and a wall would block a lane
@@ -168,7 +173,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	_order_footways(pieces, scale)
 	for piece in pieces+rails:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide", "box", "extra_stations", "terrain" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "is_merge", "is_side", "start_tangent", "end_tangent", "elevation", "area", "guide", "box", "extra_stations", "terrain" ]:
 				piece.erase(key)
 			if terrain == null:
 				piece.erase("grounds")
@@ -274,6 +279,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		is_roundabout = tags.get("junction", "") in [ "roundabout", "circular" ],
 		speed = _speed_of(tags, kind),
 		is_steps = highway == "steps",
+		is_link = highway.ends_with("_link"),
 		crossing = tags.get("crossing", "unmarked") if tags.get("footway", tags.get("cycleway", tags.get("path", ""))) == "crossing" else "",
 		is_cycleway = highway == "cycleway" or (level == PATH and tags.get("bicycle", "") == "designated"),
 		name = tags.get("name", ""),
@@ -410,7 +416,7 @@ static func _make_piece(road, refs, nodes, offset) -> Dictionary:
 	piece.merge({
 		refs = refs, points = points, distances = distances, length = distances[-1], elevation_offset = offset, base_bounds = road.bounds,
 		roadway = roadway_range(road.lanes), start_bounds = null, end_bounds = null, start_tangent = null, end_tangent = null,
-		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], halts = [ ], nodes = [ ], curb_gaps = [ [ ], [ ] ], covered_curbs = [ [ ], [ ] ], covered_lines = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_inner = false,
+		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], halts = [ ], nodes = [ ], curb_gaps = [ [ ], [ ] ], covered_curbs = [ [ ], [ ] ], covered_lines = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_merge = [ false, false ], is_side = false, is_inner = false,
 	}, true)
 	return piece
 
@@ -442,7 +448,33 @@ static func _connect(ref, node_ends, users, junctions, scale):
 	if top_ends.size() == 2:
 		_join(top_ends[0], top_ends[1], scale)
 	elif top_ends.size() > 2:
-		junctions[ref] = _cut_junction(top_ends, scale)
+		var through = _through_ends(top_ends)
+		if through.is_empty():
+			junctions[ref] = _cut_junction(top_ends, scale)
+			return
+		# Ramps end below the road that goes on, and it keeps its shape
+		_join(through[0], through[1], scale)
+		for end in top_ends:
+			end.piece.is_merge[0 if end.at_start else 1] = true
+			end.piece.is_side = end.piece.is_side or !through.has(end)
+
+# Returns the two ends of a road that goes on straight while all others only join or leave it at a small angle, or an empty list for real junctions
+static func _through_ends(ends) -> Array:
+	var best = [ ]
+	var best_score = -INF
+	for i in range(ends.size()):
+		for j in range(i):
+			var bend = _outward(ends[i]).dot(_outward(ends[j]))
+			var score = -bend
+			for end in [ ends[i], ends[j] ]:
+				score += end.piece.lanes.size()-(20 if end.piece.is_link else 0)
+			if bend < -cos(MAX_THROUGH_BEND) and score > best_score:
+				best = [ ends[i], ends[j] ]
+				best_score = score
+	for end in ends:
+		if !best.is_empty() and !best.has(end) and (!end.piece.oneway or best.all(func(other): return _outward(end).dot(_outward(other)) < cos(MAX_LINK_ANGLE if end.piece.is_link and !other.piece.is_link else MAX_RAMP_ANGLE))):
+			return [ ]
+	return best
 
 # Lines up two pieces where only the tags of the road change
 static func _join(a, b, scale):
@@ -974,18 +1006,21 @@ static func _sign(kind, position, direction, reaches) -> Dictionary:
 # Finds where the curbs and edge lines of roads that split or merge would run across the lanes of the other road
 static func _open_edges(pieces, scale):
 	var roads = pieces.filter(func(piece): return piece.level != PATH)
-	var grid = _segment_grid(roads.filter(func(piece): return piece.is_junction[0] or piece.is_junction[1]), CELL*scale)
+	var grid = _segment_grid(roads.filter(func(piece): return (piece.is_junction+piece.is_merge).has(true)), CELL*scale)
 	var step = 1.5*scale
 	for piece in roads:
 		if !piece.visible.has(1):
 			continue
+		# How far the lines of a ramp lie on the other road, at its start and end
+		var hidden = [ [ ], [ ] ]
 		for side in range(2):
 			var outer = piece.roadway.y if side == 1 else piece.roadway.x
 			for is_line in [ false, true ]:
 				var edge = _travel_range(piece)[side] if is_line else outer
 				var ranges = piece["covered_lines" if is_line else "covered_curbs"][side]
 				for at_start in [ true, false ]:
-					if !piece.is_junction[0 if at_start else 1]:
+					var index = 0 if at_start else 1
+					if !piece.is_junction[index] and !piece.is_merge[index]:
 						continue
 					# Follows the edge away from the junction until it's clear of the other road
 					var from = piece.start_cut if at_start else piece.end_cut
@@ -999,6 +1034,12 @@ static func _open_edges(pieces, scale):
 					if last >= 0:
 						last += step
 						ranges.append(Vector2(0.0, last) if at_start else Vector2(piece.length-last, piece.length))
+					if is_line and piece.is_side and piece.is_merge[index]:
+						hidden[index].append(max(last, 0.0))
+		if !hidden[0].is_empty():
+			piece.mark_start = max(piece.mark_start, min(hidden[0].min(), 0.9*piece.length))
+		if !hidden[1].is_empty():
+			piece.mark_end = max(min(piece.mark_end, piece.length-hidden[1].min()), piece.mark_start)
 
 # Returns the outer edges of the lanes for traffic, without the shoulders
 static func _travel_range(piece) -> Vector2i:

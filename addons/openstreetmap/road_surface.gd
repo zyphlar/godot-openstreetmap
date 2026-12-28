@@ -27,10 +27,13 @@ static func smooth(raised: Array, scale: float):
 			var left = piece.bounds[i][0]
 			var right = piece.bounds[i][-1]
 			var ground = piece.grounds[i] if i < piece.grounds.size() else 0.0
-			var from = _blend(piece.positions[i]+left*piece.offsets[i], piece.heights[i]+ground, near, scale)-ground
-			var to = _blend(piece.positions[i]+right*piece.offsets[i], piece.heights[i]+ground, near, scale)-ground
+			var from = _blend(piece.positions[i]+left*piece.offsets[i], piece.heights[i]+ground, near, scale, piece)-ground
+			var to = _blend(piece.positions[i]+right*piece.offsets[i], piece.heights[i]+ground, near, scale, piece)-ground
 			tilts[i] = (to-from)/max(right-left, 0.1)
 			heights[i] = from-left*tilts[i]
+			# Only streets that go below the ground may open it
+			if piece.heights[i] >= 0:
+				heights[i] = max(heights[i], 0.0)
 		results.append([ heights, tilts ])
 	# All pieces have to blend with the original heights of the others
 	for i in range(raised.size()):
@@ -42,9 +45,12 @@ static func apply(raised: Array):
 		piece.heights = piece.smooth_heights
 		piece.erase("smooth_heights")
 
-# Paths follow the roads beside them, and roads ignore paths
+# Paths and ramps follow the roads beside them, and roads ignore both
 static func neighbors(piece, raised: Array) -> Array:
-	return raised.filter(func(other): return !is_same(other, piece) and other.level > 0 and other.area.intersects(piece.area))
+	return raised.filter(func(other): return !is_same(other, piece) and other.level > 0 and !_follows(other, piece) and other.area.intersects(piece.area))
+
+static func _follows(piece, other) -> bool:
+	return piece.get("is_link", false) and !other.get("is_link", false) and other.level > 0
 
 # Returns the height at any point of a junction between the given pieces
 static func height_at(p: Vector2, ends: Array, raised: Array, scale: float) -> float:
@@ -106,7 +112,8 @@ static func ring_heights(center: Vector2, points: PackedVector2Array, rings: int
 		result.append(heights)
 	return result
 
-static func _blend(p: Vector2, height: float, near: Array, scale: float) -> float:
+# Pass the piece that the height belongs to when it may have to follow others
+static func _blend(p: Vector2, height: float, near: Array, scale: float, own = null) -> float:
 	var total = 1.0
 	var sum = height
 	for part in near:
@@ -118,6 +125,8 @@ static func _blend(p: Vector2, height: float, near: Array, scale: float) -> floa
 			continue
 		var beside = 1.0-place.x/(REACH*scale)
 		var weight = beside*beside*(1.0-step*step)
+		if own != null and _follows(own, part.piece):
+			weight /= 1.02-weight
 		total += weight
 		sum += weight*place.z
 	return sum/total
