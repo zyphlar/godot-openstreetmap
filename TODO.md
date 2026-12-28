@@ -17,6 +17,13 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Make the planes quieter.
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
 
+## Fix the exit signs
+All of these show on I-405 in Portland, at exits 1A, 1C and 2A.
+
+- Advance signs show up too early and on the wrong side. The one for exit 1A already stands on I-5 before I-405 splits off.
+- Signs in the gore of these exits point to the right although the exit is on the other side.
+- "Exit only" needs arrows that tell which lanes it means. Exit 1C says it before the lane of the ramp from I-5 South has even joined.
+
 ## More to drive
 - Make the joystick more forgiving for walking and the helicopter, because it's easy to end up turning in a spiral.
 - Add bicycles to ride, which stand at some of the mapped bike racks.
