@@ -33,6 +33,8 @@ const BLUE = Color(0.12, 0.35, 0.8, PAINT)
 
 # Higher parts hide lower ones, and that's how streets cut through sidewalks
 const PARKING_LAYER = -0.005
+# Runways cover taxiways, which cover aprons
+const AIRFIELD_LAYER = 0.0015
 const PATH_LAYER = 0.0
 const PATH_MARKING_LAYER = 0.001
 # Plazas and footways cover the bike paths they cross, and every surface has a height of its own because equal heights flicker
@@ -92,7 +94,7 @@ func build(data) -> Mesh:
 	is_bridge = false
 	ground = base_height
 	for lot in network.lots:
-		height = base_height+PARKING_LAYER
+		height = base_height+PARKING_LAYER+AIRFIELD_LAYER*lot.get("order", 0)
 		for piece in lot.pieces:
 			var corners = Geometry2D.triangulate_polygon(piece)
 			for i in range(0, corners.size(), 3):
@@ -105,6 +107,8 @@ func build(data) -> Mesh:
 				add_line(space.points[i-1], space.points[i], 0.1*scale_factor, BLUE if space.disabled else WHITE)
 			if space.disabled and space.points.size() == 4:
 				add_wheelchair(space.points)
+		for line in network.field_lines:
+			add_line(line.from, line.to, line.width, YELLOW if line.is_yellow else WHITE)
 		for aisle in network.access_aisles:
 			add_access_aisle(aisle)
 		for i in range(0, network.space_lines.size(), 2):

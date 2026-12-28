@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 44
+const TWM_VERSION = 45
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -82,6 +82,7 @@ var terrain : bool = ProjectSettings.get_setting("openstreetmap/terrain", false)
 # Turn this on in the project settings to get cars, cyclists and pedestrians
 var traffic : bool = ProjectSettings.has_setting("openstreetmap/traffic") and ProjectSettings.get_setting_with_override("openstreetmap/traffic") and !Browser.is_on_phone()
 
+const Airfields = preload("res://addons/openstreetmap/airfields.gd")
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const Artworks = preload("res://addons/openstreetmap/artworks.gd")
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
@@ -620,6 +621,10 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	network.signs.append_array(parking.parking_signs)
 	parking.erase("parking_signs")
 	network.merge(parking)
+	var airfields = Airfields.build(map.ways, map.relations, nodes, map.node_tags, rect, scale, buildings)
+	network.lots.append_array(airfields.lots)
+	network.field_lines = airfields.field_lines
+	network.aircraft = airfields.aircraft
 	# Center lines are yellow in the Americas and white almost everywhere else
 	network.yellow_center = position.x < -30
 	out.store_var(buildings)
