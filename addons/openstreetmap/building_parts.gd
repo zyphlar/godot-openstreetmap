@@ -7,6 +7,10 @@ const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 const Kinds = preload("res://addons/openstreetmap/building_kinds.gd")
 
+# Houses without a mapped roof get one of these grays, and a height for every meter from the eave to the ridge
+const HOUSE_ROOFS = [ "#6a6b6c", "#5b5c5e", "#77787a", "#625f5c", "#808285" ]
+const HOUSE_RISE = 0.45
+const MAX_HOUSE_RISE = 4.5
 # Untagged small buildings get this roof slope
 const HOUSE_SLOPE = 0.45
 const HOUSE_LEVELS = 4
@@ -16,7 +20,7 @@ const MAX_GAP = 6.0
 const SMOOTH_MATERIALS = [ "metal", "copper", "glass", "concrete", "tar_paper", "plants", "grass", "stone", "marble", "gravel", "plastic", "asphalt" ]
 
 # Literal buildings get one level and a flat roof where OSM has no tags, and the color callable takes tags, either building or roof, and a kind with a seed.
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, get_color: Callable) -> Array:
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, pitched_houses: bool, get_color: Callable) -> Array:
 	var outlines = [ ]
 	var parts = [ ]
 	_collect(ways, relations, nodes, scale, outlines, parts)
@@ -30,6 +34,8 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 				break
 	var result = [ ]
 	for outline in outlines:
+		if pitched_houses and outline.parts.is_empty() and outline.holes.is_empty():
+			outline.tags = _with_house_roof(outline.tags, outline.outer)
 		if outline.parts.is_empty():
 			if tile.has_point(outline.center):
 				_add(result, outline.outer, outline.holes, outline.tags, { }, true, scale, literal, get_color)
@@ -43,6 +49,25 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 			_add(result, part.outer, part.holes, part.tags, part.building.tags if part.building != null else { }, false, scale, literal, get_color)
 			if part.building != null and part.tags.has("building:min_level") and !part.tags.has("min_height"):
 				_close_gap(result[-1], part, scale, literal, get_color)
+	return result
+
+# Adds the tags of a gray pitched roof to houses that have none, and mapped tags always win
+static func _with_house_roof(tags: Dictionary, outer: PackedVector2Array) -> Dictionary:
+	if Kinds.TYPES.get(tags.get("building", "")) != Kinds.HOUSE or [ "roof:shape", "building:roof:shape", "roof:levels" ].any(func(key): return tags.has(key)):
+		return tags
+	var heights = _plain_heights(tags, { }, true)
+	if heights.rows >= HOUSE_LEVELS:
+		return tags
+	var rise = min(0.5*HOUSE_RISE*_narrow_size(outer), MAX_HOUSE_RISE)
+	if tags.has("height"):
+		rise = min(rise, 0.4*heights.eave)
+	var result = tags.duplicate()
+	result["roof:shape"] = "gabled" if outer.size() == 4 else "hipped"
+	if !tags.has("roof:height"):
+		result["roof:height"] = str(rise)
+	if !tags.has("roof:colour") and !tags.has("roof:material"):
+		result["roof:colour"] = HOUSE_ROOFS[posmod(hash(Vector2i((outer[0]*10.0).round())), HOUSE_ROOFS.size())]
+		result["roof:material"] = "asphalt_shingle"
 	return result
 
 # Heights of a part or outline when its roof shape doesn't matter

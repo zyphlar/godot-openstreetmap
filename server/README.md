@@ -115,7 +115,7 @@ The Overpass server in the `server` folder of overpass-turbo works with the same
 ## Paths
 - `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML.
 - `/area/<relation>.osm.gz` has a complete multipolygon, such as a river, when it touches a stored region.
-- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with a 1 for literal buildings, such as `42-1`.
+- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with the sum of 1 for literal buildings and 2 for pitched houses, such as `43-3`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
 
 Tiles of a region that isn't ready, and areas that may be in it, get status 503 with JSON such as `{"region": "Oregon", "seconds": 42}`, and the list of finished tiles has the same under `preparing`. A region that can't be prepared has a `problem` with a text for the player.

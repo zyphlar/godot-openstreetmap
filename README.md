@@ -61,6 +61,7 @@ The vehicle demo draws houses, churches, shops, offices, government buildings an
 Buildings follow the [Simple 3D Buildings](https://wiki.openstreetmap.org/wiki/Simple_3D_Buildings) tags. `building:part` areas replace the outline of their building, each with its own `height`, `min_height`, `building:levels`, `building:min_level`, colors and roof. Big Ben (51.5007, -0.1246) and Saint Basil's Cathedral (55.7525, 37.6231) are good places to look at.
 
 - Buildings without a height or level count get one level, and roofs without a shape are flat. Turn off `openstreetmap/literal_buildings` in the project settings (with Advanced Settings on) to guess levels and hipped roofs from the size of the footprint instead. Tiles convert again when this changes.
+- Houses are an exception and get a gray pitched roof when OSM has none for them. This only counts for buildings that are tagged as houses, such as `building=house` or `building=residential`, and not for `building=yes`. Turn off `openstreetmap/pitched_houses` for flat roofs.
 - Levels count as 3 meters each. A mapped roof shape without a height gets a typical one.
 - Roofs can be `flat`, `gabled`, `hipped`, `half-hipped`, `pyramidal`, `skillion`, `gambrel`, `mansard`, `saltbox`, `round`, `dome`, `onion` and `cone`. Other shapes are drawn flat.
 - `thirdparty/osm2world/` works out heights and roof shapes. It's based on [OSM2World](https://github.com/tordanik/OSM2World), under the MIT License.

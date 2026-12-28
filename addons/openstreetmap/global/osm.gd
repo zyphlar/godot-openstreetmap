@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 42
+const TWM_VERSION = 43
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -75,6 +75,8 @@ const MATERIAL_KEYS = {
 # Turn this off in the project settings to guess heights and roofs instead of using one level and a flat roof
 var map_server : String = EnvFile.map_server()
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
+# Turn this off in the project settings to give houses without a mapped roof a flat one
+var pitched_houses : bool = ProjectSettings.get_setting("openstreetmap/pitched_houses", true)
 # Turn this on in the project settings to get cars, cyclists and pedestrians
 var traffic : bool = ProjectSettings.has_setting("openstreetmap/traffic") and ProjectSettings.get_setting_with_override("openstreetmap/traffic")
 
@@ -240,7 +242,11 @@ func is_valid(f):
 
 # Finished tiles come from the map server, which only sends those that match this format
 func finished_format() -> String:
-	return "%d-%d" % [ TWM_VERSION, int(literal_buildings) ]
+	return "%d-%d" % [ TWM_VERSION, building_settings() ]
+
+# Tiles that were converted with other settings look different, and this number tells them apart
+func building_settings() -> int:
+	return int(literal_buildings)+2*int(pitched_houses)
 
 func finished_file(x: int, y: int) -> String:
 	return "user://tiles3d/twm/tile_%d_%d_%d.%s.gz" % [ ZOOM, x, y, finished_format() ]
@@ -272,7 +278,7 @@ func has_twm(x: int, y: int) -> bool:
 # Tiles become outdated when a neighbor arrives whose bridges reach into them
 func is_twm_current(twm_file: String, x: int, y: int) -> bool:
 	var file = FileAccess.open(twm_file, FileAccess.READ)
-	if file == null or file.get_16() != TWM_ID or file.get_8() != TWM_VERSION or file.get_8() != int(literal_buildings):
+	if file == null or file.get_16() != TWM_ID or file.get_8() != TWM_VERSION or file.get_8() != building_settings():
 		return false
 	var known = file.get_8()
 	var new = existing_neighbors(x, y) & ~known
@@ -565,9 +571,9 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var out = FileAccess.open(out_file,FileAccess.WRITE)
 	out.store_16(TWM_ID)
 	out.store_8(TWM_VERSION)
-	out.store_8(int(literal_buildings))
+	out.store_8(building_settings())
 	out.store_8(neighbors)
-	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, part_color)
+	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color)
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale)
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)

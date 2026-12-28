@@ -18,3 +18,4 @@ http="*res://addons/openstreetmap/global/http.gd"
 [openstreetmap]
 
 literal_buildings=true
+pitched_houses=true

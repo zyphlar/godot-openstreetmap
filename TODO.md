@@ -1,11 +1,5 @@
 # TODO
 
-## Gray pitched roofs for houses
-Assume that houses without a mapped roof have a gray pitched roof. Put this behind a project setting that is on by default, next to `openstreetmap/literal_buildings`.
-
-- Mapped roof shapes and colors still win.
-- The setting changes the finished tiles of the map server. Add it to `finished_format()` and raise `TWM_VERSION`.
-
 ## Advance signs ahead of highway exits
 Exits and splits only have a sign about 30 meters ahead (`DISTANCE` in `guide_signs.gd`), which leaves no room to change lanes. Add advance signs like those in the MUTCD, chapter 2E. The section numbers and distances below come from the Texas edition of 2025, which follows the federal 11th edition.
 

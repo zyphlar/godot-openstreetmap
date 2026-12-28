@@ -74,6 +74,7 @@ jump={
 [openstreetmap]
 
 literal_buildings=true
+pitched_houses=true
 traffic=true
 traffic.web=false
 
