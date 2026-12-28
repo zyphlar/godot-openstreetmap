@@ -13,7 +13,6 @@ const SPACE_WIDTH = 2.7
 const SPACE_DEPTHS = [ 5.2, 4.4 ]
 const ACCESS_WIDTH = 1.5
 const SIGN_SPACE = 0.4
-const MAX_DISABLED = 20
 # Strokes of a wheelchair from the top left corner, with one as its full width and height
 const SYMBOL = [
 	[ 0.36, 0.03, 0.36, 0.11 ], [ 0.38, 0.2, 0.42, 0.55, 0.72, 0.55, 0.85, 0.88, 0.97, 0.84 ], [ 0.4, 0.35, 0.67, 0.35 ],
@@ -23,7 +22,7 @@ const BARE_SERVICES = [ "driveway", "drive-through", "emergency_access", "alley"
 
 const OPEN_KINDS = [ "surface", "street_side", "lane", "layby", "on_kerb", "half_on_kerb" ]
 
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float) -> Dictionary:
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float) -> Dictionary:
 	var result = { lots = [ ], spaces = [ ], space_lines = PackedVector2Array(), access_aisles = [ ], parking_signs = [ ] }
 	var shapes = [ ]
 	var mapped = [ ]
@@ -45,25 +44,63 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 			var points = _ring(way.refs, nodes, scale)
 			if points.size() < 3:
 				continue
-			var space = { points = points, disabled = way.tags.get("parking_space", "") == "disabled" or way.tags.get("wheelchair", "") == "designated" }
+			var space = { points = points, disabled = _is_disabled(way.tags) }
+			if space.disabled and points.size() != 4:
+				# The symbol, the sign and the striped aisle need a plain rectangle
+				space.points = _rectangle(points)
 			mapped.append(space)
 			if rect.has_point(_center(points)):
 				result.spaces.append(space)
+	# Some disabled spaces are only a point, and these get a rectangle that fits in
+	var single_points = [ ]
+	for id in node_tags:
+		if node_tags[id].get("amenity", "") == "parking_space" and _is_disabled(node_tags[id]) and _is_outside(node_tags[id]):
+			single_points.append(nodes[id])
 	for shape in shapes:
 		# Mappers often add only the disabled spaces, and the rest of the lot still needs some
 		var inside = mapped.filter(func(space): return Geometry2D.is_point_in_polygon(_center(space.points), shape.polygon))
+		var points_inside = single_points.filter(func(point): return Geometry2D.is_point_in_polygon(point, shape.polygon))
+		single_points = single_points.filter(func(point): return !(point in points_inside))
 		var taken = inside.map(func(space): return space.points)
+		var has_assumed = inside.all(func(space): return space.disabled)
 		var around = null
-		if inside.any(func(space): return space.disabled and rect.has_point(_center(space.points))) or inside.all(func(space): return space.disabled):
+		if has_assumed or !points_inside.is_empty() or inside.any(func(space): return space.disabled and rect.has_point(_center(space.points))):
 			around = _surroundings(shape, ways, nodes, scale)
-		if inside.all(func(space): return space.disabled):
-			var assumed = _add_assumed_spaces(result.space_lines, taken, shape, around, rect, scale)
-			if inside.is_empty():
-				_choose_disabled(result, assumed, shape, around, rect, scale)
+		var assumed = _add_assumed_spaces(result.space_lines, taken, shape, around, rect, scale) if has_assumed else [ ]
+		if shape.is_disabled:
+			points_inside.append_array(assumed.map(func(space): return _center(space.points)))
+		_add_points(result, points_inside, assumed, inside, taken, shape, around, rect, scale)
 		for space in inside:
 			if space.disabled and space.points.size() == 4 and rect.has_point(_center(space.points)):
 				_furnish(result, space, taken, shape, around, scale)
+	for point in single_points:
+		if rect.has_point(point):
+			var reach = 12.0*scale*Vector2.ONE
+			_add_points(result, [ point ], [ ], [ ], [ ], null, _surroundings({ bounds = Rect2(point-reach, 2.0*reach) }, ways, nodes, scale), rect, scale)
 	return result
+
+static func _is_disabled(tags: Dictionary) -> bool:
+	return tags.get("parking_space", "") == "disabled" or "designated" in [ tags.get("wheelchair", ""), tags.get("disabled", ""), tags.get("access:disabled", "") ] or !(tags.get("capacity:disabled", "no") in [ "no", "0" ])
+
+# Returns the smallest rectangle around a space with extra corners, and leaves everything alone that isn't nearly one
+static func _rectangle(points: PackedVector2Array) -> PackedVector2Array:
+	var best = points
+	var smallest = 1.35*abs(_area(points))
+	for i in range(points.size()):
+		var along = (points[i]-points[i-1]).normalized()
+		var box = Rect2(Vector2(points[0].dot(along), points[0].dot(along.orthogonal())), Vector2.ZERO)
+		for p in points:
+			box = box.expand(Vector2(p.dot(along), p.dot(along.orthogonal())))
+		if box.get_area() < smallest:
+			smallest = box.get_area()
+			best = PackedVector2Array([ box.position, box.position+Vector2(box.size.x, 0), box.end, box.position+Vector2(0, box.size.y) ].map(func(p): return p.x*along+p.y*along.orthogonal()))
+	return best
+
+static func _area(points: PackedVector2Array) -> float:
+	var sum = 0.0
+	for i in range(points.size()):
+		sum += 0.5*points[i-1].cross(points[i])
+	return sum
 
 static func _is_outside(tags) -> bool:
 	return tags.get("location", "") != "underground" and tags.get("indoor", "no") == "no" and int(tags.get("layer", "0")) >= 0
@@ -97,7 +134,7 @@ static func _add_lot(lots, shapes, refs, hole_refs, tags, nodes, rect, scale):
 	var bounds = Rect2(polygon[0], Vector2.ZERO)
 	for p in polygon:
 		bounds = bounds.expand(p)
-	shapes.append({ polygon = polygon, holes = holes, bounds = bounds, known = known, first = first, disabled = _disabled_count(tags) })
+	shapes.append({ polygon = polygon, holes = holes, bounds = bounds, known = known, first = first, is_disabled = tags.get("parking_space", "") == "disabled" or tags.get("disabled", "") == "designated" })
 	var from = RoadNetwork._tile_of(bounds.position, size)
 	var to = RoadNetwork._tile_of(bounds.end, size)
 	var pieces = [ ]
@@ -112,10 +149,6 @@ static func _add_lot(lots, shapes, refs, hole_refs, tags, nodes, rect, scale):
 				pieces.append_array(Geometry.polygon_pieces(part, holes))
 	if !pieces.is_empty():
 		lots.append({ pieces = pieces, surface = RoadNetwork.surface_of(tags, "") })
-
-static func _disabled_count(tags) -> int:
-	var value = tags.get("capacity:disabled", "")
-	return clampi(int(value), 0, MAX_DISABLED) if value.is_valid_int() else int(value == "yes")
 
 # Turns the corners of a space so that the first two are where cars drive in, and finds that side with the closest road
 static func _from_front(points, obstacles) -> PackedVector2Array:
@@ -155,48 +188,59 @@ static func _add_sign(result, p, taken, around, scale):
 		return
 	result.parking_signs.append({ kind = "disabled_parking", position = position, direction = back, height = 0.0 })
 
-# Every tile chooses the same spaces of a lot, which are those closest to a building, and pairs share the aisle between them
-static func _choose_disabled(result, assumed, lot, around, rect, scale):
-	if lot.disabled == 0 or assumed.is_empty():
-		return
-	for space in assumed:
-		var center = _center(space.points)
-		space.distance = around.buildings.map(func(polygon): return _distance_to(center, polygon)).reduce(func(a, b): return min(a, b), INF)
-	assumed.sort_custom(func(a, b): return a.distance < b.distance)
-	var find = func(space, step): return assumed.filter(func(other): return other.row == space.row and other.index == space.index+step and !other.has("use"))
-	var left = lot.disabled
-	for space in assumed:
-		if left == 0:
-			break
-		if space.has("use"):
+# Turns points into disabled spaces. Each takes the assumed space below it, or else the shape of a mapped one nearby, or stands across the closest road
+static func _add_points(result, points, assumed, mapped, taken, lot, around, rect, scale):
+	var chosen = [ ]
+	var placed = [ ]
+	for point in points:
+		var below = _closest(assumed.filter(func(space): return !(space in chosen)), point, 4.0*scale)
+		if below != null:
+			chosen.append(below)
+			if rect.has_point(point):
+				result.spaces.append({ points = below.points, disabled = true })
+				_add_sign(result, below.points, assumed.map(func(space): return space.points), around, scale)
 			continue
-		space.use = "disabled"
-		left -= 1
-		for step in [ 1, -1 ]:
-			var aisle = find.call(space, step)
-			if aisle.is_empty():
-				continue
-			aisle[0].use = "aisle"
-			var partner = find.call(space, 2*step)
-			if left > 0 and !partner.is_empty():
-				partner[0].use = "disabled"
-				left -= 1
-			break
-	var chosen = assumed.filter(func(space): return space.has("use"))
-	var taken = assumed.map(func(space): return space.points)
-	for i in range(result.space_lines.size()-2, -1, -2):
+		if !rect.has_point(point):
+			continue
+		var outline = _space_at(point, around.obstacles, scale)
+		var neighbor = _closest((mapped+assumed+placed).filter(func(space): return space.points.size() == 4), point, 15.0*scale)
+		if neighbor != null:
+			var step = point-_center(neighbor.points)
+			outline = PackedVector2Array(Array(neighbor.points).map(func(p): return p+step))
+		var space = { points = outline, disabled = true }
+		result.spaces.append(space)
+		placed.append(space)
+		if lot != null:
+			taken.append(space.points)
+			_furnish(result, space, taken, lot, around, scale)
+	# The disabled spaces have lines of their own
+	for i in range(result.space_lines.size()-2, -1, -2) if !chosen.is_empty() else [ ]:
 		var middle = 0.5*(result.space_lines[i]+result.space_lines[i+1])
 		if chosen.any(func(space): return _distance_to(middle, space.points) < 0.3*scale):
 			result.space_lines.remove_at(i+1)
 			result.space_lines.remove_at(i)
-	for space in chosen:
-		if !_is_own(_center(space.points), lot, rect):
-			continue
-		if space.use == "aisle":
-			result.access_aisles.append(space.points)
-		else:
-			result.spaces.append({ points = space.points, disabled = true })
-			_add_sign(result, space.points, taken, around, scale)
+
+static func _closest(spaces: Array, point: Vector2, reach: float):
+	var best = null
+	for space in spaces:
+		var distance = _center(space.points).distance_to(point)
+		if distance < reach:
+			reach = distance
+			best = space
+	return best
+
+# Returns a usual space around a point that cars enter from the closest road
+static func _space_at(point: Vector2, obstacles: Array, scale: float) -> PackedVector2Array:
+	var away = Vector2.UP
+	var nearest = INF
+	for obstacle in obstacles:
+		var place = Geometry2D.get_closest_point_to_segment(point, obstacle.from, obstacle.to)
+		if place.distance_to(point) < nearest and place != point:
+			nearest = place.distance_to(point)
+			away = (point-place).normalized()
+	var side = 0.5*SPACE_WIDTH*scale*away.orthogonal()
+	var half = 0.5*SPACE_DEPTHS[0]*scale*away
+	return PackedVector2Array([ point-side-half, point+side-half, point+side+half, point-side+half ])
 
 static func _distance_to(point: Vector2, polygon) -> float:
 	var nearest = INF

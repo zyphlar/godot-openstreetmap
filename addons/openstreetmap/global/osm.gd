@@ -617,7 +617,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):
 				list.remove_at(i)
 	network.erase("tunnel_areas")
-	var parking = Parking.build(map.ways, map.relations, nodes, rect, scale)
+	var parking = Parking.build(map.ways, map.relations, nodes, map.node_tags, rect, scale)
 	network.signs.append_array(parking.parking_signs)
 	parking.erase("parking_signs")
 	network.merge(parking)
