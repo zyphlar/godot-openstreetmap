@@ -65,18 +65,23 @@ func clear():
 		body = null
 	for i in range(trees.size()):
 		trees[i] = [ ]
-		near[i].multimesh.instance_count = 0
-		far[i].multimesh.instance_count = 0
+		place_trees(near[i].multimesh, [ ])
+		place_trees(far[i].multimesh, [ ])
 
 # Hands over all places at once, because the first change of a single one waits for the graphics card
 static func place_trees(group: MultiMesh, places: Array):
-	group.instance_count = places.size()
+	# Groups only grow, because the engine still blends the places of a group after it lost them
+	if places.size() > group.instance_count:
+		group.instance_count = places.size()
+	group.visible_instance_count = places.size()
 	if places.is_empty():
 		return
 	var buffer = PackedFloat32Array()
 	for t in places:
 		buffer.append_array([ t.basis.x.x, t.basis.y.x, t.basis.z.x, t.origin.x, t.basis.x.y, t.basis.y.y, t.basis.z.y, t.origin.y, t.basis.x.z, t.basis.y.z, t.basis.z.z, t.origin.z ])
-	group.buffer = buffer
+	buffer.resize(12*group.instance_count)
+	# Trees change their order in the group, and would slide between the places of others for a frame
+	group.set_buffer_interpolated(buffer, buffer)
 
 func update_data(data):
 	clear()
