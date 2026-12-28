@@ -5,7 +5,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 - Load even faster. Tiles that a device converts itself still take 0.4 seconds each for their meshes on a fast computer, and `ready_meshes.gd` only helps with finished tiles.
 - Short residential streets on steep hills climb by up to 20 percent, and nothing limits that.
-- Ramps that leave a road at another height still overlap it with a step of up to 0.7 meters at a few places, such as along Barbur Boulevard in Portland.
+- Ramps that leave a road at another height still overlap it with a step of up to 0.2 meters at a few places, such as along Barbur Boulevard in Portland.
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 - Distant hills are a single color without woods, roads or buildings.
