@@ -9,6 +9,9 @@ var is_phone_layout = false
 @onready var map = get_node("../Map")
 @onready var driver = get_node("../Driver")
 
+const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
+# Phones draw the scene with at most this many pixels, and buttons and text stay sharp
+const PHONE_PIXELS = 1000000.0
 const ELEVATION_CREDITS = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
 
 func _ready():
@@ -20,6 +23,13 @@ func _ready():
 		show_far_ground.call_deferred()
 		driver.changed.connect(show_far_ground)
 	hide_sky_edge.call_deferred()
+	if OS.has_feature("mobile") or Browser.is_on_phone():
+		limit_pixels()
+		get_viewport().size_changed.connect(limit_pixels)
+
+func limit_pixels():
+	var screen = Vector2(get_window().size)
+	get_viewport().scaling_3d_scale = clamp(sqrt(PHONE_PIXELS/max(screen.x*screen.y, 1.0)), 0.4, 1.0)
 
 # Cameras in the demos only see the closest tiles otherwise
 func show_far_ground():
