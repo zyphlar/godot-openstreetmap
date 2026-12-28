@@ -230,6 +230,14 @@ class MapServerTest(unittest.TestCase):
         self.assertEqual({node[0]: node[3:] for node in highways["nodes"]}, {"6": [], "7": ['26"A'], "8": [], "9": []})
         self.assertIsNone(ElementTree.fromstring(gzip.decompress(self.tile(X, Y + 1)[1])).find("highways"))
 
+    def test_tiles_know_which_side_of_the_coast_they_are_on(self):
+        # The coast runs south, and the sea lies on its right side in the west
+        nodes = f'<node id="6" {place(X + 1.5, Y - 3)}/><node id="7" {place(X + 1.5, Y + 3)}/>'
+        ways = '<way id="30"><nd ref="6"/><nd ref="7"/><tag k="natural" v="coastline"/></way>'
+        self.start()
+        self.geofabrik.body = make_extract(make_map(nodes, ways))
+        self.assertEqual([ElementTree.fromstring(gzip.decompress(self.tile(x)[1])).find("sea") is not None for x in range(X - 2, X + 4)], [True, True, True, True, False, False])
+
     def test_tiles_know_the_bridge_towers_nearby(self):
         nodes = "".join(f'<node id="{id}" {place(X + x, Y + y)}/>' for id, x, y in [(6, 3.4, 0.4), (7, 3.6, 0.4), (8, 3.5, 0.7), (9, 9.5, 0.5), (13, 9.6, 0.5)])
         nodes += f'<node id="14" {place(X + 0.5, Y + 0.6)}><tag k="bridge:support" v="pylon"/></node><node id="15" {place(X + 0.5, Y + 0.7)}><tag k="bridge:support" v="pier"/></node>'

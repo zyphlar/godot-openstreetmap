@@ -73,8 +73,8 @@ static func creek_strips(ways: Dictionary, nodes: Dictionary, area: Rect2, scale
 static func incomplete_relations(relations: Array, ways: Dictionary) -> Array:
 	return relations.filter(func(relation): return kind_of(relation.tags) != "" and relation.members.any(func(member): return !ways.has(member.id))).map(func(relation): return relation.id)
 
-# Pass the outer and inner rings of downloaded relations by their id as rings
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, rings: Dictionary, scale: float) -> Dictionary:
+# Pass the outer and inner rings of downloaded relations by their id as rings, and is_sea as in sea_areas
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, rings: Dictionary, scale: float, is_sea: bool) -> Dictionary:
 	var result = { grass = [ ], wild_grass = [ ], water = [ ] }
 	for relation in relations:
 		var kind = kind_of(relation.tags)
@@ -95,8 +95,144 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 			var kind = kind_of(way.tags)
 			if kind != "":
 				_add(result[kind], [ _points(way.refs, nodes) ], [ ], rect)
+	var sea = sea_areas(ways, nodes, rect, is_sea)
+	_add(result.water, sea.water, sea.islands, rect)
 	_add(result.water, creek_strips(ways, nodes, rect, scale), [ ], rect)
 	return result
+
+# Closes the coastline around the sea in a tile, which always lies on its right side. Pass whether the northwestern corner is in the sea for tiles that no coastline crosses
+static func sea_areas(ways: Dictionary, nodes: Dictionary, rect: Rect2, is_sea: bool) -> Dictionary:
+	var result = { water = [ ], islands = [ ] }
+	var pieces = [ ]
+	for line in _join_coast(ways):
+		var points = PackedVector2Array(line.map(func(ref): return nodes[ref]))
+		var parts = _cut_line(points, rect)
+		if line[0] == line[-1] and parts.size() == 1 and parts[0].size() == points.size():
+			points.resize(points.size()-1)
+			# The y axis points down here, and islands lie on the left of their coast
+			result["water" if _signed_area(points) > 0 else "islands"].append(points)
+			continue
+		if line[0] == line[-1] and parts.size() > 1 and parts[0][0] == parts[-1][-1]:
+			parts[0] = parts.pop_back()+parts[0].slice(1)
+		pieces.append_array(parts)
+	# Coastlines only end inside of a tile when a part of the map is missing
+	pieces = pieces.filter(func(piece): return _border_place(piece[0], rect) >= 0 and _border_place(piece[-1], rect) >= 0)
+	if pieces.is_empty():
+		if is_sea:
+			result.water.append(_square(rect))
+		return result
+	var length = 2*(rect.size.x+rect.size.y)
+	var corners = _square(rect)
+	while !pieces.is_empty():
+		var ring = pieces.pop_back()
+		var start = _border_place(ring[0], rect)
+		while true:
+			# Follows the border clockwise to the closest piece that comes in
+			var place = _border_place(ring[-1], rect)
+			var next = -1
+			var gap = fposmod(start-place, length)
+			for i in range(pieces.size()):
+				var distance = fposmod(_border_place(pieces[i][0], rect)-place, length)
+				if distance < gap:
+					gap = distance
+					next = i
+			var passed = range(4).map(func(i): return [ fposmod(_border_place(corners[i], rect)-place, length), corners[i] ]).filter(func(corner): return corner[0] < gap)
+			passed.sort_custom(func(a, b): return a[0] < b[0])
+			for corner in passed:
+				ring.append(corner[1])
+			if next == -1:
+				break
+			ring.append_array(pieces.pop_at(next))
+		if ring.size() > 2:
+			result.water.append(ring)
+	return result
+
+# Joins ways that follow each other, and coastlines never change their direction
+static func _join_coast(ways) -> Array:
+	var starts = { }
+	for way in ways.values():
+		if way.tags.get("natural", "") == "coastline" and way.refs.size() > 1:
+			starts[way.refs[0]] = way.refs
+	var lines = [ ]
+	var ends = { }
+	for refs in starts.values():
+		ends[refs[-1]] = true
+	# Those without a way before them come first, and only rings are left after them
+	for first in starts.keys().filter(func(ref): return !ends.has(ref))+starts.keys():
+		if !starts.has(first):
+			continue
+		var line = starts[first].duplicate()
+		starts.erase(first)
+		while starts.has(line[-1]):
+			var next = line[-1]
+			line.append_array(starts[next].slice(1))
+			starts.erase(next)
+		lines.append(line)
+	return lines
+
+# Returns the parts of a line that lie inside of a rectangle
+static func _cut_line(points: PackedVector2Array, rect: Rect2) -> Array:
+	var parts = [ ]
+	var part = PackedVector2Array()
+	for i in range(points.size()-1):
+		var a = points[i]
+		var b = points[i+1]
+		var from = 0.0
+		var to = 1.0
+		for axis in range(2):
+			var step = b[axis]-a[axis]
+			var low = rect.position[axis]-a[axis]
+			var high = rect.end[axis]-a[axis]
+			if step == 0:
+				if low > 0 or high < 0:
+					to = -1.0
+			else:
+				from = max(from, min(low/step, high/step))
+				to = min(to, max(low/step, high/step))
+		if from >= to:
+			continue
+		if from > 0 or part.is_empty():
+			if part.size() > 1:
+				parts.append(part)
+			part = PackedVector2Array([ _to_border(a.lerp(b, from), rect) if from > 0 else a ])
+		part.append(_to_border(a.lerp(b, to), rect) if to < 1 else b)
+		if to < 1:
+			parts.append(part)
+			part = PackedVector2Array()
+	if part.size() > 1:
+		parts.append(part)
+	return parts
+
+# Moves a point onto the closest side of a rectangle
+static func _to_border(point: Vector2, rect: Rect2) -> Vector2:
+	var gaps = [ abs(point.x-rect.position.x), abs(point.x-rect.end.x), abs(point.y-rect.position.y), abs(point.y-rect.end.y) ]
+	match gaps.find(gaps.min()):
+		0: point.x = rect.position.x
+		1: point.x = rect.end.x
+		2: point.y = rect.position.y
+		3: point.y = rect.end.y
+	return point.clamp(rect.position, rect.end)
+
+# Returns the clockwise distance along the border from the northwestern corner, or -1 for points inside
+static func _border_place(point: Vector2, rect: Rect2) -> float:
+	if point.y == rect.position.y:
+		return point.x-rect.position.x
+	if point.x == rect.end.x:
+		return rect.size.x+point.y-rect.position.y
+	if point.y == rect.end.y:
+		return rect.size.x+rect.size.y+rect.end.x-point.x
+	if point.x == rect.position.x:
+		return 2*rect.size.x+rect.size.y+rect.end.y-point.y
+	return -1.0
+
+static func _signed_area(points) -> float:
+	var area = 0.0
+	for i in range(points.size()):
+		area += points[i-1].cross(points[i])
+	return 0.5*area
+
+static func _square(rect: Rect2) -> PackedVector2Array:
+	return PackedVector2Array([ rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y) ])
 
 static func _points(refs, nodes) -> PackedVector2Array:
 	var points = PackedVector2Array()
@@ -111,7 +247,7 @@ static func _bounds(points) -> Rect2:
 	return bounds
 
 static func _add(list, outer: Array, inner: Array, rect: Rect2):
-	var square = PackedVector2Array([ rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y) ])
+	var square = _square(rect)
 	var holes = [ ]
 	for ring in inner:
 		if ring.size() > 2 and _bounds(ring).intersects(rect):

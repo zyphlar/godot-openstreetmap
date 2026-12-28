@@ -356,7 +356,7 @@ func read_map(in_file: String, x: int, y: int) -> Dictionary:
 	return entry.map
 
 func parse_map(in_file: String, x: int, y: int) -> Dictionary:
-	var map = { file = in_file, x = x, y = y, nodes = { }, node_tags = { }, ways = { }, relations = [ ], highways = "", towers = "" }
+	var map = { file = in_file, x = x, y = y, nodes = { }, node_tags = { }, ways = { }, relations = [ ], highways = "", towers = "", is_sea = false }
 	var parser = open_map(in_file)
 	var id = ""
 	var tags = { }
@@ -370,6 +370,8 @@ func parse_map(in_file: String, x: int, y: int) -> Dictionary:
 				map.highways = parser.get_named_attribute_value("data")
 			"towers":
 				map.towers = parser.get_named_attribute_value("data")
+			"sea":
+				map.is_sea = true
 			"node":
 				id = parser.get_named_attribute_value("id")
 				map.nodes[id] = pos_in_tile(float(parser.get_named_attribute_value("lon")), float(parser.get_named_attribute_value("lat")), x, y)
@@ -581,7 +583,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	out.store_8(building_settings())
 	out.store_8(neighbors)
 	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color)
-	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale)
+	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale, map.is_sea)
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var railways = bridge_map.ways.values().filter(func(way): return way.tags.get("railway", "") in Railways.DRAWN)
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)

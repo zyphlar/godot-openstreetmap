@@ -250,6 +250,8 @@ class Map {
     std::vector<Highway> highways;
     // Towers of bridges, each with its place in tiles and as JSON
     std::vector<std::pair<Point, std::string>> towers;
+    // The sea lies on the right of these lines
+    std::vector<std::pair<Point, Point>> coast;
 
     template <typename Function>
     void read(osmium::osm_entity_bits::type type, Function&& function) const {
@@ -367,7 +369,41 @@ class Map {
         }
     }
 
-    // Tells what a tile can't find out from its own ways
+    void add_coast(const osmium::Way& way) {
+        const osmium::Location* last = nullptr;
+        for (const auto& ref : way.nodes()) {
+            const auto* location = find_location(ref.ref());
+            if (last && location) {
+                coast.emplace_back(position(*last), position(*location));
+            }
+            last = location;
+        }
+    }
+
+    // Looks in four directions for the closest coastline, and places far away from any are land
+    bool is_sea(const Point& point) const {
+        double closest = HUGE_VAL;
+        bool result = false;
+        const auto look = [&](double distance, bool is_wet) {
+            if (std::abs(distance) < closest) {
+                closest = std::abs(distance);
+                result = is_wet;
+            }
+        };
+        for (const auto& [a, b] : coast) {
+            if ((a.y > point.y) != (b.y > point.y)) {
+                const double distance = a.x + (point.y - a.y) / (b.y - a.y) * (b.x - a.x) - point.x;
+                look(distance, (b.y > a.y) == (distance > 0));
+            }
+            if ((a.x > point.x) != (b.x > point.x)) {
+                const double distance = a.y + (point.x - a.x) / (b.x - a.x) * (b.y - a.y) - point.y;
+                look(distance, (b.x < a.x) == (distance > 0));
+            }
+        }
+        return result;
+    }
+
+    // Tells what a tile can't find out from its own ways, which are the towers around it and whether its northwestern corner is in the sea
     std::string describe_surroundings(const Tile& tile) const {
         std::string list;
         for (const auto& [point, text] : towers) {
@@ -381,7 +417,7 @@ class Map {
             add_text(out, ("[" + list + "]").c_str());
             out += "\"/>";
         }
-        return out;
+        return out + (is_sea({static_cast<double>(tile.first), static_cast<double>(tile.second)}) ? "<sea/>" : "");
     }
 
     // -- output
@@ -602,6 +638,9 @@ public:
             }
             if (is_bridge_tower(object)) {
                 add_tower(static_cast<const osmium::Way&>(object), wanted);
+            }
+            if (object.tags().has_tag("natural", "coastline")) {
+                add_coast(static_cast<const osmium::Way&>(object));
             }
             if (!touched.empty() && ways.add(object)) {
                 for (const auto& tile : touched) {

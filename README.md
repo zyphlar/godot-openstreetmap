@@ -130,8 +130,10 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 ## Grass and water
 `areas.gd` collects mapped parks, gardens, lawns, woods, cemeteries, school grounds and residential land as grass, plus rivers, lakes and pools as water. Meadows, heath and woods get tall grass in the vehicle demo, and everything else is a mowed lawn. Change its `GREEN` and `WILD` lists to pick other kinds of land. Creeks, canals and ditches that are only mapped as a line get their mapped `width` or a usual one from `CREEKS`, and stay hidden where they run through a tunnel or culvert. A river's outline often continues for miles outside a tile, so the complete outline is downloaded once and shared by every tile along it.
 
+The sea is what lies on the right side of `natural=coastline`. `sea_areas()` closes the coastline along the borders of a tile, and the map server marks tiles that no coastline crosses with `<sea/>` when they are in the sea.
+
 ## Known limits
-- Seas aren't drawn, and neither is a tile in the middle of a lake that no shoreline passes through.
+- A tile in the middle of a lake that no shoreline passes through isn't drawn as water.
 - The ground is flat, and railways aren't drawn. Tunnels for paths and service roads aren't either, nor are road tunnels longer than about 400 meters. Where three or more street levels lie on top of each other, such as around Wacker Drive in Chicago, some walls still stand across a lane.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and get a single level.
