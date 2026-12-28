@@ -1106,7 +1106,7 @@ static func _add_guide_signs(network, ends, node_tags, nodes, rect, pieces, rais
 	signs = Guides.thin_out(signs, scale)
 	if !highways.is_empty():
 		for sign_ahead in AdvanceSigns.build(highways, pieces, rect, scale, is_free, is_open):
-			if !signs.any(func(other): return other.direction.dot(sign_ahead.direction) > 0.7 and other.position.distance_to(sign_ahead.position) < Guides.MIN_SPACE*2.0*scale and abs(other.height-sign_ahead.height) < 3.0*scale):
+			if !signs.any(func(other): return other.direction.dot(sign_ahead.direction) > 0.7 and other.position.distance_to(sign_ahead.position) < Guides.MIN_SPACE*2.0*scale and abs(sign_ahead.direction.cross(other.position-sign_ahead.position)) < Guides.SAME_ROAD*scale and abs(other.height-sign_ahead.height) < 3.0*scale):
 				signs.append(sign_ahead)
 	network.signs.append_array(signs)
 	for ref in ends:

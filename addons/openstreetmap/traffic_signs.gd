@@ -368,7 +368,7 @@ func add_guide_sign(text: Letters, dark_text: Letters, guide, is_american: bool)
 		var is_only = is_american and panel.get("is_only", false)
 		var last_row = 1.5 if !panel.arrows.is_empty() else 1.2 if is_only else 0.0
 		if is_only:
-			width = max(width, 6.2)
+			width = max(width, 6.2 if panel.arrows.size() < 2 else 6.8 if panel.arrows.size() == 2 else 8.0)
 		panels.append({ rows = rows, size = Vector2(width+0.7, (rows.size()+last_row)*ROW_HEIGHT+0.3), center = panel.center, exit = panel.exit, arrows = panel.arrows, is_only = is_only, side = panel.get("side", 0.0) })
 	# Wide panels push the next ones aside
 	var excess = 0.0
@@ -422,9 +422,15 @@ func add_exit_only(dark_text: Letters, panel):
 	if panel.arrows.is_empty():
 		add_guide_text(dark_text, Text.get_text("EXIT ONLY"), center)
 		return
+	var count = panel.arrows.size()
+	# A single arrow stands between the words, and two of them stand on both sides
+	for i in range(count):
+		add_arrow(center+Vector3(0.0 if count == 1 else (float(i)/(count-1)-0.5)*(panel.size.x-1.2), 0, 0.09), panel.arrows[i], SIGN_BLACK)
+	if count%2 == 0:
+		add_guide_text(dark_text, Text.get_text("EXIT ONLY"), center)
+		return
 	for side in [ -1, 1 ]:
-		add_guide_text(dark_text, Text.get_text("EXIT" if side < 0 else "ONLY"), center+Vector3(side*0.27*panel.size.x, 0, 0))
-	add_arrow(center+Vector3(0, 0, 0.09), panel.arrows[0], SIGN_BLACK)
+		add_guide_text(dark_text, Text.get_text("EXIT" if side < 0 else "ONLY"), center+Vector3(side*(0.27*panel.size.x if count == 1 else 1.9), 0, 0))
 
 # The arms point up here, and trains.gd draws moving ones when there's traffic
 func add_railway_sign(railway_sign, is_american: bool):
