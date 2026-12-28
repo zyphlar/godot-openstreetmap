@@ -36,6 +36,10 @@ constexpr const char* HIGHWAYS[] = {"motorway", "motorway_link", "trunk", "trunk
 // The tags that signs need
 constexpr const char* HIGHWAY_TAGS[] = {"highway", "oneway", "junction:ref", "maxspeed", "turn:lanes", "destination", "destination:ref", "destination:ref:to", "destination:street", "destination:lanes", "destination:ref:lanes", "destination:ref:to:lanes", "destination:street:lanes"};
 
+// Bridges need to know their towers from this many tiles away, and what the game reads of them
+constexpr int TOWER_REACH = HIGHWAY_REACH;
+constexpr const char* TOWER_TAGS[] = {"height", "building", "building:part", "building:colour", "colour"};
+
 struct TooMuch {};
 
 // A sorted list of ids, which takes additions first and lookups after sort()
@@ -72,6 +76,12 @@ bool is_area(const osmium::Relation& relation) {
 bool is_highway(const osmium::OSMObject& way) {
     const char* value = way.tags().get_value_by_key("highway", "");
     return std::any_of(std::begin(HIGHWAYS), std::end(HIGHWAYS), [&](const char* highway) { return !std::strcmp(value, highway); });
+}
+
+// Finds the towers that carry the cables of a bridge
+bool is_bridge_tower(const osmium::OSMObject& object) {
+    const std::string support = object.tags().get_value_by_key("bridge:support", ""), type = object.tags().get_value_by_key("tower:type", "");
+    return support == "pylon" || support == "tower" || (object.tags().has_tag("man_made", "tower") && (!support.empty() || type == "bridge" || type == "suspension"));
 }
 
 // -- regions ------------------------------------------------------------------
@@ -238,6 +248,8 @@ class Map {
         double left, top, right, bottom;
     };
     std::vector<Highway> highways;
+    // Towers of bridges, each with its place in tiles and as JSON
+    std::vector<std::pair<Point, std::string>> towers;
 
     template <typename Function>
     void read(osmium::osm_entity_bits::type type, Function&& function) const {
@@ -264,6 +276,9 @@ class Map {
             locations.emplace_back(node.id(), node.location());
             if (!node.tags().empty()) {
                 const Point point = position(node.location());
+                if (is_bridge_tower(node)) {
+                    add_tower(node, node.location(), wanted);
+                }
                 const int margin = std::strcmp(node.tags().get_value_by_key("highway", ""), "motorway_junction") ? 1 : HIGHWAY_REACH;
                 if (point.x > wanted.x - margin && point.y > wanted.y - margin && point.x < wanted.x + wanted.width + margin && point.y < wanted.y + wanted.height + margin) {
                     tagged_nodes.add(node);
@@ -325,7 +340,67 @@ class Map {
         }
     }
 
+    void add_tower(const osmium::OSMObject& object, const osmium::Location& location, const Tiles& wanted) {
+        const Point point = position(location);
+        if (point.x < wanted.x - TOWER_REACH || point.y < wanted.y - TOWER_REACH || point.x > wanted.x + wanted.width + TOWER_REACH || point.y > wanted.y + wanted.height + TOWER_REACH) {
+            return;
+        }
+        char text[80];
+        std::snprintf(text, sizeof text, "[%.7f,%.7f,", location.lat(), location.lon());
+        std::string out = text;
+        add_json_tags(out, object, TOWER_TAGS);
+        towers.emplace_back(point, out + "]");
+    }
+
+    void add_tower(const osmium::Way& way, const Tiles& wanted) {
+        double lon = 0, lat = 0;
+        int count = 0;
+        for (size_t i = way.is_closed() ? 1 : 0; i < way.nodes().size(); i++) {
+            if (const auto* location = find_location(way.nodes()[i].ref())) {
+                lon += location->lon();
+                lat += location->lat();
+                count++;
+            }
+        }
+        if (count > 0) {
+            add_tower(way, osmium::Location{lon / count, lat / count}, wanted);
+        }
+    }
+
+    // Tells what a tile can't find out from its own ways
+    std::string describe_surroundings(const Tile& tile) const {
+        std::string list;
+        for (const auto& [point, text] : towers) {
+            if (point.x > tile.first - TOWER_REACH && point.y > tile.second - TOWER_REACH && point.x < tile.first + 1 + TOWER_REACH && point.y < tile.second + 1 + TOWER_REACH) {
+                list += (list.empty() ? "" : ",") + text;
+            }
+        }
+        std::string out;
+        if (!list.empty()) {
+            out += "<towers data=\"";
+            add_text(out, ("[" + list + "]").c_str());
+            out += "\"/>";
+        }
+        return out;
+    }
+
     // -- output
+
+    template <size_t size>
+    static void add_json_tags(std::string& out, const osmium::OSMObject& object, const char* const (&keys)[size]) {
+        out += '{';
+        bool is_first = true;
+        for (const char* key : keys) {
+            if (const char* value = object.tags().get_value_by_key(key)) {
+                out += is_first ? "" : ",";
+                is_first = false;
+                add_json(out, key);
+                out += ':';
+                add_json(out, value);
+            }
+        }
+        out += '}';
+    }
 
     static void add_json(std::string& out, const char* text) {
         out += '"';
@@ -372,18 +447,9 @@ class Map {
                     nodes += ']';
                 }
             }
-            list += "],{";
-            is_first = true;
-            for (const char* key : HIGHWAY_TAGS) {
-                if (const char* value = way.tags().get_value_by_key(key)) {
-                    list += is_first ? "" : ",";
-                    is_first = false;
-                    add_json(list, key);
-                    list += ':';
-                    add_json(list, value);
-                }
-            }
-            list += "}]";
+            list += "],";
+            add_json_tags(list, way, HIGHWAY_TAGS);
+            list += "]";
         }
         std::string out = "<highways data=\"";
         add_text(out, ("{\"nodes\":[" + nodes + "],\"ways\":[" + list + "]}").c_str());
@@ -534,6 +600,9 @@ public:
             if (is_highway(object)) {
                 add_highway(static_cast<const osmium::Way&>(object), wanted);
             }
+            if (is_bridge_tower(object)) {
+                add_tower(static_cast<const osmium::Way&>(object), wanted);
+            }
             if (!touched.empty() && ways.add(object)) {
                 for (const auto& tile : touched) {
                     tiles[tile].ways.add(object.id());
@@ -569,7 +638,7 @@ public:
         for (auto& [tile, content] : tiles) {
             const auto& own = content.ways.list();
             const bool has_highway = std::any_of(own.begin(), own.end(), [&](int64_t id) { return is_highway(*ways.find<osmium::Way>(id)); });
-            write_elements(folder + "/" + std::to_string(tile.first) + "_" + std::to_string(tile.second) + ".osm.gz", content.nodes, content.ways, content.relations, has_highway ? describe_highways(tile) : "");
+            write_elements(folder + "/" + std::to_string(tile.first) + "_" + std::to_string(tile.second) + ".osm.gz", content.nodes, content.ways, content.relations, (has_highway ? describe_highways(tile) : "") + describe_surroundings(tile));
         }
         write_areas(folder, areas);
     }

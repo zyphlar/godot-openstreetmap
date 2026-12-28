@@ -5,6 +5,7 @@ extends RefCounted
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Network = preload("res://addons/openstreetmap/road_network.gd")
+const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
 
 # Other values look like a plain beam bridge
 const TYPES = {
@@ -32,10 +33,23 @@ const MAX_DEPTH = 6.0
 # Shorter arches stay below the deck
 const MIN_HIGH_ARCH = 120.0
 const MAX_TOWER = 150.0
+const LOWEST_TOWER = 5.0
+# Mapped towers belong to a bridge when they stand this close to its edge, and their legs are closer together than this
+const TOWER_DISTANCE = 12.0
+const TOWER_SIZE = 25.0
 const DECK = 0.8
 
-# Returns the bridges around a tile, each with its chains of ways and the one that leads
-static func plan(ways: Dictionary, nodes: Dictionary, elevations: Dictionary, scale: float, drive_on_left: bool) -> Array:
+# Reads the towers that the map server lists around a tile, with positions in tile units
+static func parse_towers(text: String, to_position: Callable) -> Array:
+	var data = JSON.parse_string(text) if text != "" else null
+	if !data is Array:
+		return [ ]
+	return data.map(func(tower):
+		var tags = tower[2]
+		return { position = to_position.call(tower[1], tower[0]), height = Heights.parse_length(tags.get("height", "")), is_drawn = tags.get("building", "no") != "no" or tags.get("building:part", "no") != "no", color = tags.get("building:colour", tags.get("colour", "")) })
+
+# Returns the bridges around a tile, each with its chains of ways, the one that leads and its mapped towers
+static func plan(ways: Dictionary, nodes: Dictionary, elevations: Dictionary, scale: float, drive_on_left: bool, towers: Array = [ ]) -> Array:
 	var types = _types_of(ways, nodes)
 	if types.is_empty():
 		return [ ]
@@ -65,8 +79,33 @@ static func plan(ways: Dictionary, nodes: Dictionary, elevations: Dictionary, sc
 					taken[chain.id] = true
 					bridge.chains.append(chain)
 					is_growing = true
+		bridge.towers = _find_towers(bridge, towers, scale) if bridge.type in [ "suspension", "cable-stayed" ] else [ ]
 		bridges.append(bridge)
 	return bridges
+
+# Joins the legs and pieces of the mapped towers along a bridge
+static func _find_towers(bridge, towers: Array, scale: float) -> Array:
+	var length = bridge.leader.length
+	var legs = [ ]
+	for tower in towers:
+		var s = _place_near(bridge.leader, tower.position)
+		if s < 0.02*length or s > 0.98*length:
+			continue
+		var station = _station(bridge, s)
+		var offset = (tower.position-station.point).dot(station.normal)
+		if offset > station.outer_left-TOWER_DISTANCE*scale and offset < station.outer_right+TOWER_DISTANCE*scale:
+			legs.append(tower.merged({ s = s }))
+	legs.sort_custom(func(a, b): return a.s < b.s)
+	var result = [ ]
+	for leg in legs:
+		if result.is_empty() or leg.s-result[-1].first > TOWER_SIZE*scale:
+			result.append({ s = leg.s, first = leg.s, height = -1.0, is_drawn = false, color = "" })
+		var tower = result[-1]
+		tower.s = 0.5*(tower.first+leg.s)
+		tower.height = max(tower.height, leg.height)
+		tower.is_drawn = tower.is_drawn or leg.is_drawn
+		tower.color = leg.color if tower.color == "" else tower.color
+	return result
 
 # The outline of a bridge only names the type when none of its roads do
 static func _types_of(ways, nodes) -> Dictionary:
@@ -279,12 +318,13 @@ class Builder:
 	# Ranges along a bridge that need no other piers, as strips
 	var spans = [ ]
 	var color = ""
+	var cable_color = ""
 
 	func has(station) -> bool:
 		return rect.has_point(station.point)
 
 	func add(from: Vector3, to: Vector3, size: float, side: Vector2, kind = STEEL, is_solid = false):
-		beams.append({ from = from, to = to, size = size*scale, side = Vector3(side.x, 0, side.y), kind = kind, color = color if kind == STEEL else "", is_solid = is_solid })
+		beams.append({ from = from, to = to, size = size*scale, side = Vector3(side.x, 0, side.y), kind = kind, color = { STEEL: color, CABLE: cable_color }.get(kind, ""), is_solid = is_solid })
 
 	func keep_open(stations):
 		var outline = PackedVector2Array()
@@ -317,6 +357,8 @@ static func build(bridges: Array, rect: Rect2, scale: float, is_open: Callable, 
 		if !Network._box(bridge.leader.points).grow(60.0*scale).intersects(rect):
 			continue
 		builder.color = bridge.leader.color
+		# Suspension bridges paint their cables like their towers
+		builder.cable_color = bridge.towers[0].color if bridge.type == "suspension" and !bridge.towers.is_empty() else ""
 		match bridge.type:
 			"truss": _add_trusses(builder, bridge)
 			"arch": _add_arches(builder, bridge)
@@ -537,11 +579,20 @@ static func _add_low_arch(builder, bridge, from, to):
 		var down = slope.cross(across).normalized()
 		builder.panels.append({ points = [ _at(a, 0, heights[0], edge), _at(b, 0, heights[1], edge), _at(b, 1, heights[1], edge), _at(a, 1, heights[0], edge) ], normal = down if down.y < 0 else -down })
 
-# Returns the places of the towers and their height above the deck
-static func _towers(bridge, scale, share, steepness) -> Dictionary:
+# Returns the towers along a bridge with the height of their top. Mapped ones win, and those without a height get a usual one
+static func _place_towers(bridge, scale, usual: Array, steepness) -> Array:
 	var length = bridge.leader.length
-	var places = [ share*length, (1.0-share)*length ]
-	return { places = places, height = clamp(steepness*(places[1]-places[0]), 5.0*scale, MAX_TOWER*scale) }
+	var towers = bridge.towers if !bridge.towers.is_empty() else usual.map(func(share): return { s = share*length, height = -1.0, is_drawn = false })
+	var gap = 2.0*min(towers[0].s, length-towers[-1].s)
+	for i in range(towers.size()-1):
+		gap = min(gap, towers[i+1].s-towers[i].s) if i > 0 else towers[1].s-towers[0].s
+	var result = [ ]
+	for tower in towers:
+		var station = _station(bridge, tower.s)
+		var has_height = tower.height*scale > station.high+LOWEST_TOWER*scale
+		var top = tower.height*scale if has_height else station.high+clamp(steepness*gap, LOWEST_TOWER*scale, MAX_TOWER*scale)
+		result.append({ s = tower.s, station = station, top = top, is_drawn = tower.is_drawn and has_height })
+	return result
 
 static func _add_tower(builder, station, height, size, kind) -> float:
 	var scale = builder.scale
@@ -557,54 +608,57 @@ static func _add_tower(builder, station, height, size, kind) -> float:
 static func _add_suspension(builder, bridge):
 	var scale = builder.scale
 	var length = bridge.leader.length
-	var towers = _towers(bridge, scale, 0.22 if length > 120.0*scale else 0.06, 0.11)
+	var share = 0.22 if length > 120.0*scale else 0.06
+	var towers = _place_towers(bridge, scale, [ share, 1.0-share ], 0.11)
 	var size = clamp(length/(250.0*scale), 0.5, 4.0)
 	var count = max(12, roundi(length/(10.0*scale)))
-	var ends = towers.places.map(func(s): return _station(bridge, s))
 	builder.keep_open(range(count+1).map(func(i): return _station(bridge, length*i/count)))
-	var tops = ends.map(func(station): return _add_tower(builder, station, towers.height, size, STEEL))
+	for tower in towers:
+		if !tower.is_drawn:
+			_add_tower(builder, tower.station, tower.top-tower.station.high, size, STEEL)
 	var edge = (0.5+0.5*size)*scale
-	var low = _station(bridge, 0.5*length).high+1.6*scale
-	var cable = func(s):
-		if s < towers.places[0]:
-			var t = s/towers.places[0]
-			return lerpf(_station(bridge, 0.0).high, tops[0], t)-0.12*towers.height*4.0*t*(1.0-t)
-		if s > towers.places[1]:
-			var t = (length-s)/(length-towers.places[1])
-			return lerpf(_station(bridge, length).high, tops[1], t)-0.12*towers.height*4.0*t*(1.0-t)
-		var t = inverse_lerp(towers.places[0], towers.places[1], s)
-		return lerpf(low, lerpf(tops[0], tops[1], t), pow(2.0*t-1.0, 2))
-	# Cables bend at the towers
-	var places = range(count+1).map(func(i): return length*i/count)+towers.places
-	places.sort()
-	for i in range(places.size()-1):
-		var a = _station(bridge, places[i])
-		var b = _station(bridge, places[i+1])
-		if b.s-a.s < 0.01 or !builder.rect.has_point(0.5*(a.point+b.point)):
-			continue
-		for side in range(2):
-			builder.add(_at(a, side, cable.call(a.s), edge, true), _at(b, side, cable.call(b.s), edge, true), clamp(0.3*size, 0.15, 0.9), a.normal, CABLE)
-			if cable.call(b.s) > b.high+0.5*scale and !b.s in towers.places:
-				builder.add(_at(b, side, cable.call(b.s), edge, true), _at(b, side, b.high-0.3*scale, edge, true), 0.1, b.normal, CABLE)
+	var ends = [ { s = 0.0, top = _station(bridge, 0.0).high } ]+towers+[ { s = length, top = _station(bridge, length).high } ]
+	for i in range(ends.size()-1):
+		var from = ends[i]
+		var to = ends[i+1]
+		var low = _station(bridge, 0.5*(from.s+to.s)).high+1.6*scale
+		var is_main = i > 0 and i < ends.size()-2
+		var cable = func(s):
+			var t = inverse_lerp(from.s, to.s, s)
+			var straight = lerpf(from.top, to.top, t)
+			return lerpf(low, straight, pow(2.0*t-1.0, 2)) if is_main else straight-0.12*abs(to.top-from.top)*4.0*t*(1.0-t)
+		var steps = max(2, roundi(count*(to.s-from.s)/length))
+		for j in range(steps):
+			var a = _station(bridge, lerpf(from.s, to.s, float(j)/steps))
+			var b = _station(bridge, lerpf(from.s, to.s, float(j+1)/steps))
+			if b.s-a.s < 0.01 or !builder.rect.has_point(0.5*(a.point+b.point)):
+				continue
+			for side in range(2):
+				builder.add(_at(a, side, cable.call(a.s), edge, true), _at(b, side, cable.call(b.s), edge, true), clamp(0.3*size, 0.15, 0.9), a.normal, CABLE)
+				if cable.call(b.s) > b.high+0.5*scale and j < steps-1:
+					builder.add(_at(b, side, cable.call(b.s), edge, true), _at(b, side, b.high-0.3*scale, edge, true), 0.1, b.normal, CABLE)
 
 static func _add_stays(builder, bridge):
 	var scale = builder.scale
 	var length = bridge.leader.length
 	var is_short = length < 110.0*scale
-	var towers = _towers(bridge, scale, 0.25, 0.2 if !is_short else 0.6)
-	if is_short:
-		towers.places = [ 0.5*length ]
+	var towers = _place_towers(bridge, scale, [ 0.5 ] if is_short else [ 0.25, 0.75 ], 0.3 if is_short else 0.2)
 	var size = clamp(length/(220.0*scale), 0.6, 3.0)
-	var reach = 0.48*length if is_short else 0.24*length
 	builder.keep_open(range(41).map(func(i): return _station(bridge, length*i/40.0)))
-	var count = clampi(roundi(reach/(10.0*scale)), 3, 14)
-	for s in towers.places:
-		var tower = _station(bridge, s)
-		var top = _add_tower(builder, tower, towers.height, size, CONCRETE)
-		for i in range(1, count+1):
+	for i in range(towers.size()):
+		var tower = towers[i].station
+		var top = towers[i].top
+		if !towers[i].is_drawn:
+			_add_tower(builder, tower, top-tower.high, size, CONCRETE)
+		# Stays reach the end of the bridge or halfway to the next tower
+		var before = towers[i].s if i == 0 else 0.5*(towers[i].s-towers[i-1].s)
+		var after = length-towers[i].s if i == towers.size()-1 else 0.5*(towers[i+1].s-towers[i].s)
+		var reach = 0.96*min(before, after)
+		var count = clampi(roundi(reach/(10.0*scale)), 3, 14)
+		for j in range(1, count+1):
 			for direction in [ -1.0, 1.0 ]:
-				var foot = _station(bridge, s+direction*reach*i/count)
+				var foot = _station(bridge, towers[i].s+direction*reach*j/count)
 				if !builder.rect.has_point(0.5*(foot.point+tower.point)):
 					continue
 				for side in range(2):
-					builder.add(_at(tower, side, top-0.35*towers.height*(1.0-float(i)/count), (0.5+0.5*size)*scale, true), _at(foot, side, foot.high-0.3*scale, 0.4*scale, true), 0.18, tower.normal, CABLE)
+					builder.add(_at(tower, side, top-0.35*(top-tower.high)*(1.0-float(j)/count), (0.5+0.5*size)*scale, true), _at(foot, side, foot.high-0.3*scale, 0.4*scale, true), 0.18, tower.normal, CABLE)

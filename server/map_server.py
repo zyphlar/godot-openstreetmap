@@ -61,7 +61,7 @@ TILE_ZOOM = 16
 # Blocks have this many tiles on each side
 SPLIT = 8
 # Raise this when cut_map.cpp changes what it writes, and the server cuts all blocks again
-BLOCK_FORMAT = 2
+BLOCK_FORMAT = 3
 REGION_TILES = 1 << (TILE_ZOOM - REGION_ZOOM)
 # Regions get prepared before visitors reach them, at this many tiles from their border
 TILES_AHEAD = 6

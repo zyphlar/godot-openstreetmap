@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 43
+const TWM_VERSION = 44
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -356,7 +356,7 @@ func read_map(in_file: String, x: int, y: int) -> Dictionary:
 	return entry.map
 
 func parse_map(in_file: String, x: int, y: int) -> Dictionary:
-	var map = { file = in_file, x = x, y = y, nodes = { }, node_tags = { }, ways = { }, relations = [ ], highways = "" }
+	var map = { file = in_file, x = x, y = y, nodes = { }, node_tags = { }, ways = { }, relations = [ ], highways = "", towers = "" }
 	var parser = open_map(in_file)
 	var id = ""
 	var tags = { }
@@ -368,6 +368,8 @@ func parse_map(in_file: String, x: int, y: int) -> Dictionary:
 		match parser.get_node_name():
 			"highways":
 				map.highways = parser.get_named_attribute_value("data")
+			"towers":
+				map.towers = parser.get_named_attribute_value("data")
 			"node":
 				id = parser.get_named_attribute_value("id")
 				map.nodes[id] = pos_in_tile(float(parser.get_named_attribute_value("lon")), float(parser.get_named_attribute_value("lat")), x, y)
@@ -584,7 +586,8 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var railways = bridge_map.ways.values().filter(func(way): return way.tags.get("railway", "") in Railways.DRAWN)
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)
 	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y))
-	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y))
+	var towers = BridgeStructures.parse_towers(map.towers, func(lon, lat): return pos_in_tile(lon, lat, x, y))
+	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y), towers)
 	var highways = AdvanceSigns.parse(map.highways, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	highways.uses_miles = highways.uses_miles or AdvanceSigns.MILES_AREA.has_point(position)
 	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings, bridges, highways, railways)

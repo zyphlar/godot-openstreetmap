@@ -230,6 +230,17 @@ class MapServerTest(unittest.TestCase):
         self.assertEqual({node[0]: node[3:] for node in highways["nodes"]}, {"6": [], "7": ['26"A'], "8": [], "9": []})
         self.assertIsNone(ElementTree.fromstring(gzip.decompress(self.tile(X, Y + 1)[1])).find("highways"))
 
+    def test_tiles_know_the_bridge_towers_nearby(self):
+        nodes = "".join(f'<node id="{id}" {place(X + x, Y + y)}/>' for id, x, y in [(6, 3.4, 0.4), (7, 3.6, 0.4), (8, 3.5, 0.7), (9, 9.5, 0.5), (13, 9.6, 0.5)])
+        nodes += f'<node id="14" {place(X + 0.5, Y + 0.6)}><tag k="bridge:support" v="pylon"/></node><node id="15" {place(X + 0.5, Y + 0.7)}><tag k="bridge:support" v="pier"/></node>'
+        ways = '<way id="30"><nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="6"/><tag k="man_made" v="tower"/><tag k="tower:type" v="bridge"/><tag k="height" v="225"/><tag k="name" v="Not needed"/></way><way id="31"><nd ref="9"/><nd ref="13"/><tag k="bridge:support" v="pylon"/></way>'
+        self.start()
+        self.geofabrik.body = make_extract(make_map(nodes, ways))
+        towers = json.loads(ElementTree.fromstring(gzip.decompress(self.tile()[1])).find("towers").get("data"))
+        self.assertEqual(sorted((tower[2] for tower in towers), key=len), [{}, {"height": "225"}])
+        lat, lon = [float(text.split('"')[1]) for text in place(X + 3.5, Y + 0.5).split()]
+        self.assertTrue(any(abs(tower[0] - lat) < 1e-4 and abs(tower[1] - lon) < 1e-4 for tower in towers))
+
     def test_tells_how_long_a_region_takes(self):
         self.start()
         self.geofabrik.delay = 0.3
