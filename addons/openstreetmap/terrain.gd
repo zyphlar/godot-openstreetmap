@@ -197,8 +197,8 @@ class View:
 var profiles = { }
 var roads : Roads
 var corners = [ ]
-# Makes the strips of a corner when they are needed
-var make_corner_strips : Callable
+# Maps for the strips of the corners. Don't keep a function that uses this object here, because nothing would free the terrain anymore
+var maps : Array
 
 # Pass what road_profiles.gd found, and the grid of this tile follows
 func set_roads(found: Dictionary, ways: Dictionary, nodes: Dictionary, cells: Dictionary, scale: float):
@@ -206,7 +206,7 @@ func set_roads(found: Dictionary, ways: Dictionary, nodes: Dictionary, cells: Di
 	profiles = found.tile
 	corners = found.corners
 	var margin = BLEND*scale+LEVEL_CELLS*size/CELLS
-	make_corner_strips = func(i): return Profiles.strips(ways, nodes, cells, corners[i], scale, Rect2(-size*Vector2.ONE, 3.0*size*Vector2.ONE))
+	maps = [ ways, nodes, cells ]
 	roads = Roads.new(Profiles.strips(ways, nodes, cells, profiles, scale, Rect2(-size*Vector2.ONE, 3.0*size*Vector2.ONE)), margin)
 	grid = _block(Vector2i.ZERO).duplicate()
 	for row in range(CELLS+1):
@@ -237,7 +237,7 @@ func corner_view(i: int) -> View:
 	var view = View.new()
 	view.profiles = corners[i]
 	view.terrain = self
-	view.roads = Roads.new(make_corner_strips.call(i), roads.margin)
+	view.roads = Roads.new(Profiles.strips(maps[0], maps[1], maps[2], corners[i], units, Rect2(-size*Vector2.ONE, 3.0*size*Vector2.ONE)), roads.margin)
 	return view
 
 # Returns the height of the ground after roads filled or cut it, for any place in units from the corner of this tile
