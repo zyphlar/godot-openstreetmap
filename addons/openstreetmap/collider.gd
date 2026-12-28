@@ -14,11 +14,20 @@ const THICKNESS = 10.0
 # Roofs have a layer of their own, because roads on bridges may pass right above low ones. People and aircraft add it to their collision mask
 const ROOF_LAYER = 2
 
+# Tiles this close to the center get their shapes, because making them takes long. Measured in units
+const REACH = 220.0
+
+# Shapes that wait until the center comes closer, with the ground first
+var waiting = [ ]
+var center = null
+
 func _ready():
 	clear()
 
 # Vehicles may stand on a tile before its data arrives
 func clear():
+	waiting = [ ]
+	center = null
 	show_ground(PackedVector3Array())
 	$Walls.shape = null
 	if has_node("Bridges"):
@@ -61,25 +70,48 @@ func show_ground(faces: PackedVector3Array):
 		$Ground.position = Vector3.ZERO
 
 func show_built(built):
-	show_ground(built.ground)
+	waiting = [ show_ground.bind(built.ground) ]
 	if bridges:
-		if !has_node("Bridges"):
-			var node = CollisionShape3D.new()
-			node.name = "Bridges"
-			add_child(node)
-		$Bridges.shape = get_shape(built.bridges)
+		waiting.append(show_bridges.bind(built.bridges))
 	if walls:
-		$Walls.shape = get_shape(built.walls)
-		if !has_node("Roofs"):
-			var body = StaticBody3D.new()
-			body.name = "Roofs"
-			body.collision_layer = ROOF_LAYER
-			body.collision_mask = 0
-			var shape = CollisionShape3D.new()
-			shape.name = "Shape"
-			body.add_child(shape)
-			add_child(body)
-		$Roofs/Shape.shape = get_shape(built.roofs)
+		waiting.append(show_walls.bind(built.walls))
+		waiting.append(show_roofs.bind(built.roofs))
+	show_waiting()
+
+func set_center(p: Vector2):
+	center = p
+	if !waiting.is_empty():
+		show_waiting()
+
+# Makes everything at once below the center, and one shape in a frame before the center gets there
+func show_waiting():
+	var distance = 0.0 if center == null else center.distance_to(center.clamp(Vector2.ZERO, osm.TILE_SIZE*Vector2.ONE))
+	while !waiting.is_empty() and distance < REACH:
+		waiting.pop_front().call()
+		if distance > 0.0:
+			break
+
+func show_bridges(faces: PackedVector3Array):
+	if !has_node("Bridges"):
+		var node = CollisionShape3D.new()
+		node.name = "Bridges"
+		add_child(node)
+	$Bridges.shape = get_shape(faces)
+
+func show_walls(faces: PackedVector3Array):
+	$Walls.shape = get_shape(faces)
+
+func show_roofs(faces: PackedVector3Array):
+	if !has_node("Roofs"):
+		var body = StaticBody3D.new()
+		body.name = "Roofs"
+		body.collision_layer = ROOF_LAYER
+		body.collision_mask = 0
+		var shape = CollisionShape3D.new()
+		shape.name = "Shape"
+		body.add_child(shape)
+		add_child(body)
+	$Roofs/Shape.shape = get_shape(faces)
 
 static func get_shape(faces: PackedVector3Array) -> Shape3D:
 	if faces.is_empty():

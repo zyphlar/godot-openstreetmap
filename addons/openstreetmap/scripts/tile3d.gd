@@ -118,8 +118,10 @@ static func run_job(job):
 	var is_finished = job.has("is_finished")
 	job.neighbors = osm.ALL_NEIGHBORS if is_finished else osm.existing_neighbors(job.x, job.y)
 	var is_current = is_finished or osm.is_twm_current(job.twm_file_name, job.x, job.y)
+	var content = null
 	if is_finished:
-		if !osm.is_finished_tile(osm.read_file(job.twm_file_name)):
+		content = osm.read_file(job.twm_file_name)
+		if !osm.is_finished_tile(content):
 			DirAccess.remove_absolute(job.twm_file_name)
 			return
 	elif job.has("old_data"):
@@ -133,7 +135,7 @@ static func run_job(job):
 		if !job.downloads.is_empty():
 			return
 		is_complete = osm.gen_twm(job.osm_file_name, job.twm_file_name, job.x, job.y)
-	job.data = read_twm(job.twm_file_name)
+	job.data = read_twm(job.twm_file_name, content)
 	if !is_complete:
 		DirAccess.remove_absolute(job.twm_file_name)
 	if osm.traffic:
@@ -171,10 +173,11 @@ func finish_job(job):
 		set_state("Downloading")
 		http.download(job.downloads[0].url, job.downloads[0].file, self, "update_tile", [job.twm_file_name, job.osm_file_name], true)
 
-static func read_twm(twm_file_name) -> Dictionary:
+# Pass the content of the file when it's in memory already
+static func read_twm(twm_file_name, content = null) -> Dictionary:
 	var result = {}
 	var file = StreamPeerBuffer.new()
-	file.data_array = osm.read_file(twm_file_name)
+	file.data_array = osm.read_file(twm_file_name) if content == null else content
 	# Skips the id, the version and the building setting
 	file.seek(4)
 	result.neighbors = file.get_u8()
@@ -183,7 +186,6 @@ static func read_twm(twm_file_name) -> Dictionary:
 	result.merge(file.get_var())
 	result.road_network = file.get_var()
 	result.roads = result.road_network.outlines
-	result.deck_grid = Bridges.deck_grid(result.road_network)
 	for object_type in [ "trees", "traffic_lights", "postboxes", "fountains" ]:
 		var object_count = file.get_u16()
 		var positions_list = PackedVector2Array()
@@ -230,6 +232,12 @@ func show_data(new_data, built_objects = { }):
 	if !FileAccess.file_exists(osm.finished_file(x, y)):
 		get_parent().renew_areas(data.areas)
 	set_state("Ready")
+
+# Returns the decks of raised roads around a place, and sorts all of them when somebody asks for the first time
+func get_decks(place: Vector2) -> Array:
+	if !data.has("deck_grid"):
+		data.deck_grid = Bridges.deck_grid(data.road_network)
+	return data.deck_grid.get(Vector2i((place/Bridges.CELL).floor()), [ ])
 
 func set_ground_texture(t):
 	for c in get_children():

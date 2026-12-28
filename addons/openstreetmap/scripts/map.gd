@@ -365,6 +365,7 @@ func prepare_tile(place: Vector2i):
 		tile = get_free_tile()
 		tile.hide()
 		tile.set_tile(place.x, place.y)
+		tile.set_center(center-Vector2(tile.position.x, tile.position.z))
 
 static func tile_name(tile_x: int, tile_y: int) -> String:
 	return "tile_3d_"+str(tile_x)+"_"+str(tile_y)
@@ -515,6 +516,9 @@ func lowest_at(p: Vector2) -> float:
 	var height = height_at(p, true)
 	return height if height != null else 0.0
 
+# Raised roads belong to the tile where they start, and this far beyond it nobody looks for them. Measured in units
+const DECK_REACH = 100.0
+
 # Returns the height of the top road at a position in the scene, or null while its tile still loads
 func height_at(p: Vector2, wants_lowest: bool = false):
 	var place = (reference_position+p/osm.TILE_SIZE).floor()
@@ -533,7 +537,7 @@ func height_at(p: Vector2, wants_lowest: bool = false):
 		if !t.is_visible() or !t.data.has("road_network"):
 			continue
 		var local = p-Vector2(t.position.x, t.position.z)
-		for deck in t.data.deck_grid.get(Vector2i((local/Bridges.CELL).floor()), [ ]):
+		for deck in t.get_decks(local) if Rect2(Vector2.ZERO, osm.TILE_SIZE*Vector2.ONE).grow(DECK_REACH).has_point(local) else [ ]:
 			var corners = Bridges.corners(deck, 0.0).map(func(corner): return corner+Vector3(0, t.data.terrain.ground_at(Vector2(corner.x, corner.z)), 0))
 			for triangle in [ [ 0, 1, 3 ], [ 0, 3, 2 ] ]:
 				var hit = Geometry3D.ray_intersects_triangle(Vector3(local.x, 10000, local.y), Vector3.DOWN, corners[triangle[0]], corners[triangle[1]], corners[triangle[2]])
