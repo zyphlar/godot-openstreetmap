@@ -27,14 +27,22 @@ const MAX_TILT = 0.9
 
 # Where the camera would be without free look
 var chase = null
+# Farther movements in one frame take the target to another place
+const JUMP = 5.0
+var last_target = Vector3.ZERO
 # Turn and height that the player added by dragging
 var look = Vector2.ZERO
 var idle_time = 0.0
 var is_dragging = false
+# The last position of every finger, and of the mouse
+var drag_places = { }
+const MOUSE = -1
 
 func _physics_process(dt):
 	var target  = get_parent().get_global_transform().origin
-	var pos = get_global_transform().origin if chase == null else chase
+	var is_new = chase == null or target.distance_to(last_target) > JUMP
+	var pos = get_start() if is_new else chase
+	last_target = target
 	var up = Vector3(0,1,0)
 
 	var delta = pos - target
@@ -89,8 +97,18 @@ func _unhandled_input(event):
 		return
 	if event is InputEventMouseButton and event.button_index in [ MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT ]:
 		is_dragging = event.pressed and event.device != InputEvent.DEVICE_ID_EMULATION
-	elif event is InputEventScreenDrag or (event is InputEventMouseMotion and is_dragging):
-		add_look(DRAG_SPEED*event.relative)
+		drag_places[MOUSE] = event.position
+	elif event is InputEventScreenTouch:
+		drag_places[event.index] = event.position
+	elif event is InputEventScreenDrag:
+		drag(event.index, event.position)
+	elif event is InputEventMouseMotion and is_dragging:
+		drag(MOUSE, event.position)
+
+# Browsers report movements in other units than positions
+func drag(pointer: int, place: Vector2):
+	add_look(DRAG_SPEED*(place-drag_places.get(pointer, place)))
+	drag_places[pointer] = place
 
 func add_look(change: Vector2):
 	idle_time = 0.0
@@ -111,6 +129,15 @@ func update_look(dt):
 		look = look.lerp(Vector2.ZERO, 1.0-exp(-3.0*dt))
 		if look.length() < 0.01:
 			look = Vector2.ZERO
+
+# Returns the place where the camera begins, which is behind the target unless the scene already moved the camera there
+func get_start() -> Vector3:
+	var target = get_parent().global_position
+	var distance = global_position.distance_to(target)
+	if distance > 0.5*max_distance and distance < 2.0*max_distance:
+		return global_position
+	var ahead = get_parent().global_basis.z
+	return target-max_distance*Vector3(ahead.x, 0, ahead.z).normalized()+Vector3(0, 0.5*max_height, 0)
 
 # Call this after moving the camera to another place
 func start_over():

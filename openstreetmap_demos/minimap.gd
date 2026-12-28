@@ -21,7 +21,8 @@ const INTERVAL = 0.5
 # Units across the large map
 const MIN_RANGE = 150.0
 const MAX_RANGE = 4000.0
-const MARGIN = 24.0
+# The large map leaves this share of the screen free on every side, and a tap there closes it
+const MARGIN = 0.13
 const WHEEL_ZOOM = 0.85
 const CIRCLE = 48
 # A press that moves farther than this drags the large map
@@ -136,8 +137,8 @@ func _ready():
 func place_map():
 	var screen = get_viewport_rect().size
 	if is_large:
-		position = MARGIN*Vector2.ONE
-		size = screen-2*MARGIN*Vector2.ONE
+		position = (MARGIN*screen).floor()
+		size = screen-2*position
 	else:
 		var width = PHONE_SIZE if owner.is_phone_layout else SMALL_SIZE
 		size = width*Vector2.ONE
@@ -347,6 +348,17 @@ func _gui_input(event):
 		elif is_dragging:
 			hold(held, event.position)
 	accept_event()
+
+# Closes the large map with a click or touch beside it, also on credits and displays but not on buttons
+func _input(event):
+	# Touches also arrive as clicks
+	if !is_large or !is_visible_in_tree() or !(event is InputEventMouseButton) or !event.pressed or !(event.button_index in [ MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT ]):
+		return
+	var covers = func(control): return control.is_visible_in_tree() and control.get_global_rect().has_point(event.position)
+	var buttons = owner.find_children("*", "BaseButton", true, false).filter(func(button): return !(button is LinkButton))
+	if !covers.call(self) and !buttons.any(covers):
+		open(false)
+		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event):
 	if !is_visible_in_tree():
