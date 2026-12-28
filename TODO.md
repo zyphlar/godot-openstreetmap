@@ -11,6 +11,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Distant hills are a single color without woods, roads or buildings.
 
 ## Better flying
+- Find out why the plane and the helicopter at JFK in New York are on the map but missing in the world. Smaller airports have both.
 - Large airports whose outline is mapped without any runway get no aircraft, because a tile inside of them doesn't know about it.
 - Park aircraft at a mapped parking position or on the apron near the tower. Airports without either get them on a parking lot, or beside the middle of the runway, and no longer at its end.
 - Draw helipads on top of the roads, taxiways and roofs they lie on.
