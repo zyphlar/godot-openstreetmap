@@ -12,7 +12,20 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Better flying
 - Large airports whose outline is mapped without any runway get no aircraft, because a tile inside of them doesn't know about it.
+- Park aircraft at a mapped parking position or on the apron near the tower. Airports without either get them on a parking lot, or beside the middle of the runway, and no longer at its end.
+- Draw helipads on top of the roads, taxiways and roofs they lie on.
+- Make the planes quieter.
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
+
+## More to drive
+- Make the joystick more forgiving for walking and the helicopter, because it's easy to end up turning in a spiral.
+- Add bicycles to ride, which stand at some of the mapped bike racks.
+- Add trains to drive, which are parked on sidings off the main line.
+- Give trains a sound.
+- Park a car that people can drive at 10 percent of the parking lots.
+
+## Better parking
+- Turn the symbols on spaces for disabled people so that they're upright from the closest road or aisle.
 
 ## Better map
 - The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.
