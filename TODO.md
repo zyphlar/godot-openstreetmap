@@ -33,5 +33,8 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Better map
 - The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.
 
+## Web version
+- Find out why browsers don't list the web version in their history. The page has an ordinary address and answers with status 200, but its title is still the project name with an old version number. The service worker also loads the page again after an update.
+
 ## Ideas
 - Woods are green ground with tall grass and only get the trees that are mapped one by one. Scattered trees would look better, but they need a simple mesh for phones.
