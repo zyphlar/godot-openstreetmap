@@ -3,7 +3,7 @@ extends GridContainer
 # Asks where the demos start, and game_state remembers the answer for the next time
 
 const PLACE_VARIABLE = "Place"
-# The latitude and longitude until somebody chooses a place
+# The latitude and longitude until somebody chooses a place, and some cities add a compass heading in degrees
 const DEFAULT_PLACE = [ 48.74034, 9.101 ]
 # The map ends before the poles
 const LIMITS = { "Latitude": 85.0, "Longitude": 180.0 }
@@ -83,6 +83,11 @@ func save_place() -> bool:
 			field.edit.call_deferred()
 			field.select_all.call_deferred()
 			return false
-	game_state.set_var(PLACE_VARIABLE, [ $Latitude.text.to_float(), $Longitude.text.to_float() ])
+	var place = [ $Latitude.text.to_float(), $Longitude.text.to_float() ]
+	if $Country.selected >= 0 and $City.selected >= 0:
+		var city = cities[$Country.selected].cities[$City.selected]
+		if city.has("heading"):
+			place.append(city.heading)
+	game_state.set_var(PLACE_VARIABLE, place)
 	game_state.write()
 	return true

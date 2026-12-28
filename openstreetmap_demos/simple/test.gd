@@ -16,6 +16,25 @@ var event_timestamp = 0
 # The car or person moves up when a new location turns out to be on a bridge
 var is_landing = false
 
+# Runs before the camera of the car looks for its own place behind it
+func _enter_tree():
+	var place = game_state.get_var(Locations.PLACE_VARIABLE, Locations.DEFAULT_PLACE)
+	if place.size() > 2:
+		face(deg_to_rad(place[2]))
+
+# Turns everything that starts in the middle of the map toward a compass heading
+func face(heading: float):
+	for body in [ get_node_or_null("Car"), get_node_or_null("Player") ]:
+		if body != null:
+			body.rotation.y = PI-heading
+	var view = get_node_or_null("Camera/RotateY" if has_node("Camera/RotateY") else "Camera")
+	if view != null:
+		view.transform = Transform3D(Basis(Vector3.UP, -heading), Vector3.ZERO)*view.transform
+	var follower = get_node_or_null("Car/cambase/Camera")
+	if follower != null:
+		# Straight behind the car, where the compass shows the same heading
+		follower.position.x = 0.0
+
 func _ready():
 	# The map and the interface go on while the rest waits for the place to load
 	for node in [ map, $UserInterface ]:
