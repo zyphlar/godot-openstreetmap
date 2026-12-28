@@ -22,6 +22,14 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Make the cables fit the towers and the deck.
 - Put the toll booths at the south end on top of the road, because they sink into it.
 
+## Better roads
+- Draw cul-de-sacs whole, because they cut themselves off.
+- Keep the width of roads through intersections with turn lanes. Some still narrow like an hourglass in the middle, but lanes almost never get narrower on real roads, because cars have to fit.
+- Leave out lane lines for a stretch where a transition is too complex, because no lines look better than wrong ones.
+
+## Lower rivers
+- Draw rivers and other water at least a few inches below the ground around them, and lower the ground beneath. Many rivers are mapped with `layer=-1` and lie in a bed.
+
 ## More to drive
 - Make the joystick more forgiving for walking and the helicopter, because it's easy to end up turning in a spiral.
 - Hide the "Get out" button on touch screens as soon as the car is fast. It stays until the joystick is released.
