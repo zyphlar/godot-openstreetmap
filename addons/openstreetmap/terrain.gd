@@ -3,22 +3,33 @@ extends RefCounted
 # Knows how high the ground is around one tile. The converter makes one of these for every tile, and stores its grid in the tile
 # Everything else keeps its height above the ground, and drape adds the ground at the end
 
+const Elevation = preload("res://addons/openstreetmap/elevation.gd")
+const Profiles = preload("res://addons/openstreetmap/road_profiles.gd")
+
 # Elevation pictures cover this many tiles in each direction, and every pixel becomes one cell of the grid
 const ZOOM = 14
 const TILES = 4
 const CELLS = 64
 const PIXELS = TILES*CELLS
-# Roads flatten the ground to this distance beside them, in meters
-const SHOULDER = 1.5
+# Roads level the ground this many cells beside them, because every triangle they touch has to be flat
+const LEVEL_CELLS = 1.42
+# Raise this when a road pulls at another one beside it that runs much higher or lower
+const SHARPNESS = 8.0
+# Roads beside each other with a larger difference than this get a wall, in meters
+const MAX_BANK = 2.0
+# Width of the banks that lead from there to the hill, in meters
 const BLEND = 9.0
-# Roads fade out at borders that they don't cross, because the neighbor doesn't know them
-const BORDER = 14.0
+# Free space between a bridge and the ground
+const BELOW_BRIDGE = 0.9
+# The same where a bridge starts, because the road before it still lies on the ground
+const DECK_GAP = 0.03
 const HALF_ROOT = 0.70710678
 
 var place : Vector2i
 var size : float
 # Returns the units per meter at a row of tiles, which may lie between two of them
 var get_scale : Callable
+var units = 1.0
 var grid = PackedFloat32Array()
 var blocks = { }
 
@@ -143,7 +154,7 @@ func _block(offset: Vector2i) -> PackedFloat32Array:
 	return blocks[offset]
 
 # Returns the height of the ground before roads change it, for any place in units from the corner of this tile
-func smooth_at(p: Vector2) -> float:
+func natural_at(p: Vector2) -> float:
 	var offset = Vector2i((p/size).floor())
 	return sample(_block(offset), p-size*Vector2(offset), size)
 
@@ -156,73 +167,152 @@ func highest() -> float:
 func ground_at(p: Vector2) -> float:
 	return sample(grid, p, size)
 
-# Lists the borders that a road crosses, as left, top, right and bottom
-func _crossed_sides(points: Array) -> Array:
-	var result = [ false, false, false, false ]
-	for i in range(points.size()-1):
-		for axis in range(2):
-			for end in range(2):
-				var a = points[i][axis]-end*size
-				var b = points[i+1][axis]-end*size
-				if (a > 0) != (b > 0):
-					var along = lerpf(points[i][1-axis], points[i+1][1-axis], a/(a-b))
-					if along >= 0 and along <= size:
-						result[axis+2*end] = true
-	return result
+# Segments of the roads around this tile and its corners, from road_profiles.gd
+class Roads:
+	const SQUARE = 40.0
+	var squares = { }
+	var margin : float
 
-# Tells how much a road may change a corner of the grid. Both neighbors get the same answer on the border between them
-func _presence(sides: Array, column: int, row: int, reach: float) -> float:
-	var distances = [ column, row, CELLS-column, CELLS-row ]
-	# Four tiles share a corner, and some of them may not know the road
-	if distances.count(0) > 1:
-		return 0.0
-	var is_on_border = distances.has(0)
-	var result = 1.0
-	for i in range(4):
-		if !sides[i] or (is_on_border and distances[i] != 0):
-			result *= smoothstep(0.0, reach, distances[i]*size/CELLS)
-	return result
+	func _init(strips: Array, new_margin: float):
+		margin = new_margin
+		for strip in strips:
+			var box = Rect2(strip.from, Vector2.ZERO).expand(strip.to).grow(strip.reach+margin)
+			for x in range(floori(box.position.x/SQUARE), floori(box.end.x/SQUARE)+1):
+				for y in range(floori(box.position.y/SQUARE), floori(box.end.y/SQUARE)+1):
+					squares.get_or_add(Vector2i(x, y), [ ]).append(strip)
 
-# Makes the grid of this tile, and flattens it across roads. Roads are dictionaries with points and half of their width
-func flatten(roads: Array, scale: float):
-	var smooth = _block(Vector2i.ZERO)
-	var cell = size/CELLS
-	var wide = CELLS+1
-	var best = PackedFloat32Array()
-	var totals = PackedFloat32Array()
-	var sums = PackedFloat32Array()
-	for list in [ best, totals, sums ]:
-		list.resize(wide*wide)
-	for road in roads:
-		# The next corner of the grid also has to be level, or the ground would cut into the edge of the road
-		var inner = road.reach+SHOULDER*scale+0.5*cell
-		var outer = inner+BLEND*scale
-		var sides = _crossed_sides(road.points)
-		for i in range(road.points.size()-1):
-			var a = road.points[i]
-			var b = road.points[i+1]
-			var from = ((a.min(b)-outer*Vector2.ONE)/cell).ceil().max(Vector2.ZERO)
-			var to = ((a.max(b)+outer*Vector2.ONE)/cell).floor().min(CELLS*Vector2.ONE)
-			var along = b-a
-			var length = max(along.length_squared(), 0.0001)
-			for row in range(int(from.y), int(to.y)+1):
-				for column in range(int(from.x), int(to.x)+1):
-					var p = cell*Vector2(column, row)
-					var closest = a+clamp((p-a).dot(along)/length, 0.0, 1.0)*along
-					var distance = p.distance_to(closest)
-					if distance >= outer:
-						continue
-					var weight = (1.0-smoothstep(inner, outer, distance))*_presence(sides, column, row, BORDER*scale)
-					var index = row*wide+column
-					# Close to its middle a road wins over all others beside it
-					var share = weight*weight/(0.02+pow(distance/inner, 4))
-					best[index] = max(best[index], weight)
-					totals[index] += share
-					sums[index] += share*smooth_at(closest)
-	grid = smooth.duplicate()
-	for i in range(grid.size()):
-		if totals[i] > 0:
-			grid[i] = lerpf(smooth[i], sums[i]/totals[i], best[i])
+	func near(p: Vector2) -> Array:
+		return squares.get(Vector2i((p/SQUARE).floor()), [ ])
+
+# What elevation.gd needs to know about the hills around one corner of the tile
+class View:
+	var profiles : Dictionary
+	var roads : Roads
+	var terrain
+
+	func smooth_at(p: Vector2) -> float:
+		return terrain.shape_at(p, roads.near(p))
+
+# Heights of the roads in meters above the sea, by way id
+var profiles = { }
+var roads : Roads
+var corners = [ ]
+# Makes the strips of a corner when they are needed
+var make_corner_strips : Callable
+
+# Pass what road_profiles.gd found, and the grid of this tile follows
+func set_roads(found: Dictionary, ways: Dictionary, nodes: Dictionary, cells: Dictionary, scale: float):
+	units = scale
+	profiles = found.tile
+	corners = found.corners
+	var margin = BLEND*scale+LEVEL_CELLS*size/CELLS
+	make_corner_strips = func(i): return Profiles.strips(ways, nodes, cells, corners[i], scale, Rect2(-size*Vector2.ONE, 3.0*size*Vector2.ONE))
+	roads = Roads.new(Profiles.strips(ways, nodes, cells, profiles, scale, Rect2(-size*Vector2.ONE, 3.0*size*Vector2.ONE)), margin)
+	grid = _block(Vector2i.ZERO).duplicate()
+	for row in range(CELLS+1):
+		for column in range(CELLS+1):
+			var p = size/CELLS*Vector2(column, row)
+			var near = roads.near(p)
+			if near.is_empty():
+				continue
+			# Neighbors only agree about the border when both of them leave out what one doesn't know
+			var mask = _known_cells(column, row)
+			if mask != -1:
+				near = near.filter(func(strip): return strip.cells & mask != 0)
+			grid[row*(CELLS+1)+column] = shape_at(p, near)
+
+# Lists the tiles that everybody who shares a point of the grid knows, as bits in the order of the cells in elevation.gd, and -1 stands for all
+static func _known_cells(column: int, row: int) -> int:
+	var side = Vector2i(-1 if column == 0 else 1 if column == CELLS else 0, -1 if row == 0 else 1 if row == CELLS else 0)
+	if side == Vector2i.ZERO:
+		return -1
+	var mask = 0
+	for i in range(Elevation.CELLS.size()):
+		var cell = Elevation.CELLS[i]
+		if (side.x == 0 or cell.x in [ 0, side.x ]) and (side.y == 0 or cell.y in [ 0, side.y ]):
+			mask |= 1 << i
+	return mask
+
+func corner_view(i: int) -> View:
+	var view = View.new()
+	view.profiles = corners[i]
+	view.terrain = self
+	view.roads = Roads.new(make_corner_strips.call(i), roads.margin)
+	return view
+
+# Returns the height of the ground after roads filled or cut it, for any place in units from the corner of this tile
+func smooth_at(p: Vector2) -> float:
+	return shape_at(p, roads.near(p)) if roads != null else natural_at(p)
+
+# Returns the height of the ground as it's drawn, also beyond the borders of this tile
+var beyond = { }
+
+func drawn_at(p: Vector2) -> float:
+	var q = p*CELLS/size
+	var cell = Vector2i(q.floor())
+	if cell.x >= 0 and cell.y >= 0 and cell.x < CELLS and cell.y < CELLS:
+		return sample(grid, p, size)
+	var t = q-Vector2(cell)
+	var middle = Vector2i.RIGHT if t.x >= t.y else Vector2i.DOWN
+	var from = _corner_height(cell)
+	var side = _corner_height(cell+middle)
+	return from+max(t.x, t.y)*(side-from)+min(t.x, t.y)*(_corner_height(cell+Vector2i.ONE)-side)
+
+func _corner_height(at: Vector2i) -> float:
+	if !beyond.has(at):
+		beyond[at] = smooth_at(size/CELLS*Vector2(at))
+	return beyond[at]
+
+func shape_at(p: Vector2, strips: Array) -> float:
+	var natural = natural_at(p)
+	var best = 0.0
+	var lowest = INF
+	var shares = [ ]
+	# Bridges only take away ground that would cover their deck
+	var cap = INF
+	var cap_weight = 0.0
+	var deck = INF
+	var deck_share = 0.0
+	for strip in strips:
+		var along = strip.to-strip.from
+		var t = clampf((p-strip.from).dot(along)/maxf(along.length_squared(), 0.0001), 0.0, 1.0)
+		var distance = p.distance_to(strip.from+t*along)
+		var inner = strip.reach+LEVEL_CELLS*size/CELLS
+		var outer = inner+BLEND*units
+		if distance >= outer:
+			continue
+		var weight = 1.0-smoothstep(inner, outer, distance)
+		var height = lerpf(strip.from_height, strip.to_height, t)
+		# Roads that overlap share the ground, and beside them it belongs to the closest one
+		var beside = maxf(0.0, distance-strip.reach)*CELLS/size
+		var share = weight*weight/(0.02+pow(minf(distance/strip.reach, 1.0), 4))*pow(2.0, -SHARPNESS*beside)
+		if strip.is_bridge:
+			if share > deck_share:
+				deck_share = share
+				deck = height
+			if weight > cap_weight or (weight == cap_weight and height < cap):
+				cap_weight = weight
+				cap = height
+			continue
+		best = maxf(best, weight)
+		if weight == 1.0:
+			lowest = minf(lowest, height)
+		shares.append(share)
+		shares.append(height)
+	var total = 0.0
+	var sum = 0.0
+	for i in range(0, shares.size(), 2):
+		# Where two roads are too close for a bank the ground belongs to the lower one, and the other one gets a wall
+		var share = shares[i]*pow(2.0, -SHARPNESS*maxf(0.0, (shares[i+1]-lowest)/units-MAX_BANK))
+		total += share
+		sum += share*shares[i+1]
+	var result = lerpf(natural, sum/total, best) if total > 0 else natural
+	cap -= BELOW_BRIDGE*units
+	if result > cap:
+		result = lerpf(result, cap, cap_weight*(1.0-best))
+	# The ground at the end of a bridge goes down with its deck
+	deck -= DECK_GAP*units
+	return lerpf(result, deck, deck_share/(deck_share+total)) if result > deck and deck_share > 0 else result
 
 # Returns the height of a grid at a place in its tile. Every cell consists of two triangles, and the ground has the same ones
 static func sample(heights: PackedFloat32Array, p: Vector2, tile_size: float) -> float:
@@ -432,6 +522,17 @@ func drape(arrays: Array, kinds = PackedByteArray()) -> Array:
 				new[i] = old[sources[i]]
 			result[channel] = new
 	return result
+
+# Lays triangles on the ground that only need their corners
+func drape_faces(faces: PackedVector3Array) -> PackedVector3Array:
+	var arrays = [ ]
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = faces
+	var ups = PackedVector3Array()
+	ups.resize(faces.size())
+	ups.fill(Vector3.UP)
+	arrays[Mesh.ARRAY_NORMAL] = ups
+	return drape(arrays)[Mesh.ARRAY_VERTEX]
 
 # Cuts a polygon along the lines of the grid. Its corners have their place in cells as x and y, and their height as z
 static func _cut(polygon: PackedVector3Array, low: Vector2, high: Vector2) -> Array:

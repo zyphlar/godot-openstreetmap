@@ -122,7 +122,7 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 - `traffic_models.gd` builds the vehicles and people in code, and `CARS` holds the size of every car.
 
 ## Car sounds
-`car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project. `aircraft/aircraft_sounds.gd` does the same for the rotor and propeller.
+`car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project. Import them without compression, because Godot's compressed sounds click at the end of each loop. `aircraft/aircraft_sounds.gd` does the same for the rotor and propeller.
 
 ## Artwork
 `artworks.tscn` draws `tourism=artwork`, memorials, monuments and obelisks. Add it to the `map_objects` of a map. Statues, busts, sculptures, murals, reliefs, stones, obelisks, plaques, totem poles and crosses each have a shape in `artworks.gd`, and `KINDS` there tells which `artwork_type` or `memorial` gets which one.
@@ -138,9 +138,11 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 The sea is what lies on the right side of `natural=coastline`. `sea_areas()` closes the coastline along the borders of a tile, and the map server marks tiles that no coastline crosses with `<sea/>` when they are in the sea.
 
 ## Hills
-Turn on `openstreetmap/terrain` in the project settings (with Advanced Settings on) to get hills. It's off by default because it's new, and the map server needs `MAP_HILLS=1` for it. `terrain.gd` reads the height of the ground from pictures with a pixel about every 7 meters, and keeps streets level across their width.
+Turn on `openstreetmap/terrain` in the project settings (with Advanced Settings on) to get hills. It's off by default because it's new, and the map server needs `MAP_HILLS=1` for it. `terrain.gd` reads the height of the ground from pictures with a pixel about every 7 meters.
+- `road_profiles.gd` levels the roads and railways like engineers do. It fills and cuts the hills until every road climbs gradually, and freeways get the longest and flattest slopes. Change `LENGTHS` there for smoother or steeper roads.
+- Roads that run close above another road stand on concrete walls.
 
-- Bridges reach straight from one side of a valley to the other, and tunnels run through a hill.
+- Bridges reach smoothly from one side of a valley to the other, and tunnels run through a hill.
 - Buildings stand level, and their walls reach down to the lowest ground around them.
 - `ground_at` and `height_at` of the map node return the height of the ground and of the top road at a place.
 - Simple ground from the same pictures continues the hills for a few kilometers around the loaded tiles. `horizon.gd` draws it, and `draw_horizon` of the map node turns it off. Cameras need a far distance of about 6000 to show all of it. Without terrain, `flat_horizon.gd` draws flat land and continues rivers and the sea.

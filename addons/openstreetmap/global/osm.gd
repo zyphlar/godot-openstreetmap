@@ -91,6 +91,7 @@ const EnvFile = preload("res://addons/openstreetmap/scripts/env_file.gd")
 const BuildingKinds = preload("res://addons/openstreetmap/building_kinds.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Terrain = preload("res://addons/openstreetmap/terrain.gd")
+const RoadProfiles = preload("res://addons/openstreetmap/road_profiles.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
@@ -321,10 +322,12 @@ func has_bridges(file: String) -> bool:
 
 # Only knows the maps that arrived in this session
 func is_near_bridges(x: int, y: int) -> bool:
-	return ([ Vector2i.ZERO ]+NEIGHBORS).any(func(tile): return http.bridge_files.get(map_file(x+tile.x, y+tile.y), false))
+	return terrain or ([ Vector2i.ZERO ]+NEIGHBORS).any(func(tile): return http.bridge_files.get(map_file(x+tile.x, y+tile.y), false))
 
-# Returns a bit for each of the NEIGHBORS that shares a bridge or its ramps with the map
+# Returns a bit for each of the NEIGHBORS that shares a bridge or its ramps with the map, and roads in the hills share their height with all of them
 func bridge_neighbors(map: Dictionary) -> int:
+	if terrain:
+		return existing_neighbors(map.x, map.y)
 	var scale = units_per_meter(map.y)
 	var rect = Rect2(0, 0, TILE_SIZE, TILE_SIZE)
 	var existing = existing_neighbors(map.x, map.y)
@@ -426,7 +429,7 @@ func replace_map(renewed: Dictionary):
 				DirAccess.remove_absolute(STORAGE[0].path_join(name))
 		return
 	var place = renewed.file.get_basename().get_file().split("_")
-	for tile in [ Vector2i.ZERO ]+(NEIGHBORS if renewed.has_bridges else [ ]):
+	for tile in [ Vector2i.ZERO ]+(NEIGHBORS if renewed.has_bridges or terrain else [ ]):
 		DirAccess.remove_absolute(twm_file(int(place[2])+tile.x, int(place[3])+tile.y))
 
 # Call this after files changed on disk, and only while no job runs. Files that came or went without a change keep the heights
@@ -603,13 +606,15 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var hills = null
 	if terrain:
 		hills = Terrain.new(Vector2i(x, y), TILE_SIZE, scale_at)
-		hills.flatten(RoadNetwork.ground_strips(bridge_map.ways, bridge_map.nodes, scale), scale)
+		hills.set_roads(RoadProfiles.build(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, Vector2i(x, y), hills.natural_at), bridge_map.ways, bridge_map.nodes, bridge_map.cells, scale)
 	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color, hills)
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale, map.is_sea, map.around)
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var railways = bridge_map.ways.values().filter(func(way): return way.tags.get("railway", "") in Railways.DRAWN)
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale, hills)
 	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y), hills)
+	if hills != null:
+		RoadProfiles.add_supports(elevations, bridge_map.ways, bridge_map.nodes, hills.profiles, TILE_SIZE, scale, hills)
 	var towers = BridgeStructures.parse_towers(map.towers, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y), towers, hills)
 	var highways = AdvanceSigns.parse(map.highways, func(lon, lat): return pos_in_tile(lon, lat, x, y))

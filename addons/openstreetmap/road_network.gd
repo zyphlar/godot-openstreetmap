@@ -82,7 +82,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	var roads = [ ]
 	var crossing_ways = { }
 	for way in ways:
-		_add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations, tunnels)
+		_add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations, tunnels, terrain)
 	var uses = { }
 	for road in roads:
 		if road.level != PATH:
@@ -173,7 +173,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	_order_footways(pieces, scale)
 	for piece in pieces+rails:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "is_merge", "is_side", "start_tangent", "end_tangent", "elevation", "area", "guide", "box", "extra_stations", "terrain" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "is_merge", "is_side", "start_tangent", "end_tangent", "elevation", "profile", "area", "guide", "box", "extra_stations", "terrain" ]:
 				piece.erase(key)
 			if terrain == null:
 				piece.erase("grounds")
@@ -227,7 +227,7 @@ static func _circle(center, radius) -> PackedVector2Array:
 		points.append(center+Vector2(radius, 0).rotated(TAU*i/32))
 	return points
 
-static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations, tunnels):
+static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations, tunnels, terrain):
 	var tags = way.tags
 	var highway = tags.get("highway", "")
 	if highway in HIDDEN or tags.get("indoor", "no") == "yes" or (tags.get("tunnel", "no") == "yes" and !tunnels.has(way.get("id", ""))):
@@ -247,13 +247,22 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		for ref in refs:
 			crossing_ways[ref] = tags
 	var elevation = elevations.get(way.get("id", ""))
+	var profile = terrain.profiles.get(way.get("id", "")) if terrain != null else null
 	if tags.get("oneway", "") == "-1":
 		refs.reverse()
+		if profile != null:
+			var length = profile.distances[-1]
+			profile = { distances = PackedFloat32Array(Array(profile.distances).map(func(d): return length-d)), heights = profile.heights.duplicate() }
+			profile.distances.reverse()
+			profile.heights.reverse()
 		if elevation != null:
 			var length = elevation.distances[-1]
-			elevation = { distances = PackedFloat32Array(Array(elevation.distances).map(func(d): return length-d)), heights = elevation.heights.duplicate(), is_bridge = elevation.is_bridge }
-			elevation.distances.reverse()
-			elevation.heights.reverse()
+			elevation = { distances = PackedFloat32Array(Array(elevation.distances).map(func(d): return length-d)), heights = elevation.heights.duplicate(), grounds = elevation.grounds.duplicate(), is_bridge = elevation.is_bridge }
+			if elevations[way.id].has("supports"):
+				elevation.supports = elevations[way.id].supports.duplicate()
+			for list in elevation.values():
+				if list is PackedFloat32Array:
+					list.reverse()
 	var lanes = Lanes.parse(tags, drive_on_left)
 	var kind = highway.trim_suffix("_link")
 	var level = PATH if highway in PATHS else SERVICE if highway == "service" else ROAD
@@ -285,6 +294,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		name = tags.get("name", ""),
 		layer = clampi(int(tags.get("layer", "0")), 0, 5) if elevation == null else 0,
 		elevation = elevation,
+		profile = profile,
 		is_raised = elevation != null,
 		is_bridge = elevation != null and elevation.is_bridge,
 		is_tunnel = tunnels.has(way.get("id", "")),
@@ -773,6 +783,9 @@ static func _add_stations(piece, rect, scale):
 	piece.tilts = PackedFloat32Array()
 	# Heights of the ground below the middle, and raised pieces count from there
 	piece.grounds = PackedFloat32Array()
+	# Tells from 0 to 1 where a road stands on walls because a lower one beside it needs the ground
+	piece.supports = PackedFloat32Array()
+	var has_supports = piece.is_raised and piece.elevation.has("supports")
 	var vertex = 0
 	for s in stations:
 		if !piece.s.is_empty() and s-piece.s[-1] < 0.01:
@@ -790,7 +803,8 @@ static func _add_stations(piece, rect, scale):
 		piece.positions.append(position)
 		piece.tilts.append(0.0)
 		if piece.get("terrain") != null:
-			piece.grounds.append(piece.terrain.smooth_at(position))
+			piece.grounds.append(scale*Elevation.height_at(piece.elevation, piece.elevation_offset+s, "grounds") if piece.is_raised else scale*Elevation.height_at(piece.profile, piece.elevation_offset+s) if piece.get("profile") != null else piece.terrain.smooth_at(position))
+		piece.supports.append(Elevation.height_at(piece.elevation, piece.elevation_offset+s, "supports") if has_supports else 0.0)
 		piece.heights.append(Elevation.height_at(piece.elevation, piece.elevation_offset+s)*scale if piece.is_raised else 0.0)
 		piece.offsets.append(offsets[vertex].lerp(offsets[vertex+1], t))
 		var bounds = piece.base_bounds.duplicate()
@@ -894,28 +908,17 @@ static func height_at(piece: Dictionary, s: float, offset: float = 0.0) -> float
 static func slant_at(piece: Dictionary, i: int, t: float, point: Vector2) -> float:
 	if !piece.is_raised or piece.get("terrain") == null:
 		return 0.0
-	var share = smoothstep(0.0, LOW, abs(lerp(piece.heights[i], piece.heights[i+1], t)))
+	var share = 1.0 if piece.is_bridge else max(smoothstep(0.0, LOW, abs(lerp(piece.heights[i], piece.heights[i+1], t))), lerp(piece.supports[i], piece.supports[i+1], t))
 	return share*(lerp(piece.grounds[i], piece.grounds[i+1], t)-piece.terrain.ground_at(point)) if share > 0 else 0.0
 
-# Ramps bend with the ground until they reach this height in units, and become as straight as a bridge on the way
+# Ramps and the ends of walls bend with the ground until they reach this height in units, and become as straight as a bridge on the way
 const LOW = 1.5
 
 static func is_low(piece: Dictionary, i: int) -> bool:
-	return max(abs(piece.heights[i]), abs(piece.heights[i+1])) < LOW
+	return !piece.is_bridge and min(piece.supports[i], piece.supports[i+1]) < 1 and max(abs(piece.heights[i]), abs(piece.heights[i+1])) < LOW
 
 static func is_visible_at(piece: Dictionary, s: float) -> bool:
 	return piece.visible[clampi(piece.s.bsearch(s)-1, 0, piece.visible.size()-1)] == 1
-
-# Lists the streets that make the ground level across their width, with their points and half of their width
-static func ground_strips(ways: Dictionary, nodes: Dictionary, scale: float) -> Array:
-	var result = [ ]
-	for way in ways.values():
-		var tags = way.tags
-		if !tags.has("highway") or tags.highway in HIDDEN+PATHS or way.refs.size() < 2 or tags.get("area", "no") == "yes" or tags.get("tunnel", "no") != "no" or Elevation.is_bridge(tags):
-			continue
-		var bounds = lane_bounds(Lanes.parse(tags, false), tags, scale, false)
-		result.append({ points = _points(way.refs, nodes), reach = max(-bounds[0], bounds[-1]) })
-	return result
 
 # Signs stand beside the road on the side that traffic drives on
 static func _place_sign(piece, control, scale, drive_on_left) -> Dictionary:
@@ -1376,7 +1379,7 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 				insets[side] = 0.5*overlaps[0]
 				insets[side+2] = 0.5*overlaps[2]
 			var is_open = _is_above_road(PackedVector2Array([ quad[0], quad[1], quad[3], quad[2] ]), min(heights[0], heights[1]), below, scale) or (piece.is_bridge and min(heights[0], heights[1]) > (DECK_THICKNESS+CREEK_SPACE)*scale and _is_above_creek([ quad[0], quad[1], quad[3], quad[2] ], creeks))
-			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
+			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_bridge = !is_low(piece, i), is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
 			# Decks are hollow, so their ends get closed wherever the same kind doesn't continue
 			var continues = last != null and last_index == i-1 and last.is_grounded == deck.is_grounded
 			deck.ends = [ !continues, true ]

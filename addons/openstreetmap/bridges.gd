@@ -37,8 +37,10 @@ func build(data) -> Mesh:
 	var surface = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var network = data.road_network
+	var low_surface = SurfaceTool.new()
+	low_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for deck in all_decks(network):
-		add_deck(surface, deck, network.scale)
+		add_deck(low_surface if _is_low(deck) else surface, deck, network.scale)
 	for pier in network.piers:
 		add_pier(surface, pier, network.scale)
 	for wall in network.cutting_walls:
@@ -46,6 +48,7 @@ func build(data) -> Mesh:
 	add_passages(surface, network)
 	var result = ArrayMesh.new()
 	_finish(result, surface, data.terrain)
+	_finish(result, low_surface, data.terrain, true)
 	# Structures have true elevations already
 	surface = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -56,11 +59,17 @@ func build(data) -> Mesh:
 	_finish(result, surface, null)
 	return result
 
-func _finish(result: ArrayMesh, surface: SurfaceTool, terrain):
+# Low ramps bend with the ground like the road on them
+static func _is_low(deck) -> bool:
+	return !deck.get("is_bridge", false) and Array(deck.heights).all(func(height): return abs(height) < Network.LOW)
+
+func _finish(result: ArrayMesh, surface: SurfaceTool, terrain, bends = false):
 	var arrays = surface.commit_to_arrays()
 	if arrays[Mesh.ARRAY_VERTEX] == null or arrays[Mesh.ARRAY_VERTEX].is_empty():
 		return
-	if terrain != null:
+	if bends:
+		arrays = terrain.drape(arrays)
+	elif terrain != null:
 		arrays[Mesh.ARRAY_VERTEX] = Terrain.raise(arrays[Mesh.ARRAY_VERTEX], terrain.grid, terrain.size)
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	result.surface_set_material(result.get_surface_count()-1, material)
@@ -85,7 +94,7 @@ static func all_decks(network) -> Array:
 						for edge in [ ring, ring+1 ]:
 							points.append(junction.center.lerp(corner[0].points[corner[1]], float(edge)/rings))
 							heights.append(corner[0].heights[edge][corner[1]])
-					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_grounded = junction.is_grounded, ends = [ false, false ], mouth = is_mouth and ring == rings-1 and junction.is_grounded, is_covered = junction.is_covered })
+					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_grounded = junction.is_grounded, is_bridge = junction.is_bridge, ends = [ false, false ], mouth = is_mouth and ring == rings-1 and junction.is_grounded, is_covered = junction.is_covered })
 	return decks
 
 # Decks are sorted into squares of this many tile units
@@ -266,10 +275,11 @@ static func _add_triangle(surface, a: Vector3, b: Vector3, c: Vector3, color: Co
 # Returns triangles that vehicles and people drive on and bump into
 static func collision_faces(network, terrain) -> PackedVector3Array:
 	var faces = PackedVector3Array()
+	var low_faces = PackedVector3Array()
 	var scale = network.scale
 	for deck in all_decks(network):
 		var top = corners(deck, 0.0)
-		_add_faces(faces, [ top[0], top[1], top[3], top[2] ])
+		_add_faces(low_faces if _is_low(deck) else faces, [ top[0], top[1], top[3], top[2] ])
 		if Cuttings.is_cut(deck.heights):
 			continue
 		for i in range(2):
@@ -304,6 +314,7 @@ static func collision_faces(network, terrain) -> PackedVector3Array:
 		var top = Vector3(0, wall.top, 0)
 		_add_faces(faces, [ from, to, to+top, from+top ])
 	faces = Terrain.raise(faces, terrain.grid, terrain.size)
+	faces.append_array(terrain.drape_faces(low_faces))
 	for beam in network.beams:
 		if beam.is_solid:
 			for axis in beam_axes(beam):

@@ -244,7 +244,7 @@ static func _beside(chain, point, normal):
 			var line = part.line
 			var s = part.to-place if part.is_reversed else place-part.from
 			var is_flipped = (_direction_at(chain, place).dot(Vector2(normal.y, -normal.x)) < 0) != part.is_reversed
-			return { left = offset-line.right if is_flipped else offset+line.left, right = offset-line.left if is_flipped else offset+line.right, height = line.scale*Elevation.height_at(line.profile, s)+(line.terrain.smooth_at(_point_on(line.points, line.distances, s)) if line.terrain != null else 0.0), lanes = line.lanes, is_path = chain.is_path }
+			return { left = offset-line.right if is_flipped else offset+line.left, right = offset-line.left if is_flipped else offset+line.right, height = line.scale*Elevation.height_at(line.profile, s)+line.scale*Elevation.height_at(line.profile, s, "grounds"), lanes = line.lanes, is_path = chain.is_path }
 	return null
 
 static func _belongs_to(chain, bridge, scale) -> bool:

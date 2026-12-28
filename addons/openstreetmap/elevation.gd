@@ -110,8 +110,8 @@ static func _hill_above(way: Dictionary, nodes: Dictionary, terrain, scale: floa
 	var length = 0.0
 	for i in range(1, way.refs.size()):
 		length += nodes[way.refs[i-1]].distance_to(nodes[way.refs[i]])
-	var from = terrain.smooth_at(nodes[way.refs[0]])
-	var to = terrain.smooth_at(nodes[way.refs[-1]])
+	var from = terrain.natural_at(nodes[way.refs[0]])
+	var to = terrain.natural_at(nodes[way.refs[-1]])
 	var result = 0.0
 	var before = 0.0
 	for i in range(1, way.refs.size()):
@@ -120,7 +120,7 @@ static func _hill_above(way: Dictionary, nodes: Dictionary, terrain, scale: floa
 		var count = ceili(a.distance_to(b)/(STEP*scale))
 		for j in range(count):
 			var t = float(j)/count
-			result = max(result, terrain.smooth_at(a.lerp(b, t))-lerpf(from, to, (before+t*a.distance_to(b))/length))
+			result = max(result, terrain.natural_at(a.lerp(b, t))-lerpf(from, to, (before+t*a.distance_to(b))/length))
 		before += a.distance_to(b)
 	return result/scale
 
@@ -173,27 +173,23 @@ static func _box(way, nodes) -> Rect2:
 # Pass a bit mask of the CELLS that every way was found in
 static func build_tile(ways: Dictionary, nodes: Dictionary, cells: Dictionary, size: float, scale: float, tunnel_ids: Dictionary, place: Vector2i, terrain = null) -> Dictionary:
 	var views = [ ]
-	for corner in CORNERS:
-		var mask = 0
-		for i in range(CELLS.size()):
-			if CELLS[i].x in [ 0, 2*corner.x-1 ] and CELLS[i].y in [ 0, 2*corner.y-1 ]:
-				mask |= 1 << i
-		var own = { }
-		for id in ways:
-			if cells[id] & mask != 0:
-				own[id] = ways[id]
-		views.append(_build_corner(place+corner, own, tunnel_ids, build.bind(own, nodes, Rect2(size*Vector2(corner-Vector2i.ONE), 2.0*size*Vector2.ONE), scale, tunnel_ids, terrain)))
+	for i in range(CORNERS.size()):
+		var corner = CORNERS[i]
+		var own = ways_at_corner(ways, cells, corner)
+		# Tiles at the edge of the stored maps may know fewer ways
+		var key = [ "bridges", place+corner, hash(own.keys()), hash(own.keys().map(func(id): return tunnel_ids.get(id))) ]
+		views.append(solve_once(key, build.bind(own, nodes, Rect2(size*Vector2(corner-Vector2i.ONE), 2.0*size*Vector2.ONE), scale, tunnel_ids, terrain.corner_view(i) if terrain != null else null)))
 	var result = { }
 	for id in ways:
 		var profiles = views.map(func(view): return view.get(id))
 		if profiles.any(func(profile): return profile != null):
-			var profile = _blend(profiles, ways[id], nodes, size)
+			var profile = blend(profiles, ways[id], nodes, size)
 			if Array(profile.heights).max() > 0.02 or Cuttings.is_cut(profile.heights):
 				result[id] = profile
 	return result
 
 # Four tiles share every corner, and jobs that need the same one wait for the first
-const MAX_RECENT_CORNERS = 40
+const MAX_RECENT_CORNERS = 80
 static var recent_corners = { }
 static var corner_lock = Mutex.new()
 
@@ -203,11 +199,20 @@ static func forget_corners():
 	recent_corners.clear()
 	corner_lock.unlock()
 
-static func _build_corner(place: Vector2i, ways: Dictionary, tunnel_ids: Dictionary, method: Callable) -> Dictionary:
-	var ids = ways.keys()
+# Returns the ways in the four tiles around a corner, in the same order for all of them
+static func ways_at_corner(ways: Dictionary, cells: Dictionary, corner: Vector2i) -> Dictionary:
+	var mask = 0
+	for i in range(CELLS.size()):
+		if CELLS[i].x in [ 0, 2*corner.x-1 ] and CELLS[i].y in [ 0, 2*corner.y-1 ]:
+			mask |= 1 << i
+	var ids = ways.keys().filter(func(id): return cells[id] & mask != 0)
 	ids.sort()
-	# Tiles at the edge of the stored maps may know fewer ways
-	var key = [ place, hash(ids), hash(ids.map(func(id): return tunnel_ids.get(id))) ]
+	var result = { }
+	for id in ids:
+		result[id] = ways[id]
+	return result
+
+static func solve_once(key: Array, method: Callable) -> Dictionary:
 	corner_lock.lock()
 	var entry = recent_corners.get(key, { lock = Mutex.new() })
 	recent_corners.erase(key)
@@ -222,7 +227,7 @@ static func _build_corner(place: Vector2i, ways: Dictionary, tunnel_ids: Diction
 	return entry.profiles
 
 # Every corner counts fully beside it and not at all on the opposite sides of the tile
-static func _blend(profiles: Array, way, nodes, size: float) -> Dictionary:
+static func blend(profiles: Array, way, nodes, size: float) -> Dictionary:
 	var places = { }
 	for profile in profiles:
 		if profile != null:
@@ -232,6 +237,9 @@ static func _blend(profiles: Array, way, nodes, size: float) -> Dictionary:
 	order.sort()
 	var distances = PackedFloat32Array(order.map(func(key): return places[key]))
 	var heights = PackedFloat32Array()
+	var grounds = PackedFloat32Array()
+	# Heights above the ground are zero where a corner doesn't list them, and all others need a corner that knows them
+	var is_relative = profiles.any(func(profile): return profile != null and profile.has("grounds"))
 	var segment = 0
 	var start = 0.0
 	var length = nodes[way.refs[0]].distance_to(nodes[way.refs[1]])
@@ -244,12 +252,18 @@ static func _blend(profiles: Array, way, nodes, size: float) -> Dictionary:
 		var right = smoothstep(0.0, size, point.x)
 		var bottom = smoothstep(0.0, size, point.y)
 		var height = 0.0
+		var ground = 0.0
+		var total = 0.0
 		for i in range(CORNERS.size()):
-			var weight = (right if CORNERS[i].x == 1 else 1.0-right)*(bottom if CORNERS[i].y == 1 else 1.0-bottom)
-			if profiles[i] != null and weight > 0:
+			var weight = max((right if CORNERS[i].x == 1 else 1.0-right)*(bottom if CORNERS[i].y == 1 else 1.0-bottom), 0.000001)
+			if profiles[i] != null:
+				total += weight
 				height += weight*height_at(profiles[i], distance)
-		heights.append(height)
-	return { distances = distances, heights = heights, is_bridge = is_bridge(way.tags) }
+				if is_relative:
+					ground += weight*height_at(profiles[i], distance, "grounds")
+		heights.append(height if is_relative else height/total)
+		grounds.append(ground/total)
+	return { distances = distances, heights = heights, grounds = grounds, is_bridge = is_bridge(way.tags) }
 
 # Returns distances and heights along every way that leaves the ground in or near the area, by way id
 static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float, tunnel_ids: Dictionary = { }, terrain = null) -> Dictionary:
@@ -280,7 +294,7 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 	crossings.append_array(_find_overlaps(tunnels.filter(func(way): return tunnel_ids[way.id] == 0), bridges, ways, boxes, nodes, scale))
 	var roads = _make_graph(ways, boxes, uses, nodes, scale, bridges.filter(func(way): return !_is_path(way))+tunnels, false)
 	_find_spans(roads, terrain, scale)
-	var sinks = _find_sinks(roads, tunnel_ids, terrain)
+	var sinks = _find_sinks(roads, tunnel_ids, terrain, scale)
 	var meetings = _find_meetings(roads, ways, scale)
 	_link_merging_roads(roads, meetings, scale)
 	_level_intersections(roads, meetings, scale)
@@ -335,10 +349,12 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 		for id in graph.samples:
 			var samples = graph.samples[id]
 			var heights = PackedFloat32Array()
+			var grounds = PackedFloat32Array()
 			for index in samples.indexes:
 				heights.append(max(0.0, _ease(all[index])+graph.spans[index])-(0.0 if depths.is_empty() else _ease(depths[index]))-solution[3].get(index, 0.0))
+				grounds.append(graph.grounds[index])
 			if Array(heights).max() > 0.02 or Cuttings.is_cut(heights):
-				result[id] = { distances = samples.distances, heights = heights, is_bridge = samples.is_bridge }
+				result[id] = { distances = samples.distances, heights = heights, grounds = grounds, is_bridge = samples.is_bridge }
 	return result
 
 # Lists the places where people cross a road on foot or by bike without a bridge
@@ -398,10 +414,13 @@ static func _ease(height: float) -> float:
 	height = max(height-FLAT, 0.0)
 	return height*height/(2.0*FOOT) if height < FOOT else height-0.5*FOOT
 
+static func new_graph(step: float, for_paths: bool) -> Dictionary:
+	return { points = PackedVector2Array(), to = [ ], cost = [ ], ids = { }, samples = { }, on_bridge = PackedByteArray(), step = step, for_paths = for_paths }
+
 # Nodes lie where ways meet and at even distances between them, and bends in between don't count
 static func _make_graph(ways, boxes, uses, nodes, scale, bridges, for_paths, for_rails = false) -> Dictionary:
 	var step = PATH_STEP if for_paths else STEP
-	var graph = { points = PackedVector2Array(), to = [ ], cost = [ ], ids = { }, samples = { }, on_bridge = PackedByteArray(), step = step, for_paths = for_paths }
+	var graph = new_graph(step, for_paths)
 	var areas = bridges.map(func(way): return boxes[way.id].grow(APPROACH*scale)) if !bridges.is_empty() else [ ]
 	for id in boxes:
 		var way = ways[id]
@@ -752,26 +771,41 @@ static func _find_spans(graph, terrain, scale: float):
 	graph.grounds.resize(graph.points.size())
 	if terrain == null:
 		return
+	graph.lines = _known_lines(graph, terrain)
 	for index in range(graph.points.size()):
-		graph.grounds[index] = terrain.smooth_at(graph.points[index])/scale
-	var lines = _straight_lines(graph, graph.on_bridge)
+		graph.grounds[index] = graph.lines[index] if graph.lines.has(index) and !_is_off_ground(graph, index) else terrain.smooth_at(graph.points[index])/scale
+		# Bridges keep to their line where the ground of another road beside them is higher
+		if graph.on_bridge[index] and graph.lines.has(index):
+			graph.grounds[index] = min(graph.grounds[index], graph.lines[index])
+	var lines = graph.lines if !graph.lines.is_empty() else _straight_lines(graph, graph.on_bridge)
 	for index in lines:
-		graph.spans[index] = max(0.0, lines[index]-graph.grounds[index])
+		if graph.on_bridge[index]:
+			graph.spans[index] = max(0.0, lines[index]-graph.grounds[index])
+
+# Returns the heights that road_profiles.gd found for the nodes of a graph, in meters above the sea
+static func _known_lines(graph, terrain) -> Dictionary:
+	var result = { }
+	for id in graph.samples:
+		var profile = terrain.profiles.get(id)
+		if profile != null:
+			var samples = graph.samples[id]
+			for i in range(samples.indexes.size()):
+				result[samples.indexes[i]] = height_at(profile, samples.distances[i])
+	return result
+
+static func _is_off_ground(graph, index: int) -> bool:
+	return graph.on_bridge[index] == 1 and Array(graph.to[index]).all(func(other): return graph.on_bridge[other] == 1)
 
 # Finds how far the hill above every tunnel reaches when the tunnel runs straight from one end to the other, in meters
-static func _find_sinks(graph, tunnel_ids: Dictionary, terrain) -> Dictionary:
+static func _find_sinks(graph, tunnel_ids: Dictionary, terrain, scale: float) -> Dictionary:
 	var result = { }
 	if terrain == null:
 		return result
-	var is_below = PackedByteArray()
-	is_below.resize(graph.points.size())
 	for id in tunnel_ids:
 		if tunnel_ids[id] > 0 and graph.samples.has(id):
-			for index in graph.samples[id].indexes:
-				is_below[index] = 1
-	var lines = _straight_lines(graph, is_below)
-	for index in lines:
-		result[index] = max(0.0, graph.grounds[index]-lines[index])
+			for index in graph.samples[id].indexes.slice(1, -1):
+				graph.grounds[index] = terrain.smooth_at(graph.points[index])/scale
+				result[index] = max(0.0, graph.grounds[index]-graph.lines.get(index, graph.grounds[index]))
 	return result
 
 # Returns the heights of straight lines through all chosen nodes, from the ground at one end to the ground at the other
@@ -1015,7 +1049,7 @@ static func _through_roads(graph, heights, index) -> Array:
 	return result
 
 # Returns the height at a distance along a profile from build
-static func height_at(profile: Dictionary, distance: float) -> float:
+static func height_at(profile: Dictionary, distance: float, key = "heights") -> float:
 	var i = clampi(profile.distances.bsearch(distance)-1, 0, profile.distances.size()-2)
 	var t = clamp(inverse_lerp(profile.distances[i], profile.distances[i+1], distance), 0.0, 1.0)
-	return lerp(profile.heights[i], profile.heights[i+1], t)
+	return lerp(profile[key][i], profile[key][i+1], t)
