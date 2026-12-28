@@ -15,10 +15,28 @@ var collision_exception=[]
 @export var stops_at_walls=false
 @export var max_height = 2.0
 var min_height = 0
+# People on foot keep looking where the player turns the camera, and vehicles look ahead again after a while
+@export var keeps_look=false
+# Radians for every unit that a finger or the mouse moves, and for every second of a gamepad stick
+const DRAG_SPEED = 0.005
+const STICK_SPEED = 2.2
+const STICK_DEAD_ZONE = 0.15
+const LOOK_SECONDS = 2.0
+# How low and high the camera gets around its target in radians, and how far it tilts up below that
+const MIN_ELEVATION = -0.05
+const MAX_ELEVATION = 1.3
+const MAX_TILT = 0.9
+
+# Where the camera would be without free look. Set it to null after moving the camera to another place
+var chase = null
+# Turn and height that the player added by dragging
+var look = Vector2.ZERO
+var idle_time = 0.0
+var is_dragging = false
 
 func _physics_process(dt):
 	var target  = get_parent().get_global_transform().origin
-	var pos = get_global_transform().origin
+	var pos = get_global_transform().origin if chase == null else chase
 	var up = Vector3(0,1,0)
 
 	var delta = pos - target
@@ -35,6 +53,16 @@ func _physics_process(dt):
 		delta.y = min_height
 
 	pos = target + delta
+	chase = pos
+	update_look(dt)
+	var tilt = 0.0
+	if look != Vector2.ZERO:
+		var flat = Vector2(delta.x, delta.z)
+		var elevation = atan2(delta.y, flat.length())+look.y
+		tilt = clamp(MIN_ELEVATION-elevation, 0.0, MAX_TILT)
+		elevation = clamp(elevation, MIN_ELEVATION, MAX_ELEVATION)
+		var side = flat.normalized().rotated(-look.x)
+		pos = target+delta.length()*Vector3(side.x*cos(elevation), sin(elevation), side.y*cos(elevation))
 	# Hills must not cover the camera
 	var map = get_tree().current_scene.get_node_or_null("Map") if get_tree().current_scene != null else null
 	if map != null and osm.terrain and target.y > map.ground_at(Vector2(target.x, target.z))-0.3:
@@ -47,11 +75,45 @@ func _physics_process(dt):
 			pos = target.lerp(hit.position, 0.9)
 
 	look_at_from_position(pos,target,up)
+	rotate_object_local(Vector3.RIGHT, tilt)
 
 	# TODO: turn a little up or down
 	var t = get_transform()
 	t.basis = Basis(t.basis[0], deg_to_rad(angle_v_adjust)) * t.basis
 	set_transform(t)
+
+# Fingers that started on a button or stick never get here
+func _unhandled_input(event):
+	if !current:
+		return
+	if event is InputEventMouseButton and event.button_index in [ MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT ]:
+		is_dragging = event.pressed and event.device != InputEvent.DEVICE_ID_EMULATION
+	elif event is InputEventScreenDrag or (event is InputEventMouseMotion and is_dragging):
+		add_look(DRAG_SPEED*event.relative)
+
+func add_look(change: Vector2):
+	idle_time = 0.0
+	look.x = wrapf(look.x-change.x, -PI, PI)
+	look.y = clamp(look.y+change.y, MIN_ELEVATION-MAX_TILT-MAX_ELEVATION, MAX_ELEVATION)
+
+func update_look(dt):
+	var stick = Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
+	if current and stick.length() > STICK_DEAD_ZONE:
+		add_look(STICK_SPEED*dt*stick)
+	idle_time += dt
+	if keeps_look:
+		# The camera follows from its new side
+		var offset = chase-(get_parent().global_position)
+		chase = get_parent().global_position+offset.rotated(Vector3.UP, look.x)
+		look.x = 0.0
+	elif idle_time > LOOK_SECONDS and !is_dragging and get_speed() > 1.0:
+		look = look.lerp(Vector2.ZERO, 1.0-exp(-3.0*dt))
+		if look.length() < 0.01:
+			look = Vector2.ZERO
+
+func get_speed() -> float:
+	var body = get_parent().get_parent()
+	return body.linear_velocity.length() if body is RigidBody3D else 0.0
 
 func _ready():
 	var node = self

@@ -32,3 +32,4 @@ script = ExtResource("3")
 min_distance = 2.0
 max_distance = 3.5
 stops_at_walls = true
+keeps_look = true

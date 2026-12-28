@@ -15,6 +15,8 @@ Open the project in Godot 4.8 and run it, then choose a place and a demo in the 
 - **Simple demo**: map view, arrow keys to move, drag to rotate, wheel to zoom
 - **Vehicle demo**: arrow keys to drive, space to brake, and E to get out and in. On foot, the arrow keys walk and space jumps, also onto cars and low roofs. Helipads have a helicopter, and runways also have a biplane. Space and shift climb and descend in both, and up and down change the speed. The biplane needs a few seconds on the runway first. The top speed of the car is 75 mph, which `MAX_SPEED` in `vehicle.gd` sets
 
+Drag the view with the mouse or a finger to look around in the vehicle demo, or use the right stick of a gamepad. The camera returns behind a moving vehicle after two seconds.
+
 Phones get a stick and buttons on the screen, and two fingers zoom in the simple demo. Upright phones drive the car with the stick alone, where pulling back brakes first and then reverses. The Full screen button is there on computers, where F11 does the same, and in browsers where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
 
 The red end of the compass at the top points north, and the vehicle demo shows your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both. `openstreetmap_demos/driver.gd` knows what the player controls, and any vehicle in the group `vehicles` can be next. `openstreetmap_demos/aircraft/hangar.gd` parks the aircraft, and `airfields.gd` in the addon finds their places and draws runways, taxiways and helipads.

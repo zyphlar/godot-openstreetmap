@@ -84,6 +84,8 @@ func control(next):
 	if old_camera != null and old_camera != camera:
 		camera.far = max(camera.far, old_camera.far if osm.terrain else 0.0)
 		camera.global_transform = old_camera.global_transform
+		camera.chase = null
+		camera.look = Vector2.ZERO
 		camera.reset_physics_interpolation()
 	camera.make_current()
 	changed.emit()

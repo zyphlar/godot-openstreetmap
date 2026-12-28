@@ -9,10 +9,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea.
 - Distant hills are a single color without woods, roads or buildings.
 
-## Smaller things
-- The touch controls are about 20 percent smaller in the Android app than in mobile browsers. Make them as large in the app.
-- Let players look around freely by dragging the view, with a finger, the mouse or the right stick of a gamepad.
-
 ## Better flying
 - Aircraft make no sound.
 - The ground ends at the edge of the loaded tiles on flat ground, which is easy to see from the air. Hills already have `horizon.gd` for that.
