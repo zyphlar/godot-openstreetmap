@@ -17,6 +17,11 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Make the planes quieter.
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
 
+## Fix the Golden Gate Bridge
+- Clear the road at the north end. The buildings mapped for the tower and its base stand in the way, and nobody can drive through.
+- Make the cables fit the towers and the deck.
+- Put the toll booths at the south end on top of the road, because they sink into it.
+
 ## More to drive
 - Make the joystick more forgiving for walking and the helicopter, because it's easy to end up turning in a spiral.
 - Add bicycles to ride, which stand at some of the mapped bike racks.
