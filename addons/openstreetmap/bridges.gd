@@ -62,9 +62,9 @@ func build(data) -> Mesh:
 	_finish(result, surface, null)
 	return result
 
-# Low ramps bend with the ground like the road on them
+# Low ramps bend with the ground like the road on them, and junctions stay straight like theirs
 static func _is_low(deck) -> bool:
-	return !deck.get("is_bridge", false) and Array(deck.heights).all(func(height): return abs(height) < Network.LOW)
+	return !deck.get("is_bridge", false) and !deck.get("is_junction", false) and Array(deck.heights).all(func(height): return abs(height) < Network.LOW)
 
 func _finish(result: ArrayMesh, surface: SurfaceTool, terrain, bends = false):
 	var arrays = surface.commit_to_arrays()
@@ -77,28 +77,41 @@ func _finish(result: ArrayMesh, surface: SurfaceTool, terrain, bends = false):
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	result.surface_set_material(result.get_surface_count()-1, material)
 
-# Junctions become rings around their center, with a wall along every corner
+# Junctions become rings around their center that match the road surface, and a strip along every corner that carries the wall
 static func all_decks(network) -> Array:
 	var decks = network.decks.duplicate()
 	for junction in network.junctions:
 		if !junction.is_raised:
 			continue
-		for i in range(junction.sides.size()):
-			var side = junction.sides[i]
-			for j in range(side.points.size()):
-				var is_mouth = j == side.points.size()-1
-				var next = junction.sides[(i+1)%junction.sides.size()] if is_mouth else side
-				var k = 0 if is_mouth else j+1
-				var rings = side.heights.size()-1
-				for ring in range(rings):
-					var points = PackedVector2Array()
-					var heights = PackedFloat32Array()
-					for corner in [ [ side, j ], [ next, k ] ]:
-						for edge in [ ring, ring+1 ]:
-							points.append(junction.center.lerp(corner[0].points[corner[1]], float(edge)/rings))
-							heights.append(corner[0].heights[edge][corner[1]])
-					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_grounded = junction.is_grounded, is_bridge = junction.is_bridge, is_flush = junction.get("is_flush", false), ends = [ false, false ], mouth = is_mouth and ring == rings-1 and junction.is_grounded, is_covered = junction.is_covered })
+		var count = junction.outline.size()
+		var rings = junction.heights.size()-1
+		# The outline has the left end of a road and then the corner to the next road, for every road
+		var mouths = { }
+		var start = 0
+		for side in junction.sides:
+			mouths[start] = true
+			for i in range(side.points.size()-1):
+				var points = PackedVector2Array()
+				var heights = PackedFloat32Array()
+				for k in [ i, i+1 ]:
+					points.append_array([ junction.outline[start+1+k], side.points[k] ])
+					heights.append_array([ junction.heights[-1][start+1+k], side.heights[-1][k] ])
+				decks.append(_junction_deck(junction, points, heights, side.walls[i], [ junction.is_grounded and i == 0, junction.is_grounded and i == side.points.size()-2 ]))
+			start += side.points.size()+1
+		for i in range(count):
+			var next = (i+1)%count
+			for ring in range(rings):
+				var points = PackedVector2Array()
+				var heights = PackedFloat32Array()
+				for k in [ i, next ]:
+					for edge in [ ring, ring+1 ]:
+						points.append(junction.center.lerp(junction.outline[k], float(edge)/rings))
+						heights.append(junction.heights[edge][k])
+				decks.append(_junction_deck(junction, points, heights, false, [ false, false ], mouths.has(i) and ring == rings-1 and junction.is_grounded))
 	return decks
+
+static func _junction_deck(junction, points: PackedVector2Array, heights: PackedFloat32Array, has_wall: bool, ends: Array, is_mouth = false) -> Dictionary:
+	return { points = points, heights = heights, walls = [ false, has_wall ], is_grounded = junction.is_grounded, is_bridge = junction.is_bridge, is_flush = junction.get("is_flush", false), ends = ends, mouth = is_mouth, is_covered = junction.is_covered, is_junction = true }
 
 # Decks are sorted into squares of this many tile units
 const CELL = 20.0

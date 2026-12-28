@@ -52,25 +52,25 @@ static func neighbors(piece, raised: Array) -> Array:
 static func _follows(piece, other) -> bool:
 	return piece.get("is_link", false) and !other.get("is_link", false) and other.level > 0
 
-# Returns the height at any point of a junction between the given pieces
-static func height_at(p: Vector2, ends: Array, raised: Array, scale: float) -> float:
+# Returns the height at any point of a junction between the given pieces, which enter it along the lines in edges
+static func height_at(p: Vector2, ends: Array, edges: Array, raised: Array, scale: float) -> float:
 	var box = Rect2(p, Vector2.ZERO)
-	return _junction_height(p, _parts_near(ends, box, scale, true), _parts_near(raised.filter(func(piece): return piece.level > 0 and piece.area.has_point(p)), box, scale), scale)-_ground_at(ends, p)
+	return _junction_height(p, _parts_near(ends, box, scale, true), edges, _parts_near(raised.filter(func(piece): return piece.level > 0 and piece.area.has_point(p)), box, scale), scale)-_ground_at(ends, p)
 
 static func _ground_at(ends: Array, p: Vector2) -> float:
 	return ends[0].terrain.ground_at(p) if ends[0].get("terrain") != null else 0.0
 
-static func _junction_height(p: Vector2, ends: Array, near: Array, scale: float) -> float:
-	var nearest = INF
-	var own = null
-	var height = 0.0
-	for part in ends:
-		var place = _locate(p, part)
-		if place.x+place.y < nearest:
-			nearest = place.x+place.y
-			height = place.z
-			own = part.piece
-	return _blend(p, height, near.filter(func(part): return !is_same(part.piece, own)), scale)
+# Every road sets the height where it enters a junction, and all of them mix in between
+static func _junction_height(p: Vector2, ends: Array, edges: Array, near: Array, scale: float) -> float:
+	var total = 0.0
+	var sum = 0.0
+	for i in range(ends.size()):
+		var part = ends[i]
+		var distance = p.distance_to(Geometry2D.get_closest_point_to_segment(p, edges[i][0], edges[i][1]))/scale
+		var weight = 1.0/max(distance*distance, 0.0001)
+		total += weight
+		sum += weight*_blend(p, _locate(p, part).z, near.filter(func(other): return !is_same(other.piece, part.piece)), scale)
+	return sum/total
 
 # Limits pieces to the segments that may reach into a box, because long ones take most of the time
 static func _parts_near(pieces: Array, box: Rect2, scale: float, keep_all = false) -> Array:
@@ -97,7 +97,7 @@ static func ring_count(center: Vector2, points: PackedVector2Array, scale: float
 	return max(1, ceili(radius/(RING*scale)))
 
 # Returns the heights of all rings from the center to the edge
-static func ring_heights(center: Vector2, points: PackedVector2Array, rings: int, ends: Array, raised: Array, scale: float) -> Array:
+static func ring_heights(center: Vector2, points: PackedVector2Array, rings: int, ends: Array, edges: Array, raised: Array, scale: float) -> Array:
 	var result = [ ]
 	var box = Rect2(center, Vector2.ZERO)
 	for p in points:
@@ -108,7 +108,7 @@ static func ring_heights(center: Vector2, points: PackedVector2Array, rings: int
 		var heights = PackedFloat32Array()
 		for p in points:
 			var place = center.lerp(p, float(ring)/rings)
-			heights.append(_junction_height(place, own, near, scale)-_ground_at(ends, place))
+			heights.append(_junction_height(place, own, edges, near, scale)-_ground_at(ends, place))
 		result.append(heights)
 	return result
 

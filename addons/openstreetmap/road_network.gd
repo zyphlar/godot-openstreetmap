@@ -1243,13 +1243,14 @@ static func _junction_shape(center, ends, raised, scale) -> Dictionary:
 			main = end.piece
 	var result = { center = center, outline = outline, corners = corners, surface = main.surface, layer = main.layer, is_raised = is_raised, is_tunnel = end_pieces.all(func(piece): return piece.is_tunnel), is_covered = end_pieces.all(func(piece): return piece.is_sunken), sides = sides, is_bridge = main.is_bridge, pieces = end_pieces }
 	if is_raised:
-		result.center_height = Surface.height_at(center, end_pieces, raised, scale)
-		result.heights = Surface.ring_heights(center, outline, Surface.ring_count(center, outline, scale), end_pieces, raised, scale)
+		var edges = ends.map(func(end): return [ _end_point(end, -end.left-end.left_walk-DECK_EDGE*scale), _end_point(end, end.right+end.right_walk+DECK_EDGE*scale) ])
+		result.center_height = Surface.height_at(center, end_pieces, edges, raised, scale)
+		result.heights = Surface.ring_heights(center, outline, Surface.ring_count(center, outline, scale), end_pieces, edges, raised, scale)
 		for side in sides:
-			side.heights = Surface.ring_heights(center, side.points, result.heights.size()-1, end_pieces, raised, scale)
+			side.heights = Surface.ring_heights(center, side.points, 1, end_pieces, edges, raised, scale)
 		for corner in corners:
 			for edge in [ "inner", "outer" ]:
-				corner[edge+"_heights"] = Surface.ring_heights(center, corner[edge], 1, end_pieces, raised, scale)[1]
+				corner[edge+"_heights"] = Surface.ring_heights(center, corner[edge], 1, end_pieces, edges, raised, scale)[1]
 	return result
 
 static func _end_point(end, offset) -> Vector2:

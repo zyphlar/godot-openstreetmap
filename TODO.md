@@ -17,9 +17,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Make the planes quieter.
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
 
-## Better intersections
-- Sidewalk corners of intersections with a sharp angle on a slope can cover the asphalt with gray patches, such as at Barbur Boulevard and View Point Terrace in Portland.
-
 ## More to drive
 - Make the joystick more forgiving for walking and the helicopter, because it's easy to end up turning in a spiral.
 - Add bicycles to ride, which stand at some of the mapped bike racks.

@@ -104,7 +104,7 @@ static func _solve(ways: Dictionary, nodes: Dictionary, scale: float, natural_at
 	graph.samples = roads
 	var meetings = Elevation._find_meetings(graph, ways, scale)
 	Elevation._link_merging_roads(graph, meetings, scale)
-	Elevation._level_intersections(graph, meetings, scale)
+	Elevation._level_intersections(graph, meetings, scale, Elevation._find_passing(graph, ways, meetings, scale))
 	graph.samples = all
 	var heights = PackedFloat32Array()
 	for index in range(count):

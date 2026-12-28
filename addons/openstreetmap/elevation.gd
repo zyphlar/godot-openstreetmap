@@ -491,16 +491,37 @@ static func _find_meetings(graph, ways, scale) -> Dictionary:
 			meetings[ref].append({ indexes = indexes, half_width = max(-edges[0], edges[-1]) })
 	return meetings
 
+# Lists the roads that pass each node without an end there, once for each direction
+static func _find_passing(graph, ways, meetings, scale) -> Dictionary:
+	var refs = { }
+	for ref in meetings:
+		refs[graph.ids[ref]] = ref
+	var passing = { }
+	for id in graph.samples:
+		var indexes = graph.samples[id].indexes
+		var half_width = 0.0
+		for i in range(1, indexes.size()-1):
+			if refs.has(indexes[i]):
+				if half_width == 0.0:
+					var edges = RoadNetwork.lane_bounds(Lanes.parse(ways[id].tags, false), ways[id].tags, scale, false)
+					half_width = max(-edges[0], edges[-1])
+				var back = indexes.slice(0, i+1)
+				back.reverse()
+				passing.get_or_add(refs[indexes[i]], [ ]).append_array([ { indexes = indexes.slice(i), half_width = half_width }, { indexes = back, half_width = half_width } ])
+	return passing
+
 # Makes roads level where they cross the width of another one, because the other one is level there too
-static func _level_intersections(graph, meetings, scale):
-	for roads in meetings.values():
+# Roads in passing keep their own slope there, and only the streets that end at them get level
+static func _level_intersections(graph, meetings, scale, passing = { }):
+	for ref in meetings:
+		var roads = meetings[ref]
 		for road in roads:
 			if road.indexes.size() < 2:
 				continue
 			var center = graph.points[road.indexes[0]]
 			var direction = (graph.points[road.indexes[1]]-center).normalized()
 			var reach = 0.0
-			for other in roads:
+			for other in roads+passing.get(ref, [ ]):
 				if other.indexes.size() > 1:
 					var across = abs(direction.cross((graph.points[other.indexes[1]]-center).normalized()))
 					if across > 0.5:
