@@ -23,7 +23,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Put the toll booths at the south end on top of the road, because they sink into it.
 
 ## Better roads
-- Draw cul-de-sacs whole, because they cut themselves off.
 - Leave out lane lines for a stretch where a transition is too complex, because no lines look better than wrong ones.
 - Draw bike lanes and paths the way they're mapped, such as painted, buffered, separated by posts or curbs, or shared with cars or pedestrians.
 

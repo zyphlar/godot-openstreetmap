@@ -29,6 +29,8 @@ const CURB_WIDTH = 0.2
 # Roads that rarely have curbs unless a sidewalk says so
 const CURBLESS = [ "motorway", "trunk", "track", "raceway" ]
 const CIRCLE_RADIUS = 6.0
+# Streets widen into their turning circle over this distance
+const CIRCLE_FILLET = 2.5
 const SIGN_DISTANCE = 0.6
 const NAME_SIGN_DISTANCE = 2.4
 const WALK_SIGNAL_DISTANCE = 0.7
@@ -107,7 +109,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 			continue
 		var first = 0
 		for i in range(1, road.refs.size()):
-			if i == road.refs.size()-1 or _splits(road, uses[road.refs[i]]):
+			if i == road.refs.size()-1 or _splits(road, uses[road.refs[i]]) or _is_circle(node_tags, road.refs[i]):
 				var piece = _make_piece(road, road.refs.slice(first, i+1), nodes, distances[first])
 				_add_nodes(piece, { }, { })
 				piece.serial = pieces.size()
@@ -127,8 +129,8 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	for ref in ends:
 		if junctions.has(ref):
 			_cut_junction(junctions[ref], scale)
-		if ends[ref].size() == 1 and _is_circle(node_tags, ref):
-			_narrow_end(ends[ref][0])
+		if _is_circle(node_tags, ref):
+			_cut_circle(ends[ref], scale)
 	var claimed = { }
 	for piece in pieces:
 		piece.terrain = terrain
@@ -140,7 +142,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	_move_paths_aside(pieces, raised, uses, scale)
 	Surface.smooth(raised, scale)
 	for ref in junctions:
-		if rect.has_point(nodes[ref]):
+		if rect.has_point(nodes[ref]) and !_is_circle(node_tags, ref):
 			network.junctions.append(_junction_shape(nodes[ref], junctions[ref], raised, scale))
 	Surface.apply(raised)
 	_open_edges(pieces, scale)
@@ -162,11 +164,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 			_add_roadside_sign(network.signs, node_tags[ref], nodes[ref], pieces, scale, drive_on_left)
 	for ref in uses:
 		if _is_circle(node_tags, ref) and rect.has_point(nodes[ref]):
-			var street = uses[ref][0]
-			for road in uses[ref]:
-				if road.level > street.level:
-					street = road
-			network.junctions.append(_circle_shape(nodes[ref], street, scale))
+			network.junctions.append(_circle_shape(nodes[ref], ends[ref], pieces, scale))
 	_add_name_signs(network, junctions, pieces, nodes, rect, scale)
 	for ref in junctions:
 		if rect.has_point(nodes[ref]):
@@ -213,26 +211,111 @@ static func _narrow_end(end):
 		narrow[i] -= center
 	piece["start_bounds" if end.at_start else "end_bounds"] = narrow
 
-static func _circle_shape(center, road, scale) -> Dictionary:
-	var driving = 0.0
-	for lane in road.lanes:
-		if Lanes.is_roadway(lane) and lane.type != Lanes.PARKING:
-			driving += lane.width
-	var radius = max(CIRCLE_RADIUS, 0.5*driving+2.5)*scale
-	var corners = [ ]
-	if road.curbs[0] or road.curbs[1]:
-		corners.append({ inner = _circle(center, radius), outer = _circle(center, radius+CURB_WIDTH*scale), curb = true })
-	for lane in [ road.lanes[0], road.lanes[-1] ]:
-		if lane.type == Lanes.SIDEWALK:
-			corners.append({ inner = _circle(center, radius), outer = _circle(center, radius+lane.width*scale), curb = false, has_curb = road.curbs[0] or road.curbs[1] })
-			break
-	return { center = center, outline = _circle(center, radius), corners = corners, surface = road.surface, layer = road.layer, is_raised = false, is_tunnel = false, is_covered = false }
+# Returns the ends of the streets that lead to a circle, without the driveways
+static func _streets(ends) -> Array:
+	var top = ends.map(func(end): return end.piece.level).max()
+	return ends.filter(func(end): return end.piece.level == top)
 
-static func _circle(center, radius) -> PackedVector2Array:
-	var points = PackedVector2Array()
-	for i in range(33):
-		points.append(center+Vector2(radius, 0).rotated(TAU*i/32))
-	return points
+static func _circle_radius(streets, scale) -> float:
+	var driving = 0.0
+	for end in streets:
+		var width = 0.0
+		for lane in end.piece.lanes:
+			if Lanes.is_roadway(lane) and lane.type != Lanes.PARKING:
+				width += lane.width
+		driving = max(driving, width)
+	return max(CIRCLE_RADIUS, 0.5*driving+2.5)*scale
+
+# Ends the streets and driveways where they reach their turning circle
+static func _cut_circle(ends, scale):
+	var streets = _streets(ends)
+	var radius = _circle_radius(streets, scale)
+	for end in ends:
+		_set_cut(end, radius+(CIRCLE_FILLET*scale if streets.has(end) else 0.0))
+	if streets.size() == 1:
+		_narrow_end(streets[0])
+
+# The curb and the sidewalk of a turning circle run around it from one street to the next, and leave driveways open
+static func _circle_shape(center, ends, pieces, scale) -> Dictionary:
+	var streets = _streets(ends)
+	var radius = _circle_radius(streets, scale)
+	var road = streets[0].piece
+	var walk = 0.0
+	var has_curb = false
+	var arms = [ ]
+	for end in streets:
+		var piece = end.piece
+		var s = piece.start_cut if end.at_start else piece.length-piece.end_cut
+		var bounds = [ 0, piece.roadway.x, piece.roadway.y, piece.lanes.size() ].map(func(edge): return edge_at(piece, s, edge))
+		if !end.at_start:
+			bounds = [ -bounds[3], -bounds[2], -bounds[1], -bounds[0] ]
+		walk = max(walk, bounds[1]-bounds[0], bounds[3]-bounds[2])
+		has_curb = has_curb or piece.curbs[0] or piece.curbs[1]
+		var middle = _end_point(end, 0.0)
+		arms.append({ angle = fposmod((middle-center).angle(), TAU), out = -_normal(_end_point(end, 1.0)-middle).normalized(), end = end, left = bounds[1], left_walk = bounds[1]-bounds[0], right = bounds[2], right_walk = bounds[3]-bounds[2] })
+	arms.sort_custom(func(a, b): return a.angle < b.angle)
+	var outline = PackedVector2Array()
+	var corners = [ ]
+	for i in range(arms.size()):
+		var a = arms[i]
+		var b = arms[(i+1)%arms.size()]
+		outline.append(_end_point(a.end, a.left))
+		var inner = _circle_curve(center, radius, a, b, [ 0.0, 0.0, 0.0 ], scale)
+		outline.append_array(inner)
+		var driveways = pieces.filter(func(piece): return piece.level == SERVICE and road.level > SERVICE and _box(inner).grow(walk).intersects(_box(piece.positions)))
+		for is_curb in [ true, false ]:
+			if !has_curb if is_curb else walk <= 0.0:
+				continue
+			var width = CURB_WIDTH*scale
+			var outer = _circle_curve(center, radius, a, b, [ width, width, width ] if is_curb else [ a.right_walk, walk, b.left_walk ], scale)
+			var part = { inner = PackedVector2Array(), outer = PackedVector2Array(), curb = is_curb, has_curb = has_curb }
+			for j in range(inner.size()):
+				if j > 0 and !_is_on_road(0.25*(inner[j]+inner[j-1]+outer[j]+outer[j-1]), driveways, [ ]):
+					if part.inner.is_empty():
+						part.inner.append(inner[j-1])
+						part.outer.append(outer[j-1])
+					part.inner.append(inner[j])
+					part.outer.append(outer[j])
+				elif !part.inner.is_empty():
+					corners.append(part)
+					part = part.merged({ inner = PackedVector2Array(), outer = PackedVector2Array() }, true)
+			if !part.inner.is_empty():
+				corners.append(part)
+	return { center = center, outline = outline, corners = corners, surface = road.surface, layer = road.layer, is_raised = false, is_tunnel = false, is_covered = false }
+
+# Follows a turning circle from the right side of one street to the left side of the next one, with an extra distance at the start, along the circle and at the end
+static func _circle_curve(center, radius, a, b, extra, scale) -> PackedVector2Array:
+	var fillets = [ ]
+	for is_first in [ true, false ]:
+		var arm = a if is_first else b
+		var from = _end_point(arm.end, arm.right+extra[0] if is_first else arm.left-extra[2])
+		# The edge of the street would meet the circle here without a round corner
+		var bare = _end_point(arm.end, arm.right if is_first else arm.left)
+		var t = Geometry2D.segment_intersects_circle(bare, bare-2.0*radius*arm.out, center, radius)
+		var meeting = bare-2.0*radius*arm.out*t if t >= 0 else center+radius*center.direction_to(bare)
+		var angle = (meeting-center).angle()
+		var turn = CIRCLE_FILLET*scale/radius*(1.0 if is_first else -1.0)
+		var side = _normal(arm.out)*(1.0 if is_first else -1.0)
+		fillets.append({ from = from, control = meeting+(extra[0] if is_first else extra[2])*side, to = angle+turn })
+	var start = fillets[0].to
+	var span = fposmod(fillets[1].to-start, TAU)
+	# Streets that are close together leave no room for the circle between them
+	if !is_same(a, b) and span > fposmod(b.angle-a.angle, TAU):
+		start -= 0.5*(TAU-span)
+		span = 0.0
+	var reach = radius+extra[1]
+	var result = PackedVector2Array()
+	for i in range(7):
+		result.append(_bend(fillets[0].from, fillets[0].control, center+reach*Vector2.from_angle(start), i/6.0))
+	var steps = max(ceili(span/TAU*48), 1)
+	for i in range(1, steps):
+		result.append(center+reach*Vector2.from_angle(start+span*i/steps))
+	for i in range(7):
+		result.append(_bend(center+reach*Vector2.from_angle(start+span), fillets[1].control, fillets[1].from, i/6.0))
+	return result
+
+static func _bend(from: Vector2, control: Vector2, to: Vector2, t: float) -> Vector2:
+	return from.lerp(control, t).lerp(control.lerp(to, t), t)
 
 static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations, tunnels, terrain):
 	var tags = way.tags
