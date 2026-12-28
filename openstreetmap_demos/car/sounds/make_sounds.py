@@ -55,10 +55,14 @@ def road(seconds):
 
 
 def save(name, samples):
-    # Godot jumps back when it reaches the end of the loop, and the first sample comes again there
-    samples = np.append(samples, samples[0])
+    # Browsers fade in at the start and need samples after the end, and playing never comes back to either
+    count = len(samples)
+    # The loop starts where the wave is flat, because browsers shift the end by a sample or two
+    steps = np.abs(np.diff(samples))
+    lead = min(range(RATE//10, RATE//2), key=lambda i: steps[i-6:i+6].max())
+    samples = np.concatenate([samples, samples[:lead+RATE//20]])
     data = (samples/np.abs(samples).max()*0.9*32767).astype("<i2").tobytes()
-    loop = struct.pack("<9I6I", 0, 0, 1000000000//RATE, 60, 0, 0, 0, 1, 0, 0, 0, 0, len(samples)-1, 0, 0)
+    loop = struct.pack("<9I6I", 0, 0, 1000000000//RATE, 60, 0, 0, 0, 1, 0, 0, 0, lead, lead+count, 0, 0)
     chunks = b"fmt "+struct.pack("<IHHIIHH", 16, 1, 1, RATE, 2*RATE, 2, 16)+b"data"+struct.pack("<I", len(data))+data+b"smpl"+struct.pack("<I", len(loop))+loop
     Path(name).write_bytes(b"RIFF"+struct.pack("<I", 4+len(chunks))+b"WAVE"+chunks)
 
