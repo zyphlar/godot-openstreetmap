@@ -154,14 +154,6 @@ static func _is_upstairs(tags) -> bool:
 	var level = tags.get("level", "")
 	return level.is_valid_float() and float(level) > 0
 
-# Returns the boxes that the bridges of a map lie in, grown by how far they reach
-static func bridge_areas(ways: Dictionary, nodes: Dictionary, scale: float) -> Array:
-	var areas = [ ]
-	for way in ways.values():
-		if is_bridge(way.tags) or is_rail_bridge(way.tags) or is_road_tunnel(way.tags):
-			areas.append(_box(way, nodes).grow(APPROACH*scale))
-	return areas
-
 static func _box(way, nodes) -> Rect2:
 	var box = Rect2(nodes[way.refs[0]], Vector2.ZERO)
 	for ref in way.refs:

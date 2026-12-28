@@ -17,13 +17,8 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Make the planes quieter.
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
 
-## Straighten the lanes
-Lane lines and road widths wiggle more than they did when the lane parser from osm2lanes was new. Real roads don't get painted with sudden shifts or built with bottlenecks like an hourglass.
-
-- Match the lanes of a whole street before drawing it, and let through lanes go straight on where another lane opens or ends. Every mapped way gets its width from its own tags now, and `lane_bounds` in `road_network.gd` centers it on the mapped line, which moves all lanes sideways when the number changes.
-- Fill in short stretches that are narrower than the road before and after them, because they often only miss a tag for lanes, shoulders or parking.
-- Make shifts longer on fast roads. `TAPER` is 18 meters everywhere, and short ways only get half of their length.
-- Measure how much lane lines move sideways per meter before and after, and compare that with the first version in e729941.
+## Better intersections
+- Sidewalk corners of intersections with a sharp angle on a slope can cover the asphalt with gray patches, such as at Barbur Boulevard and View Point Terrace in Portland.
 
 ## Fix the exit signs
 All of these show on I-405 in Portland, at exits 1A, 1C and 2A.

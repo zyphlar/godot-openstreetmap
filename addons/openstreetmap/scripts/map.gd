@@ -419,7 +419,7 @@ func renew_areas(ids: Array):
 		if !quiet_downloads.any(func(other): return other.file == osm.area_file(id)):
 			quiet_downloads.append({ url = osm.area_url(id), file = osm.area_file(id) })
 
-# Tiles with bridges need their neighbors, and only the one in the center doesn't wait for them while the game runs
+# Tiles need their neighbors, and only the one in the center doesn't wait for them while the game runs
 func is_ready(job) -> bool:
 	if job.has("is_finished"):
 		return true
@@ -429,7 +429,7 @@ func is_ready(job) -> bool:
 			job.checked_maps = arrived_maps
 			job.has_neighbors = osm.existing_neighbors(job.x, job.y) == osm.ALL_NEIGHBORS
 		return job.has_neighbors
-	return http.is_idle() or (job.x == x and job.y == y) or !osm.is_near_bridges(job.x, job.y)
+	return http.is_idle() or (job.x == x and job.y == y)
 
 func set_reference_position(p):
 	reference_position = p

@@ -19,8 +19,6 @@ const QUIET_PAUSE = 600.0
 var quiet_time = 0
 # Newer copies of stored maps that wait next to the old ones until no tile gets converted
 var renewed = [ ]
-# Tells which files that arrived in this session contain bridges
-var bridge_files = { }
 # Maps get checked outside the main thread
 var save_task = -1
 var saved_request = null
@@ -228,8 +226,6 @@ func finish_save():
 	var request = saved_request
 	saved_request = null
 	if save_result.is_valid:
-		if !osm.is_finished_file(request.file):
-			bridge_files[request.file] = save_result.has_bridges
 		if FileAccess.file_exists(request.file):
 			renewed.append(save_result)
 		else:
@@ -317,5 +313,4 @@ func save(file: String, answer: Dictionary):
 	elif !write(file+NEW, packed):
 		return
 	answer.is_changed = data != old_data
-	answer.has_bridges = !is_finished and !is_picture_file(file) and [ data, old_data ].any(func(bytes): return osm.mentions_bridges(bytes))
 	answer.is_valid = true

@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 48
+const TWM_VERSION = 49
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -101,11 +101,11 @@ const BridgeStructures = preload("res://addons/openstreetmap/bridge_structures.g
 # The maps that were read last, because tiles also need the maps of their neighbors
 var recent_maps = [ ]
 const MAX_RECENT_MAPS = 16
-# Remembers which map files contain bridges
-var bridge_files = { }
 const NEIGHBORS = [ Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1) ]
 # All bits of a mask with one for each of the NEIGHBORS
 const ALL_NEIGHBORS = 255
+# Has to be longer than MAX_REACH in lane_alignment.gd, in meters
+const ROAD_REACH = 200.0
 var area_cache = { }
 
 # Rough boxes of the regions that drive on the left, as west, south, east and north
@@ -283,66 +283,18 @@ func has_twm(x: int, y: int) -> bool:
 	var file = FileAccess.open(twm_file(x, y), FileAccess.READ) if FileAccess.file_exists(twm_file(x, y)) else null
 	return file != null and is_finished_tile(file.get_buffer(6))
 
-# Tiles become outdated when a neighbor arrives whose bridges reach into them
+# Tiles become outdated when a neighbor arrives, because their roads line up with the roads beyond the border
 func is_twm_current(twm_file: String, x: int, y: int) -> bool:
 	var file = FileAccess.open(twm_file, FileAccess.READ)
 	if file == null or file.get_16() != TWM_ID or file.get_8() != TWM_VERSION or file.get_8() != building_settings():
 		return false
-	var known = file.get_8()
-	var new = existing_neighbors(x, y) & ~known
-	if new == 0:
-		return true
-	if new & bridge_neighbors(read_map(map_file(x, y), x, y)) != 0:
-		return false
-	file = FileAccess.open(twm_file, FileAccess.READ_WRITE)
-	file.seek(4)
-	file.store_8(known | new)
-	return true
+	return existing_neighbors(x, y) & ~file.get_8() == 0
 
 # Returns a bit for each of the NEIGHBORS whose map is downloaded
 func existing_neighbors(x: int, y: int) -> int:
 	var mask = 0
 	for i in range(NEIGHBORS.size()):
 		if FileAccess.file_exists(map_file(x+NEIGHBORS[i].x, y+NEIGHBORS[i].y)):
-			mask |= 1 << i
-	return mask
-
-# Road tunnels raise the streets around them just like bridges
-static func mentions_bridges(data: PackedByteArray) -> bool:
-	var text = data.get_string_from_ascii()
-	return text.contains('k="bridge"') or text.contains('k="tunnel"')
-
-func has_bridges(file: String) -> bool:
-	map_lock.lock()
-	if !bridge_files.has(file):
-		bridge_files[file] = mentions_bridges(read_file(file))
-	var result = bridge_files[file]
-	map_lock.unlock()
-	return result
-
-# Only knows the maps that arrived in this session
-func is_near_bridges(x: int, y: int) -> bool:
-	return terrain or ([ Vector2i.ZERO ]+NEIGHBORS).any(func(tile): return http.bridge_files.get(map_file(x+tile.x, y+tile.y), false))
-
-# Returns a bit for each of the NEIGHBORS that shares a bridge or its ramps with the map, and roads in the hills share their height with all of them
-func bridge_neighbors(map: Dictionary) -> int:
-	if terrain:
-		return existing_neighbors(map.x, map.y)
-	var scale = units_per_meter(map.y)
-	var rect = Rect2(0, 0, TILE_SIZE, TILE_SIZE)
-	var existing = existing_neighbors(map.x, map.y)
-	var areas = Elevation.bridge_areas(map.ways, map.nodes, scale)
-	for i in range(NEIGHBORS.size()):
-		var tile = NEIGHBORS[i]
-		var file = map_file(map.x+tile.x, map.y+tile.y)
-		if existing & (1 << i) and has_bridges(file):
-			var neighbor = read_map(file, map.x+tile.x, map.y+tile.y)
-			for area in Elevation.bridge_areas(neighbor.ways, neighbor.nodes, scale):
-				areas.append(Rect2(area.position+TILE_SIZE*Vector2(tile), area.size))
-	areas = areas.filter(func(area): return area.intersects(rect))
-	var mask = 0
-	for i in range(NEIGHBORS.size()):
-		if existing & (1 << i) and areas.any(func(area): return area.intersects(Rect2(TILE_SIZE*Vector2(NEIGHBORS[i]), rect.size))):
 			mask |= 1 << i
 	return mask
 
@@ -429,7 +381,7 @@ func replace_map(renewed: Dictionary):
 				DirAccess.remove_absolute(STORAGE[0].path_join(name))
 		return
 	var place = renewed.file.get_basename().get_file().split("_")
-	for tile in [ Vector2i.ZERO ]+(NEIGHBORS if renewed.has_bridges or terrain else [ ]):
+	for tile in [ Vector2i.ZERO ]+NEIGHBORS:
 		DirAccess.remove_absolute(twm_file(int(place[2])+tile.x, int(place[3])+tile.y))
 
 # Call this after files changed on disk, and only while no job runs. Files that came or went without a change keep the heights
@@ -438,7 +390,6 @@ func forget_maps(files: Array, is_changed: bool = true):
 	if is_changed:
 		Elevation.forget_corners()
 	for file in files:
-		bridge_files.erase(file)
 		area_cache.erase(file.get_file().trim_prefix("area_").get_basename())
 
 func map_file(x: int, y: int) -> String:
@@ -471,7 +422,6 @@ func clear_storage():
 	recent_maps.clear()
 	Elevation.forget_corners()
 	Terrain.forget()
-	bridge_files.clear()
 	area_cache.clear()
 	http.failed.clear()
 	if OS.has_feature("web"):
@@ -499,12 +449,12 @@ func missing_downloads(in_file: String, x: int, y: int) -> Array:
 	downloads = downloads.filter(func(download): return !is_valid(download.file))
 	return downloads+(Terrain.missing_pictures(x, y).map(func(place): return { url = picture_url(place), file = Terrain.picture_file(place.x, place.y) }) if terrain and map_server != "" else [ ])
 
-# Collects the ways and nodes of a tile and of the neighbors that share its bridges, and the cells of elevation.gd that every way is in
+# Collects the ways and nodes of a tile and of its neighbors, and the cells of elevation.gd that every way is in
 func add_bridge_maps(map: Dictionary) -> Dictionary:
 	var result = { ways = map.ways.duplicate(), nodes = map.nodes.duplicate(), cells = { } }
 	for id in map.ways:
 		result.cells[id] = 1
-	var mask = bridge_neighbors(map)
+	var mask = existing_neighbors(map.x, map.y)
 	for i in range(NEIGHBORS.size()):
 		if mask & (1 << i) == 0:
 			continue
@@ -609,7 +559,9 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 		hills.set_roads(RoadProfiles.build(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, Vector2i(x, y), hills.natural_at), bridge_map.ways, bridge_map.nodes, bridge_map.cells, scale)
 	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color, hills)
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale, map.is_sea, map.around)
-	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
+	# Lanes line up with the roads this far beyond the border
+	var near = rect.grow(ROAD_REACH*scale)
+	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway") and near.intersects(Elevation._box(way, bridge_map.nodes), true))
 	var railways = bridge_map.ways.values().filter(func(way): return way.tags.get("railway", "") in Railways.DRAWN)
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale, hills)
 	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y), hills)

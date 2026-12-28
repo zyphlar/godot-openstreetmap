@@ -12,6 +12,7 @@ const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 const Structures = preload("res://addons/openstreetmap/bridge_structures.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
+const LaneAlignment = preload("res://addons/openstreetmap/lane_alignment.gd")
 
 enum { PATH, SERVICE, ROAD }
 
@@ -21,7 +22,6 @@ const MARKED = [ "motorway", "trunk", "primary", "secondary", "tertiary" ]
 const LINE_CROSSINGS = [ "lines", "lines:paired", "dashes", "dots", "surface" ]
 
 # These are in meters
-const TAPER = 18.0
 const CORNER_RADIUS = 3.5
 const MAX_CUT = 25.0
 const CROSSING_WIDTH = 3.0
@@ -110,6 +110,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 			if i == road.refs.size()-1 or _splits(road, uses[road.refs[i]]):
 				var piece = _make_piece(road, road.refs.slice(first, i+1), nodes, distances[first])
 				_add_nodes(piece, { }, { })
+				piece.serial = pieces.size()
 				pieces.append(piece)
 				for at_start in [ true, false ]:
 					var ref = piece.refs[0 if at_start else -1]
@@ -118,8 +119,13 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 					ends[ref].append({ piece = piece, at_start = at_start })
 				first = i
 	var junctions = { }
+	var joins = [ ]
 	for ref in ends:
-		_connect(ref, ends[ref], uses[ref], junctions, scale)
+		_connect(ref, ends[ref], uses[ref], junctions, joins)
+	LaneAlignment.align(joins, pieces, scale, drive_on_left)
+	for ref in ends:
+		if junctions.has(ref):
+			_cut_junction(junctions[ref], scale)
 		if ends[ref].size() == 1 and _is_circle(node_tags, ref):
 			_narrow_end(ends[ref][0])
 	var claimed = { }
@@ -173,7 +179,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	_order_footways(pieces, scale)
 	for piece in pieces+rails:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "is_merge", "is_side", "start_tangent", "end_tangent", "elevation", "profile", "area", "guide", "box", "extra_stations", "terrain" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "shifts", "curves", "serial", "full_length", "is_merge", "is_side", "start_tangent", "end_tangent", "elevation", "profile", "area", "guide", "box", "extra_stations", "terrain" ]:
 				piece.erase(key)
 			if terrain == null:
 				piece.erase("grounds")
@@ -425,7 +431,7 @@ static func _make_piece(road, refs, nodes, offset) -> Dictionary:
 	piece.erase("bounds")
 	piece.merge({
 		refs = refs, points = points, distances = distances, length = distances[-1], elevation_offset = offset, base_bounds = road.bounds,
-		roadway = roadway_range(road.lanes), start_bounds = null, end_bounds = null, start_tangent = null, end_tangent = null,
+		roadway = roadway_range(road.lanes), start_bounds = null, end_bounds = null, shifts = [ ], curves = [ ], serial = 0, start_tangent = null, end_tangent = null,
 		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], halts = [ ], nodes = [ ], curb_gaps = [ [ ], [ ] ], covered_curbs = [ [ ], [ ] ], covered_lines = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_merge = [ false, false ], is_side = false, is_inner = false,
 	}, true)
 	return piece
@@ -439,7 +445,7 @@ static func _set_cut(end, cut):
 	var key = "start_cut" if end.at_start else "end_cut"
 	end.piece[key] = max(end.piece[key], cut)
 
-static func _connect(ref, node_ends, users, junctions, scale):
+static func _connect(ref, node_ends, users, junctions, joins):
 	var top = 0
 	var half_width = 0.0
 	for user in users:
@@ -456,14 +462,14 @@ static func _connect(ref, node_ends, users, junctions, scale):
 			_set_cut(end, half_width)
 			end.piece.is_junction[0 if end.at_start else 1] = true
 	if top_ends.size() == 2:
-		_join(top_ends[0], top_ends[1], scale)
+		_join(joins, top_ends[0], top_ends[1], [ ])
 	elif top_ends.size() > 2:
 		var through = _through_ends(top_ends)
 		if through.is_empty():
-			junctions[ref] = _cut_junction(top_ends, scale)
+			junctions[ref] = top_ends
 			return
 		# Ramps end below the road that goes on, and it keeps its shape
-		_join(through[0], through[1], scale)
+		_join(joins, through[0], through[1], top_ends.filter(func(end): return !through.any(func(other): return is_same(end, other))))
 		for end in top_ends:
 			end.piece.is_merge[0 if end.at_start else 1] = true
 			end.piece.is_side = end.piece.is_side or !through.has(end)
@@ -487,7 +493,7 @@ static func _through_ends(ends) -> Array:
 	return best
 
 # Lines up two pieces where only the tags of the road change
-static func _join(a, b, scale):
+static func _join(joins, a, b, branches):
 	var tangent = (_outward(b)-_outward(a)).normalized()
 	if tangent == Vector2.ZERO:
 		return
@@ -497,80 +503,16 @@ static func _join(a, b, scale):
 			end.piece.start_tangent = along
 		else:
 			end.piece.end_tangent = -along
-	var wide = a
-	var narrow = b
-	if b.piece.lanes.size() > a.piece.lanes.size() or (b.piece.lanes.size() == a.piece.lanes.size() and b.piece.length > a.piece.length):
-		wide = b
-		narrow = a
-	var lanes = narrow.piece.lanes
-	var bounds = narrow.piece.base_bounds
-	if wide.at_start == narrow.at_start:
-		lanes = lanes.map(func(lane): return lane.merged({ forward = !lane.forward }, true))
-		lanes.reverse()
-		var mirrored = PackedFloat32Array()
-		for i in range(bounds.size()-1, -1, -1):
-			mirrored.append(-bounds[i])
-		bounds = mirrored
-	wide.piece["start_bounds" if wide.at_start else "end_bounds"] = match_bounds(wide.piece.lanes, lanes, bounds)
+	joins.append({ a = a, b = b, branches = branches })
 
-# Finds where the edges of the wide lanes start, given the narrow lanes that they grow out of
-static func match_bounds(wide: Array, narrow: Array, bounds: PackedFloat32Array) -> PackedFloat32Array:
-	# Every score is the best total for the lanes to the right
-	var scores = [ ]
-	for i in range(wide.size()+1):
-		var row = [ ]
-		row.resize(narrow.size()+1)
-		row.fill(0)
-		scores.append(row)
-	for i in range(wide.size()-1, -1, -1):
-		for j in range(narrow.size()-1, -1, -1):
-			scores[i][j] = max(scores[i+1][j], scores[i][j+1], scores[i+1][j+1]+_similarity(wide[i], narrow[j]))
-	var matches = [ ]
-	var j = 0
-	for i in range(wide.size()):
-		matches.append(-1)
-		while j < narrow.size() and scores[i][j] == scores[i][j+1] and scores[i][j] > scores[i+1][j]:
-			j += 1
-		if j < narrow.size() and _similarity(wide[i], narrow[j]) > 0 and scores[i][j] == scores[i+1][j+1]+_similarity(wide[i], narrow[j]):
-			matches[i] = j
-			j += 1
-	var result = PackedFloat32Array()
-	result.resize(wide.size()+1)
-	var position = bounds[0]
-	for i in range(wide.size()):
-		if matches[i] >= 0:
-			position = bounds[matches[i]]
-			break
-	for i in range(wide.size()):
-		if matches[i] >= 0:
-			if i == 0 or matches[i-1] < 0:
-				position = bounds[matches[i]]
-			result[i] = position
-			position = bounds[matches[i]+1]
-		else:
-			result[i] = position
-	result[wide.size()] = position
-	return result
-
-static func _similarity(a, b) -> int:
-	if Lanes.is_roadway(a) != Lanes.is_roadway(b):
-		return 0
-	if a.type != b.type:
-		if a.type == Lanes.SHOULDER or b.type == Lanes.SHOULDER:
-			return 0
-		return 1 if a.forward == b.forward and Lanes.PARKING != a.type and Lanes.PARKING != b.type else 0
-	if a.forward != b.forward:
-		return 0
-	# New turn lanes open up beside the lanes that go through
-	return 4 if a.turns.is_empty() or a.turns.has("through") else 3
-
-static func _cut_junction(ends, scale) -> Array:
+static func _cut_junction(ends, scale):
 	for end in ends:
 		var piece = end.piece
-		var left = -piece.base_bounds[piece.roadway.x]
-		var right = piece.base_bounds[piece.roadway.y]
-		var outer_left = -piece.base_bounds[0]-left
-		var outer_right = piece.base_bounds[-1]-right
+		var shift = LaneAlignment.shift_at(piece, 0.0 if end.at_start else piece.length)
+		var left = -piece.base_bounds[piece.roadway.x]-shift
+		var right = piece.base_bounds[piece.roadway.y]+shift
+		var outer_left = piece.base_bounds[piece.roadway.x]-piece.base_bounds[0]
+		var outer_right = piece.base_bounds[-1]-piece.base_bounds[piece.roadway.y]
 		var curbs = piece.curbs
 		if !end.at_start:
 			end.merge({ left = right, right = left, left_walk = outer_right, right_walk = outer_left, left_curb = curbs[1], right_curb = curbs[0] })
@@ -589,7 +531,6 @@ static func _cut_junction(ends, scale) -> Array:
 			b.cut = max(b.cut, min(corner.y+CORNER_RADIUS*scale, MAX_CUT*scale))
 	for end in ends:
 		_set_cut(end, end.cut)
-	return ends
 
 # Returns how far along both roads their facing edges meet, or null when the roads continue each other
 static func _corner(a, b, right, left):
@@ -762,12 +703,8 @@ static func _add_stations(piece, rect, scale):
 			var high = max(points[i][axis], points[i+1][axis])/rect.size.x
 			for border in range(ceili(low), floori(high)+1):
 				stations.append(lerp(piece.distances[i], piece.distances[i+1], clamp(inverse_lerp(points[i][axis], points[i+1][axis], border*rect.size.x), 0.0, 1.0)))
-	var taper = min(TAPER*scale, 0.5*piece.length)
-	for step in range(1, 7):
-		if piece.start_bounds != null:
-			stations.append(taper*step/6)
-		if piece.end_bounds != null:
-			stations.append(piece.length-taper*step/6)
+	var taper = LaneAlignment.taper_length(piece, scale)
+	stations.append_array(LaneAlignment.stations(piece, scale))
 	if piece.is_raised:
 		for distance in piece.elevation.distances:
 			if distance > piece.elevation_offset and distance < piece.elevation_offset+piece.length:
@@ -794,6 +731,9 @@ static func _add_stations(piece, rect, scale):
 			vertex += 1
 		var t = clamp(inverse_lerp(piece.distances[vertex], piece.distances[vertex+1], s), 0.0, 1.0)
 		var position = points[vertex].lerp(points[vertex+1], t)
+		var curve = LaneAlignment.curve_at(piece, s)
+		if curve != null:
+			position = curve[0]
 		if !piece.s.is_empty():
 			# The tile where a segment starts also draws it across tiles that don't know the way
 			var tile = _tile_of(0.5*(position+piece.positions[-1]), rect.size.x)
@@ -806,7 +746,7 @@ static func _add_stations(piece, rect, scale):
 			piece.grounds.append(scale*Elevation.height_at(piece.elevation, piece.elevation_offset+s, "grounds") if piece.is_raised else scale*Elevation.height_at(piece.profile, piece.elevation_offset+s) if piece.get("profile") != null else piece.terrain.smooth_at(position))
 		piece.supports.append(Elevation.height_at(piece.elevation, piece.elevation_offset+s, "supports") if has_supports else 0.0)
 		piece.heights.append(Elevation.height_at(piece.elevation, piece.elevation_offset+s)*scale if piece.is_raised else 0.0)
-		piece.offsets.append(offsets[vertex].lerp(offsets[vertex+1], t))
+		piece.offsets.append(curve[1] if curve != null else _normal(points[vertex].direction_to(points[vertex+1])) if s > piece.distances[vertex]+0.01 and s < piece.distances[vertex+1]-0.01 and piece.level != PATH else offsets[vertex].lerp(offsets[vertex+1], t))
 		var bounds = piece.base_bounds.duplicate()
 		for at_start in [ true, false ]:
 			var target = piece.start_bounds if at_start else piece.end_bounds
@@ -814,6 +754,9 @@ static func _add_stations(piece, rect, scale):
 			if target != null and distance < taper:
 				for i in range(bounds.size()):
 					bounds[i] = lerp(target[i], bounds[i], smoothstep(0.0, taper, distance))
+		var shift = LaneAlignment.shift_at(piece, s)
+		for i in range(bounds.size()):
+			bounds[i] += shift
 		piece.bounds.append(bounds)
 
 # Roads get typical widths, and paths that are mapped beside a bridge have to make room for them
