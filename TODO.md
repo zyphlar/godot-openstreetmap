@@ -27,6 +27,9 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Better parking
 - Turn the symbols on spaces for disabled people so that they're upright from the closest road or aisle.
 
+## Fences and walls
+- Draw mapped fences, walls and other barriers, such as hedges, guard rails, bollards and jersey barriers. Cars and people should bump into them, and gates should leave a gap.
+
 ## Better map
 - The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.
 
