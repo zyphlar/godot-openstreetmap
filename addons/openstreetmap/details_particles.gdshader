@@ -6,10 +6,18 @@ uniform float spacing = 1.0;
 uniform float random = 1.0;
 uniform float tile_size = 1.0;
 // Nothing grows until the splatmap is ready
-uniform sampler2D splatmap : hint_default_black;
+uniform sampler2D splatmap : hint_default_black, repeat_disable;
 uniform vec2 start = vec2(0.0, 0.0);
 uniform vec4 condition = vec4(0.0, 1.0, 0.0, 0.0);
 uniform vec4 condition_mask = vec4(1.0, 1.0, 1.0, 0.0);
+
+// Plants keep this distance to streets, in units
+const float STREET_DISTANCE = 1.0;
+
+bool is_near_street(vec2 place) {
+	vec2 step = vec2(STREET_DISTANCE, 0.0);
+	return max(max(texture(splatmap, (place+step.xy)/tile_size).r, texture(splatmap, (place-step.xy)/tile_size).r), max(texture(splatmap, (place+step.yx)/tile_size).r, texture(splatmap, (place-step.yx)/tile_size).r)) > 0.1;
+}
 
 vec3 rand3(vec2 x) {
     return fract(cos(vec3(dot(x, vec2(13.9898, 8.141)),
@@ -38,11 +46,12 @@ void process() {
 	pos.z += (noise.y-0.5) * spacing * random;
 
 	// apply our height
-	vec4 biome = texture(splatmap, (pos.xz+vec2(0.5, 0.5))/tile_size);
+	vec4 biome = texture(splatmap, pos.xz/tile_size);
 	pos.y = -10.0*dot(abs(biome-condition), condition_mask);
 
 	// Blades that don't belong here have no size, because streets may run below the ground
-	float size = pos.y > -0.5 ? 1.0 : 0.0;
+	bool is_inside = all(greaterThanEqual(pos.xz, vec2(0.0))) && all(lessThan(pos.xz, vec2(tile_size)));
+	float size = pos.y > -0.5 && is_inside && !is_near_street(pos.xz) ? 1.0 : 0.0;
 
 	// rotate our transform
 	TRANSFORM[0][0] = size * cos(noise.z * 6.28);

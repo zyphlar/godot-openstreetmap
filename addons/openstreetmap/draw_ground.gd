@@ -8,6 +8,13 @@ const WATER = Color(0, 0, 1)
 const BARE = Color(0, 0, 0)
 const ROAD = Color(1, 0, 0)
 const CORNERS = 12
+# Keeps the blurry edges of streets below their mesh, in units
+const HIDDEN_EDGE = 0.6
+# Streets this close to the ground keep plants away
+const LOW = 0.6
+
+const Tracks = preload("res://addons/openstreetmap/tracks.gd")
+const Railways = preload("res://addons/openstreetmap/railways.gd")
 
 var data = null : set = set_data
 
@@ -46,6 +53,7 @@ static func build(data) -> Dictionary:
 		# Nothing grows inside of tunnels
 		for ceiling in data.road_network.passage_ceilings:
 			add_polygon(picture, ceiling.points, ROAD)
+		_add_surfaces(picture, data.road_network)
 	var circle = PackedVector2Array(range(CORNERS).map(func(i): return Vector2.from_angle(TAU*i/CORNERS)))
 	for road in data.get("roads", [ ]):
 		# Stays inside the road mesh to keep blurry splatmap edges out of sight
@@ -57,6 +65,21 @@ static func build(data) -> Dictionary:
 				add_fan(picture, PackedVector2Array([ road.points[i-1]-side, road.points[i-1]+side, p+side, p-side ]), ROAD)
 			add_fan(picture, Transform2D(0.0, Vector2(width, width), 0.0, p)*circle, ROAD)
 	return picture
+
+# Covers what the streets and tracks of a tile really cover, because their lanes may lie on one side of the mapped line
+static func _add_surfaces(picture: Dictionary, network: Dictionary):
+	var bed = 0.5*Tracks.BED_WIDTH*network.scale
+	for piece in network.pieces+network.tracks:
+		for i in range(piece.visible.size()):
+			if max(abs(piece.heights[i]), abs(piece.heights[i+1])) > LOW:
+				continue
+			var edges = [ ]
+			for j in [ i, i+1 ]:
+				var sides = [ -bed, bed ] if piece.level == Railways.LEVEL else [ piece.bounds[j][0], piece.bounds[j][-1] ]
+				if sides[1]-sides[0] > 2.0*HIDDEN_EDGE:
+					edges.append([ piece.positions[j]+(sides[0]+HIDDEN_EDGE)*piece.offsets[j], piece.positions[j]+(sides[1]-HIDDEN_EDGE)*piece.offsets[j] ])
+			if edges.size() == 2:
+				add_fan(picture, PackedVector2Array([ edges[0][0], edges[0][1], edges[1][1], edges[1][0] ]), ROAD)
 
 static func add_polygon(picture: Dictionary, polygon: PackedVector2Array, color: Color):
 	add_triangles(picture, polygon, Geometry2D.triangulate_polygon(polygon), color)
