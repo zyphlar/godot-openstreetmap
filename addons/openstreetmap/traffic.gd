@@ -34,6 +34,8 @@ const ACCELERATION = 2.2
 # Speeds in meters per second
 const WALKING_SPEED = 1.35
 const CYCLING_SPEED = 4.8
+# Divided roads have connections up to this long between both sides, in units
+const DIVIDER_LENGTH = 40.0
 const STOP_SECONDS = 1.2
 # Free space between two cars that wait, in scene units
 const GAP = 1.8
@@ -66,6 +68,8 @@ class RoadUser:
 	var at = 0.0
 	# The lane that follows, and how fast to drive on the way there
 	var next = null
+	# The turn that led to the current lane, in radians
+	var last_turn = 0.0
 	var turn_speed = 100.0
 	var is_turning = false
 	var junction = null
@@ -296,7 +300,9 @@ func choose_next(user):
 		var road = [ option[0].road, option[1], signf(turn) if abs(turn) > 0.6 else 0.0 ]
 		if !choices.has(road) or choices[road].distance > distance:
 			choices[road] = choice
-	var allowed = choices.values().filter(func(choice): return can_turn(user, choice.turn))
+	var allowed = choices.values().filter(func(choice): return can_turn(user, choice.turn) and !is_way_back(user, choice.turn))
+	if allowed.is_empty():
+		allowed = choices.values().filter(func(choice): return !is_way_back(user, choice.turn))
 	if allowed.is_empty():
 		allowed = choices.values()
 	if allowed.is_empty():
@@ -314,11 +320,18 @@ func choose_next(user):
 		# Slow enough to stop when a car comes
 		user.turn_speed = min(user.turn_speed, 2.0)
 
+# Two turns across the short piece between the sides of a divided road lead back to where a car came from
+func is_way_back(user, turn: float) -> bool:
+	return user.kind == Lanes.CAR and user.lengths[-1] < DIVIDER_LENGTH and abs(user.last_turn+turn) > 2.4
+
 # Short roads that lead nowhere are only good for those who have no other way
 func is_dead_end(choice) -> bool:
 	if choice.lane.lengths[-1] > 80.0:
 		return false
-	return find_lanes(Lanes.CAR, choice.lane, choice.origin).all(func(option): return option[0].road == choice.lane.road and option[0].start == choice.lane.end)
+	return find_lanes(Lanes.CAR, choice.lane, choice.origin).all(func(option): return (option[0].road == choice.lane.road and option[0].start == choice.lane.end) or (choice.lane.lengths[-1] < DIVIDER_LENGTH and abs(choice.get("turn", 0.0)+turn_between(choice.lane, option[0])) > 2.4))
+
+static func turn_between(lane, next) -> float:
+	return flat(lane.points[-1]-lane.points[-2]).angle_to(flat(next.points[1]-next.points[0]))
 
 static func flat(v: Vector3) -> Vector2:
 	return Vector2(v.x, v.z)
@@ -399,6 +412,7 @@ func finish_turn(user, rest: float):
 			junctions.erase(user.junction)
 		user.junction = null
 	var next = user.next
+	user.last_turn = next.turn
 	enter(user, next.lane, next.origin, next.get("skip", 0.0)+rest)
 
 # Returns the speed that still allows a stop within a distance

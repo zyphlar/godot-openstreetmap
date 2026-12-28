@@ -11,6 +11,8 @@ enum { CAR = 1, CYCLIST = 2, PEDESTRIAN = 4 }
 
 # Shorter lanes are left out, in meters
 const MIN_LENGTH = 0.5
+# Two points of a lane are at least this far apart, in units
+const MIN_STEP = 0.05
 # Keeps feet and wheels on top of the drawn surface
 const LIFT = 0.03
 # Lanes that continue in the next tile are found by the cell of their first point
@@ -143,6 +145,7 @@ static func _point(piece, i, s, column, side) -> Vector3:
 	return Vector3(p.x, ground+LIFT+lerp(piece.heights[i]+offset*piece.tilts[i], piece.heights[i+1]+offset*piece.tilts[i+1], t), p.y)
 
 static func _finish_lane(result, piece, index, run, run_start, run_end, from_node, to_node, forward, users, options):
+	run = without_doubles(run)
 	if !forward:
 		run.reverse()
 	var lengths = lengths_of(run)
@@ -176,6 +179,18 @@ static func _finish_lane(result, piece, index, run, run_start, run_end, from_nod
 		if !result.borders.has(cell):
 			result.borders[cell] = [ ]
 		result.borders[cell].append(lane)
+
+# Road users read their direction from the first and last two points, and points in the same place have none
+static func without_doubles(points: PackedVector3Array) -> PackedVector3Array:
+	var result = PackedVector3Array([ points[0] ])
+	for i in range(1, points.size()):
+		if points[i].distance_to(result[-1]) > MIN_STEP:
+			result.append(points[i])
+	if result.size() > 1:
+		result[-1] = points[-1]
+	else:
+		result.append(points[-1])
+	return result
 
 static func cell_of(p: Vector3) -> Vector2i:
 	return Vector2i(floori(p.x/CELL), floori(p.z/CELL))
