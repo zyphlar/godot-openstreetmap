@@ -59,9 +59,10 @@ def save(name, samples):
     # The loop points tell Godot to repeat the sound
     loop = struct.pack("<9I6I", 0, 0, 1000000000//RATE, 60, 0, 0, 0, 1, 0, 0, 0, 0, len(samples)-1, 0, 0)
     chunks = b"fmt "+struct.pack("<IHHIIHH", 16, 1, 1, RATE, 2*RATE, 2, 16)+b"data"+struct.pack("<I", len(data))+data+b"smpl"+struct.pack("<I", len(loop))+loop
-    (FOLDER/name).write_bytes(b"RIFF"+struct.pack("<I", 4+len(chunks))+b"WAVE"+chunks)
+    Path(name).write_bytes(b"RIFF"+struct.pack("<I", 4+len(chunks))+b"WAVE"+chunks)
 
 
-save("engine_low.wav", engine(1000, 22, 0.8))
-save("engine_high.wav", engine(2200, 44, 0.8))
-save("road.wav", road(4.0))
+if __name__ == "__main__":
+    save(FOLDER/"engine_low.wav", engine(1000, 22, 0.8))
+    save(FOLDER/"engine_high.wav", engine(2200, 44, 0.8))
+    save(FOLDER/"road.wav", road(4.0))

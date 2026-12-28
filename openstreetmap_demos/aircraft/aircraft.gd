@@ -5,6 +5,8 @@ extends RigidBody3D
 const Models = preload("res://openstreetmap_demos/aircraft/aircraft_models.gd")
 const FollowCamera = preload("res://openstreetmap_demos/car/follow_camera.gd")
 
+const Sounds = preload("res://openstreetmap_demos/aircraft/aircraft_sounds.gd")
+
 const MAX_HEIGHT = 900.0
 # Leaning and turning follow the controls this quickly
 const RESPONSE = 4.0
@@ -30,6 +32,12 @@ func add_model(mesh: Mesh, at = Vector3.ZERO) -> MeshInstance3D:
 	add_child(node)
 	return node
 
+func add_sound(stream: AudioStream):
+	var player = AudioStreamPlayer.new()
+	player.set_script(Sounds)
+	player.stream = stream
+	add_child(player)
+
 func add_shape(size: Vector3, at: Vector3):
 	var node = CollisionShape3D.new()
 	node.shape = BoxShape3D.new()
@@ -54,7 +62,7 @@ func _init():
 	camera.position = Vector3(0, 2.0, -11.0)
 	camera.fov = 60.0
 	camera.near = 0.5
-	camera.far = 2500.0
+	camera.far = 6000.0
 	camera.min_distance = 7.0
 	camera.max_distance = 12.0
 	camera.max_height = 3.5
