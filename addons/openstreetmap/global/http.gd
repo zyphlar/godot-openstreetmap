@@ -281,6 +281,15 @@ func put(answer: Dictionary):
 		write(answer.file, answer.data)
 	else:
 		DirAccess.rename_absolute(answer.file+NEW, answer.file)
+	if is_picture_file(answer.file):
+		osm.Terrain.forget()
+
+# Elevation pictures stay as they are, and all other files get compressed
+static func is_picture_file(file: String) -> bool:
+	return file.ends_with(".png")
+
+static func is_picture(data: PackedByteArray) -> bool:
+	return data.slice(0, 8).hex_encode() == "89504e470d0a1a0a"
 
 static func write(file: String, data: PackedByteArray) -> bool:
 	var output = FileAccess.open(file, FileAccess.WRITE)
@@ -296,9 +305,9 @@ func save(file: String, answer: Dictionary):
 	var packed = FileAccess.get_file_as_bytes("user://http_download")
 	var data = osm.unpack(packed)
 	var is_finished = osm.is_finished_file(file)
-	if !(osm.is_finished_tile(data) if is_finished else is_map(data)):
+	if !(osm.is_finished_tile(data) if is_finished else is_picture(data) if is_picture_file(file) else is_map(data)):
 		return
-	if packed.size() == data.size():
+	if packed.size() == data.size() and !is_picture_file(file):
 		# Browsers unpack some answers on their own
 		packed = data.compress(FileAccess.COMPRESSION_GZIP)
 	var old_data = osm.read_file(file) if FileAccess.file_exists(file) else PackedByteArray()
@@ -308,5 +317,5 @@ func save(file: String, answer: Dictionary):
 	elif !write(file+NEW, packed):
 		return
 	answer.is_changed = data != old_data
-	answer.has_bridges = !is_finished and [ data, old_data ].any(func(bytes): return osm.mentions_bridges(bytes))
+	answer.has_bridges = !is_finished and !is_picture_file(file) and [ data, old_data ].any(func(bytes): return osm.mentions_bridges(bytes))
 	answer.is_valid = true

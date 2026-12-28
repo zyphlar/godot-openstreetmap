@@ -51,7 +51,7 @@ func _ready():
 		traffic.process_mode = PROCESS_MODE_PAUSABLE
 		add_child(traffic)
 	http.downloaded.connect(check_neighbors)
-	for d in [ "user://tiles3d", "user://tiles3d/osm", "user://tiles3d/twm" ]:
+	for d in [ "user://tiles3d" ]+osm.STORAGE:
 		if !DirAccess.dir_exists_absolute(d):
 			DirAccess.make_dir_absolute(d)
 	osm.remove_old_tiles()

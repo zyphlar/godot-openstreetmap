@@ -7,8 +7,22 @@ var is_phone_layout = false
 
 @onready var map = get_node_or_null("../Map")
 
+const ELEVATION_CREDITS = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+
 func _ready():
 	place_buttons()
+	if osm.terrain:
+		add_elevation_credits()
+
+func add_elevation_credits():
+	var link = $Attribution.duplicate()
+	link.text = "Elevation: Terrain Tiles"
+	link.uri = ELEVATION_CREDITS
+	link.offset_top -= 22
+	link.offset_bottom -= 22
+	add_child(link)
+	# Loading covers the game but not its credits
+	move_child(link, $Attribution.get_index())
 
 func _process(_delta):
 	$FPS.text = "%d FPS" % Performance.get_monitor(Performance.TIME_FPS)

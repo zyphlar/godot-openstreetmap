@@ -77,7 +77,7 @@ var map_server : String = EnvFile.map_server()
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
 # Turn this off in the project settings to give houses without a mapped roof a flat one
 var pitched_houses : bool = ProjectSettings.get_setting("openstreetmap/pitched_houses", true)
-# Turn this on in the project settings to get hills, which need elevation pictures in user://tiles3d/dem
+# Turn this on in the project settings to get hills, and the map server needs MAP_HILLS=1 for them
 var terrain : bool = ProjectSettings.get_setting("openstreetmap/terrain", false)
 # Turn this on in the project settings to get cars, cyclists and pedestrians
 var traffic : bool = ProjectSettings.has_setting("openstreetmap/traffic") and ProjectSettings.get_setting_with_override("openstreetmap/traffic") and !Browser.is_on_phone()
@@ -437,7 +437,7 @@ func forget_maps(files: Array, is_changed: bool = true):
 func map_file(x: int, y: int) -> String:
 	return "user://tiles3d/osm/tile_"+str(ZOOM)+"_"+str(x)+"_"+str(y)+".osm"
 
-const STORAGE = [ "user://tiles3d/twm", "user://tiles3d/osm" ]
+const STORAGE = [ "user://tiles3d/twm", "user://tiles3d/osm", "user://tiles3d/dem" ]
 
 func stored_files() -> Array:
 	var files = [ ]
@@ -463,6 +463,7 @@ func clear_storage():
 		DirAccess.remove_absolute(name)
 	recent_maps.clear()
 	Elevation.forget_corners()
+	Terrain.forget()
 	bridge_files.clear()
 	area_cache.clear()
 	http.failed.clear()
@@ -476,6 +477,9 @@ func map_url(x: int, y: int) -> String:
 func area_url(id: String) -> String:
 	return map_server.path_join("area/%s.osm.gz" % id)
 
+func picture_url(place: Vector2i) -> String:
+	return map_server.path_join("elevation/"+Terrain.picture_name(place.x, place.y).replace("_", "/"))
+
 func area_file(id: String) -> String:
 	return "user://tiles3d/osm/area_"+id+".osm"
 
@@ -485,7 +489,8 @@ func missing_downloads(in_file: String, x: int, y: int) -> Array:
 	var downloads = [ ]
 	for id in Areas.incomplete_relations(map.relations, map.ways):
 		downloads.append({ url = area_url(id), file = area_file(id) })
-	return downloads.filter(func(download): return !is_valid(download.file))
+	downloads = downloads.filter(func(download): return !is_valid(download.file))
+	return downloads+(Terrain.missing_pictures(x, y).map(func(place): return { url = picture_url(place), file = Terrain.picture_file(place.x, place.y) }) if terrain else [ ])
 
 # Collects the ways and nodes of a tile and of the neighbors that share its bridges, and the cells of elevation.gd that every way is in
 func add_bridge_maps(map: Dictionary) -> Dictionary:

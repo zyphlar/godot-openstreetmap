@@ -13,7 +13,7 @@ FROM python:3.13-slim-trixie
 RUN useradd -u 1000 maps && install -d -o maps /cache /extracts
 COPY --from=godot /usr/local/bin/godot /usr/local/bin/godot
 COPY --from=cutter /cut-map /usr/local/bin/cut-map
-COPY server/map_server.py server/geofabrik.py server/extracts.py /app/
+COPY server/map_server.py server/geofabrik.py server/extracts.py server/elevation.py /app/
 COPY server/converter /app/converter
 COPY addons/openstreetmap /app/addons/openstreetmap
 USER maps

@@ -132,9 +132,17 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 
 The sea is what lies on the right side of `natural=coastline`. `sea_areas()` closes the coastline along the borders of a tile, and the map server marks tiles that no coastline crosses with `<sea/>` when they are in the sea.
 
+## Hills
+Turn on `openstreetmap/terrain` in the project settings (with Advanced Settings on) to get hills. It's off by default because it's new, and the map server needs `MAP_HILLS=1` for it. `terrain.gd` reads the height of the ground from pictures with a pixel about every 7 meters, and keeps streets level across their width.
+
+- Bridges reach straight from one side of a valley to the other, and tunnels run through a hill.
+- Buildings stand level, and their walls reach down to the lowest ground around them.
+- `ground_at` and `height_at` of the map node return the height of the ground and of the top road at a place.
+- Tiles convert again when this changes, and places take two to three times as long to load.
+
 ## Known limits
 - A tile in the middle of a lake that no shoreline passes through isn't drawn as water.
-- The ground is flat, and railways aren't drawn. Tunnels for paths and service roads aren't either, nor are road tunnels longer than about 400 meters. Where three or more street levels lie on top of each other, such as around Wacker Drive in Chicago, some walls still stand across a lane.
+- The ground is flat unless you turn on hills. Tunnels for railways, paths and service roads aren't drawn, nor are road tunnels longer than about 400 meters. Where three or more street levels lie on top of each other, such as around Wacker Drive in Chicago, some walls still stand across a lane.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and get a single level.
 - Traffic doesn't know turn restrictions, and it stays out of driveways, parking lots and bus lanes.
@@ -155,3 +163,18 @@ This project is under the [MIT License](LICENSE), copyright 2017 Rodolphe Suescu
 | `ca-certificates.crt` | [Mozilla](https://wiki.mozilla.org/CA), extracted by the curl project | MPL 2.0 |
 
 Anything you publish with this addon has to show "© OpenStreetMap contributors". The source of the other textures, such as the numbered ones in `car/materials`, isn't recorded in this repository.
+
+### Elevation
+Hills come from [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md), which Mapzen made and Amazon hosts. Anything you publish with hills has to show these credits or a link to them:
+
+- ArcticDEM terrain data DEM(s) were created from DigitalGlobe, Inc., imagery and funded under National Science Foundation awards 1043681, 1559691, and 1542736
+- Australia terrain data © Commonwealth of Australia (Geoscience Australia) 2017
+- Austria terrain data © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich
+- Canada terrain data contains information licensed under the Open Government Licence – Canada
+- Europe terrain data produced using Copernicus data and information funded by the European Union - EU-DEM layers
+- Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration
+- Mexico terrain data source: INEGI, Continental relief, 2016
+- New Zealand terrain data Copyright 2011 Crown copyright (c) Land Information New Zealand and the New Zealand Government (All rights reserved)
+- Norway terrain data © Kartverket
+- United Kingdom terrain data © Environment Agency copyright and/or database right 2015. All rights reserved
+- United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey

@@ -17,6 +17,7 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import elevation
 import extracts
 import geofabrik
 import map_server
@@ -111,15 +112,19 @@ import json, os, sys, time
 maps = os.environ["XDG_DATA_HOME"] + "/maps"
 os.makedirs(maps)
 print("noise")
-print("@" + json.dumps({"format": "7-1", "maps": maps}), flush=True)
+pictures = os.environ["XDG_DATA_HOME"] + "/pictures"
+os.makedirs(pictures)
+print("@" + json.dumps({"format": "7-1", "maps": maps, "pictures": pictures}), flush=True)
 for line in sys.stdin:
     job = json.loads(line)
     if %r == "crash":
         sys.exit(1)
     is_done = os.path.exists(maps + "/area_20.osm")
     if is_done:
-        open(job["output"], "w").write("%%d %%d %%d" %% (job["x"], job["y"], len(os.listdir(maps))))
-    print("@" + json.dumps({"areas": ["20"], "is_done": is_done}), flush=True)
+        open(job["output"], "w").write("%%d %%d %%d %%d %%s" %% (job["x"], job["y"], len(os.listdir(maps)), len(os.listdir(pictures)), os.path.exists("override.cfg")))
+    # Long bridges ask for a picture far away
+    far = [] if os.path.exists(pictures + "/14_5_6.png") or not os.path.exists("override.cfg") else [[5, 6]]
+    print("@" + json.dumps({"areas": ["20"], "is_done": is_done, "pictures": far}), flush=True)
 """
 
 
@@ -133,6 +138,9 @@ class Geofabrik(BaseHTTPRequestHandler):
             server.downloads.append(self.path)
             time.sleep(server.delay)
             status, body = server.status, server.body
+        elif self.path.startswith("/elevation/"):
+            server.downloads.append(self.path)
+            status, body = server.picture
         elif self.path.endswith(".md5"):
             body = (server.digest or hashlib.md5(server.body).hexdigest()).encode() + b"  file"
         self.send_response(status)
@@ -157,9 +165,11 @@ class MapServerTest(unittest.TestCase):
         self.geofabrik = ThreadingHTTPServer(("127.0.0.1", 0), Geofabrik)
         self.geofabrik.downloads, self.geofabrik.delay, self.geofabrik.status, self.geofabrik.digest, self.geofabrik.body = [], 0, 200, None, make_extract(make_map())
         self.geofabrik.extracts = [("west", -130, 40, -110, 50)]
+        self.geofabrik.picture = 200, elevation.PNG + b"heights"
         self.run_server(self.geofabrik)
         self.settings = map_server.read_settings({"MAP_PORT": "0", "MAP_CUTTER": CUTTER, "MAP_CACHE": self.folder.name + "/cache", "MAP_MIN_FREE_MB": "0", **{key: str(value) for key, value in settings.items()}})
         self.settings["MAP_INDEX_URL"] = "http://127.0.0.1:%d/index.json" % self.geofabrik.server_address[1]
+        self.settings["MAP_ELEVATION_URL"] = "http://127.0.0.1:%d/elevation/{z}/{x}/{y}.png" % self.geofabrik.server_address[1]
         self.server = map_server.Server(self.settings)
         self.run_server(self.server)
 
@@ -530,6 +540,54 @@ class MapServerTest(unittest.TestCase):
             self.wait_for_tiles()
             self.assertEqual(file.read_bytes() != b"old", is_new)
             self.assertGreater(file.stat().st_mtime, 0)
+
+    def pictures(self):
+        return [path for path in self.geofabrik.downloads if path.startswith("/elevation/")]
+
+    def test_gives_the_converter_elevation_pictures(self):
+        self.start_converter(MAP_HILLS=1)
+        self.tile()
+        self.finished()
+        self.wait_for_tiles()
+        self.assertEqual(gzip.decompress(self.get("/tile/7-1/16/%d/%d.twm.gz" % (X + 1, Y + 1))[1]).split()[3:], [b"10", b"True"])
+        self.assertEqual((len(self.pictures()), len(set(self.pictures()))), (10, 10))
+        self.finished(1)
+        self.wait_for_tiles()
+        self.assertEqual(self.finished(1), "1" * 9)
+        self.assertEqual(len(self.pictures()), len(set(self.pictures())))
+
+    def test_flat_tiles_need_no_pictures(self):
+        self.start_converter()
+        self.tile()
+        self.finished()
+        self.wait_for_tiles()
+        self.assertEqual((self.finished(), self.pictures(), self.get("/elevation/14/5/6.png")[0]), ("1", [], 404))
+
+    def test_downloads_elevation_pictures_once(self):
+        self.start_converter(MAP_HILLS=1, MAP_NEW_PICTURES_PER_HOUR=3)
+        for _ in range(2):
+            status, data, headers = self.get("/elevation/14/5/7.png")
+            self.assertEqual((status, data, headers["Content-Type"]), (200, elevation.PNG + b"heights", "image/png"))
+        self.assertEqual(self.pictures(), ["/elevation/14/5/7.png"])
+        self.assertEqual(self.get("/elevation/14/99999/7.png")[0], 404)
+        self.geofabrik.picture = 403, b""
+        self.assertEqual([self.get("/elevation/14/5/8.png")[0] for _ in range(2)], [404, 404])
+        self.assertEqual(len(self.pictures()), 2)
+        self.geofabrik.picture = 200, elevation.PNG
+        self.assertEqual([self.get("/elevation/14/%d/9.png" % x)[0] for x in range(2)], [200, 429])
+
+    def test_tiles_wait_while_elevation_pictures_are_unavailable(self):
+        self.start_converter(MAP_HILLS=1)
+        self.tile()
+        self.geofabrik.picture = 200, b"<html>"
+        self.finished()
+        self.wait_for_tiles()
+        self.assertEqual((self.server.maps.cache.size(self.server.finished.name(X + 1, Y + 1)), len(self.pictures())), (0, 1))
+        self.geofabrik.picture = 200, elevation.PNG
+        self.server.maps.pictures.retry_at = 0
+        self.finished()
+        self.wait_for_tiles()
+        self.assertEqual(self.finished(), "1")
 
     def test_removes_tiles_of_other_versions(self):
         self.start_converter()

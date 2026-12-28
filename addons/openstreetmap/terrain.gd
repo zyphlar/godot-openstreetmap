@@ -33,14 +33,47 @@ static var lock = Mutex.new()
 const MAX_PICTURES = 24
 const MAX_BLOCKS = 100
 
+# Pictures that weren't stored when a tile needed them
+static var missing = { }
+
+static func take_missing() -> Array:
+	lock.lock()
+	var result = missing.keys()
+	missing = { }
+	lock.unlock()
+	return result
+
+# Call this after new pictures arrived
+static func forget():
+	lock.lock()
+	pictures.clear()
+	smooth_blocks.clear()
+	missing.clear()
+	lock.unlock()
+
 static func picture_name(x: int, y: int) -> String:
 	return "%d_%d_%d.png" % [ ZOOM, x, y ]
+
+static func picture_file(x: int, y: int) -> String:
+	return "user://tiles3d/dem/"+picture_name(x, y)
+
+# Tiles need the ground this many tiles around them, because bridges get their height from both ends
+const REACH = 4
+
+static func missing_pictures(x: int, y: int) -> Array:
+	var result = { }
+	for i in [ -REACH, 0, REACH ]:
+		for j in [ -REACH, 0, REACH ]:
+			var place = Vector2i(floori(float(x+i)/TILES), floori(float(y+j)/TILES))
+			if !FileAccess.file_exists(picture_file(place.x, place.y)):
+				result[place] = true
+	return result.keys()
 
 # Returns the elevation picture as raw bytes, or null where it isn't stored
 static func _picture(x: int, y: int):
 	var key = Vector2i(x, y)
 	if !pictures.has(key):
-		var file = "user://tiles3d/dem/"+picture_name(x, y)
+		var file = picture_file(x, y)
 		var image = Image.new()
 		if !FileAccess.file_exists(file) or image.load_png_from_buffer(FileAccess.get_file_as_bytes(file)) != OK:
 			pictures[key] = null
@@ -72,6 +105,7 @@ static func _make_block(tile: Vector2i) -> PackedFloat32Array:
 			var px = tile.x*CELLS+column-2
 			var picture = _picture(floori(float(px)/PIXELS), floori(float(py)/PIXELS))
 			if picture == null:
+				missing[Vector2i(floori(float(px)/PIXELS), floori(float(py)/PIXELS))] = true
 				raw.append(0.0)
 				continue
 			var i = 3*(posmod(py, PIXELS)*PIXELS+posmod(px, PIXELS))

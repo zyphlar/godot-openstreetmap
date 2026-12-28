@@ -24,6 +24,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+import elevation
 import extracts
 import geofabrik
 from geofabrik import REGION_ZOOM, Refused
@@ -51,6 +52,9 @@ SETTINGS = {
     "MAP_CONVERTERS": (0, "tiles to convert at the same time, where each one keeps a processor core busy, and 0 means up to 2"),
     "MAP_TILES_PER_HOUR": (1500, "tiles to convert for each visitor"),
     "MAP_TILES_PER_DAY": (15000, "tiles to convert for all visitors together"),
+    "MAP_HILLS": (0, "set to 1 to convert tiles with hills, which has to match the project settings of the game"),
+    "MAP_ELEVATION_URL": ("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", "source of the elevation pictures"),
+    "MAP_NEW_PICTURES_PER_HOUR": (600, "elevation pictures to download for each visitor"),
     "MAP_CUTTER": ("cut-map", "the program made from cut_map.cpp"),
     "MAP_INDEX_URL": (extracts.INDEX_URL, "list of the extracts"),
     "MAP_USER_AGENT": ("godot-openstreetmap-map-server", "name for Geofabrik, and adding a way to contact you is polite"),
@@ -74,6 +78,11 @@ FINISHED_PATH = re.compile(r"/tile/(\d{1,4}-\d)/%d/(\d{1,5})/(\d{1,5})\.twm\.gz"
 # Tells which tiles around a place are finished, and orders the others
 FINISHED_LIST_PATH = re.compile(r"/tiles/(\d{1,4}-\d)/%d/(\d{1,5})/(\d{1,5})/([0-8])\.json" % TILE_ZOOM)
 FINISHED_FILE = "tile.twm.gz"
+# Devices that convert their own tiles ask for elevation pictures
+PICTURE_PATH = re.compile(r"/elevation/%d/(\d{1,5})/(\d{1,5})\.png" % elevation.PICTURE_ZOOM)
+TILES_PER_PICTURE = 1 << (TILE_ZOOM - elevation.PICTURE_ZOOM)
+# Long bridges may need more pictures than those around their tile, up to this many
+MAX_PICTURES = 40
 
 # The game and the converter need this many tiles around every tile, and blocks that far away get cut together because that takes hardly longer than one
 TILES_AROUND = 4
@@ -301,6 +310,8 @@ class Maps:
         self.visitor_regions = RateLimit(settings["MAP_VISITOR_REGIONS_PER_DAY"], 86400)
         self.all_regions = RateLimit(settings["MAP_NEW_REGIONS_PER_DAY"], 86400)
         self.cutter = threading.Lock()
+        self.new_pictures = RateLimit(settings["MAP_NEW_PICTURES_PER_HOUR"], 3600)
+        self.pictures = elevation.Pictures(self.cache, settings["MAP_ELEVATION_URL"], settings["MAP_USER_AGENT"], self.take_picture, log)
         # Called with a region that visitors may already wait for
         self.when_ready = lambda region: None
         self.regions = geofabrik.Regions(settings, self.cache, self.take_region, log, self.welcome)
@@ -405,6 +416,11 @@ class Maps:
         if wait > 0:
             raise Refused(429, wait, "too many new blocks for one visitor")
 
+    def take_picture(self, visitor):
+        wait = self.new_pictures.take(visitor)
+        if wait > 0:
+            raise Refused(429, wait, "too many new elevation pictures for one visitor")
+
     def list_areas(self, region):
         """Returns the ids of the areas that a region has completely."""
         return {int(line) for path in (self.cache.folder / region).glob("*.areas") for line in path.read_text().split()}
@@ -462,14 +478,16 @@ class Maps:
 class Converter:
     """Runs Godot with the scripts of the game, and restarts it whenever that's needed."""
 
-    def __init__(self, godot, addon):
+    def __init__(self, godot, addon, has_hills=False):
         self.godot = godot
         self.addon = addon
+        self.has_hills = has_hills
         self.process = None
         self.folder = None
         self.files = collections.OrderedDict()
         # The latest content of all files, also of those that made room for others
         self.digests = {}
+        self.pictures = collections.OrderedDict()
         self.count = 0
 
     def start(self):
@@ -482,6 +500,8 @@ class Converter:
         shutil.copytree(Path(__file__).resolve().with_name("converter"), project)
         (project / "addons").mkdir()
         (project / "addons" / "openstreetmap").symlink_to(self.addon, target_is_directory=True)
+        if self.has_hills:
+            (project / "override.cfg").write_text("[openstreetmap]\n\nterrain=true\n")
         environment = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(folder), "XDG_DATA_HOME": str(folder / "data"), "XDG_CONFIG_HOME": str(folder / "config"), "XDG_CACHE_HOME": str(folder / "cache")}
         # Visitors who download maps come first, and regions that get prepared come last
         command = ([shutil.which("nice"), "-n", "5"] if shutil.which("nice") else []) + [self.godot, "--headless", "--audio-driver", "Dummy"]
@@ -491,13 +511,14 @@ class Converter:
         if "format" not in greeting:
             self.stop()
             raise OSError("Godot doesn't start, or the addon doesn't fit to this server")
-        self.format, self.maps = greeting["format"], Path(greeting["maps"])
+        self.format, self.maps, self.picture_folder = greeting["format"], Path(greeting["maps"]), Path(greeting.get("pictures", ""))
         return self.format
 
     def stop(self):
         process, self.process = self.process, None
         self.files.clear()
         self.digests.clear()
+        self.pictures.clear()
         if process:
             process.kill()
             process.wait()
@@ -522,8 +543,8 @@ class Converter:
             timer.cancel()
         return {}
 
-    def convert(self, x, y, files):
-        """Returns the finished tile or None, and the areas that Godot needs besides the given files."""
+    def convert(self, x, y, files, pictures={}):
+        """Returns the finished tile or None, and the areas and elevation pictures that Godot needs besides the given ones."""
         self.start()
         new_files, is_changed = [], False
         for name, data in files.items():
@@ -539,10 +560,21 @@ class Converter:
             name, _ = self.files.popitem(last=False)
             (self.maps / name).unlink(missing_ok=True)
             new_files.append("user://tiles3d/osm/" + name)
+        has_new_pictures = False
+        for place, data in pictures.items():
+            if place not in self.pictures and data:
+                (self.picture_folder / ("%d_%d_%d.png" % (elevation.PICTURE_ZOOM, *place))).write_bytes(data)
+                has_new_pictures = True
+                self.pictures[place] = True
+            if data:
+                self.pictures.move_to_end(place)
+        while len(self.pictures) > max(MAX_CONVERTER_FILES, len(pictures)):
+            place, _ = self.pictures.popitem(last=False)
+            (self.picture_folder / ("%d_%d_%d.png" % (elevation.PICTURE_ZOOM, *place))).unlink(missing_ok=True)
         output = Path(self.folder.name) / "tile.twm"
         output.unlink(missing_ok=True)
         try:
-            self.process.stdin.write(json.dumps({"x": x, "y": y, "new_files": new_files, "is_changed": is_changed, "output": str(output)}).encode() + b"\n")
+            self.process.stdin.write(json.dumps({"x": x, "y": y, "new_files": new_files, "is_changed": is_changed, "has_new_pictures": has_new_pictures, "output": str(output)}).encode() + b"\n")
             self.process.stdin.flush()
             answer = self.read_answer()
         except OSError:
@@ -553,7 +585,7 @@ class Converter:
         self.count += 1
         if self.count >= CONVERTER_TILES:
             self.stop()
-        return tile, [str(int(id)) for id in answer.get("areas", [])]
+        return tile, [str(int(id)) for id in answer.get("areas", [])], [(int(place[0]), int(place[1])) for place in answer.get("pictures", [])]
 
 
 class FinishedTiles:
@@ -562,6 +594,7 @@ class FinishedTiles:
     def __init__(self, settings, maps):
         self.maps = maps
         self.cache = maps.cache
+        self.has_hills = bool(settings["MAP_HILLS"])
         self.max_age = settings["MAP_MAX_AGE_HOURS"] * 3600
         self.visitor_tiles = RateLimit(settings["MAP_TILES_PER_HOUR"], 3600)
         self.all_tiles = RateLimit(settings["MAP_TILES_PER_DAY"], 86400)
@@ -589,7 +622,7 @@ class FinishedTiles:
         addon = next((path for path in addons if (path / "global/osm.gd").is_file()), None)
         if not addon:
             raise OSError("the addon folder of the game is missing")
-        converters = [Converter(settings["MAP_GODOT"], addon) for _ in range(settings["MAP_CONVERTERS"] or min(2, os.cpu_count() or 1))]
+        converters = [Converter(settings["MAP_GODOT"], addon, self.has_hills) for _ in range(settings["MAP_CONVERTERS"] or min(2, os.cpu_count() or 1))]
         self.format = converters[0].start()
         self.converters = converters
         self.cache.keep_only("done_", "done_%s_" % self.format)
@@ -678,14 +711,22 @@ class FinishedTiles:
             files["area_%s.osm" % id] = self.maps.get_area(id, visitor) or EMPTY_MAP
         if found and source["digest"] == self.digest(files):
             return self.cache.renew(name, FINISHED_FILE)
-        start = time.monotonic()
-        tile, areas = converter.convert(x, y, files)
-        missing = [id for id in areas if "area_%s.osm" % id not in files]
-        if tile is None and missing:
+        pictures = {}
+        if self.has_hills:
+            for i, j in {((x + i) // TILES_PER_PICTURE, (y + j) // TILES_PER_PICTURE) for i in (-TILES_AROUND, 0, TILES_AROUND) for j in (-TILES_AROUND, 0, TILES_AROUND)}:
+                pictures[i, j] = self.maps.pictures.get(i, j, visitor)
+        # The converter finds out in up to two steps what else it needs
+        for _ in range(3):
+            start = time.monotonic()
+            tile, areas, places = converter.convert(x, y, files, pictures)
+            missing = [id for id in areas if "area_%s.osm" % id not in files] if tile is None else []
+            new_places = [place for place in places if place not in pictures and 0 <= min(place) and max(place) < 1 << elevation.PICTURE_ZOOM][:MAX_PICTURES - len(pictures)]
+            if not missing and not new_places:
+                break
             for id in missing:
                 files["area_%s.osm" % id] = self.maps.get_area(id, visitor) or EMPTY_MAP
-            start = time.monotonic()
-            tile, areas = converter.convert(x, y, files)
+            for place in new_places:
+                pictures[place] = self.maps.pictures.get(*place, visitor)
         if tile is None:
             log("a tile can't be converted")
             return self.remember_broken((x, y))
@@ -737,6 +778,7 @@ class Handler(BaseHTTPRequestHandler):
             status = {"regions": len(cache.names("region_")), "tiles": tiles, "waiting": len(self.server.finished.orders), "waiting_regions": len(regions.waiting) + (regions.running is not None), "megabytes": cache.total // 1000000, "megabytes_of_extracts": regions.extracts.total() // 1000000}
             return self.answer(200, json.dumps(status).encode(), "application/json")
         tile, area = TILE_PATH.fullmatch(path), AREA_PATH.fullmatch(path)
+        picture = PICTURE_PATH.fullmatch(path)
         finished, finished_list = FINISHED_PATH.fullmatch(path), FINISHED_LIST_PATH.fullmatch(path)
         try:
             wait = self.server.requests.take(self.visitor())
@@ -746,6 +788,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.server.maps.get_tile(*map(int, tile.groups()), self.visitor())
             elif area:
                 data = self.server.maps.get_area(area[1], self.visitor())
+            elif picture and self.server.finished.has_hills and max(map(int, picture.groups())) < 1 << elevation.PICTURE_ZOOM:
+                data = self.server.maps.pictures.get(*map(int, picture.groups()), self.visitor())
             elif finished_list and finished_list[1] == self.server.finished.format:
                 x, y, rings = map(int, finished_list.groups()[1:])
                 preparing = self.server.maps.look_ahead(x, y, self.visitor())
@@ -761,7 +805,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(refusal.status, json.dumps(refusal.details).encode(), "application/json", headers)
             log("refused a request, %s" % refusal)
             return self.answer(refusal.status, b"Try again later\n", headers=headers)
-        self.answer(200, data, "application/gzip", {"Cache-Control": "public, max-age=%d" % BROWSER_AGE})
+        self.answer(200, data, "image/png" if picture else "application/gzip", {"Cache-Control": "public, max-age=%d" % BROWSER_AGE})
 
     def visitor(self):
         address = self.client_address[0]

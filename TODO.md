@@ -1,13 +1,9 @@
 # TODO
 
 ## Finish the elevation prototype
-Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The setting is part of `finished_format()`, and tiles without it stay the same as before. `terrain.gd` explains how heights work.
-
-To try it, turn the setting on and put Terrarium pictures of zoom 14 into `user://tiles3d/dem` as `14_x_y.png`. They come from `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/14/x/y.png`, and one of them covers 16 tiles with about 100 kB. San Francisco and the West Hills in Portland are good places to test.
+Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The README explains them, and `terrain.gd` explains how heights work. The map server needs `MAP_HILLS=1`. San Francisco and the West Hills in Portland are good places to test.
 
 - Load even faster. A place with finished tiles takes 1.7 to 3.5 seconds on a fast computer, and flat ground 0.5 to 1.1 seconds. Most of it goes into cutting roads and curbs along the bends of the ground.
-- The map server has to download, store and serve the pictures. The converter needs those around a tile too, and tiles without a picture count as sea level at the moment.
-- Add the credits that Terrain Tiles asks for. Each country has its own source, and the list is in `docs/attribution.md` of the tilezen/joerd repository.
 - Raise `TWM_VERSION` before a release turns the setting on.
 - Roads still tilt sideways by up to 44 percent in a few places. Some lie beside tile borders that a road comes close to without crossing, and the neighbor would have to know it. The others need a closer look.
 - Steep hills need smoother roads. Cars get shaken more than on flat ground.

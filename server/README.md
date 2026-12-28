@@ -27,7 +27,7 @@ Copy `env.example` in this folder to `.env` and change it first. Git ignores `.e
 
 **With systemd**, after building `cut-map` as above
 ```sh
-sudo install -D -t /opt/godot-osm-maps map_server.py geofabrik.py extracts.py cut-map
+sudo install -D -t /opt/godot-osm-maps map_server.py geofabrik.py extracts.py elevation.py cut-map
 sudo cp -r converter /opt/godot-osm-maps/
 sudo mkdir -p /opt/godot-osm-maps/addons
 sudo cp -r ../addons/openstreetmap /opt/godot-osm-maps/addons/
@@ -80,6 +80,11 @@ Ask for a place once to have it ready before anyone visits, with its tile number
 curl http://127.0.0.1:8016/tiles/44-3/16/32745/21794/3.json
 ```
 
+## Hills
+Set `MAP_HILLS=1` when the game has `openstreetmap/terrain` turned on, and `0` when it doesn't, because the finished tiles only fit one of them. The server then downloads elevation pictures from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) as soon as a tile needs them, and never again while they stay in the cache. One picture covers 16 tiles and takes about 100 kB, so a region needs about 30 MB. They share `MAP_CACHE_MB` with the maps.
+
+Devices that convert their own tiles get the same pictures from this server. `MAP_ELEVATION_URL` can name another source of Terrarium pictures.
+
 ## Limits
 Change these in `.env` or with environment variables. `python3 map_server.py --help` lists all of them.
 
@@ -97,6 +102,7 @@ Change these in `.env` or with environment variables. `python3 map_server.py --h
 | `MAP_CONVERTERS` | 0 | Your processor and memory. Every converter keeps one core busy while tiles wait, and 0 means one for each core up to 2. |
 | `MAP_TILES_PER_HOUR` | 1500 | Your processor, from a single visitor. Devices convert the tiles above this number. |
 | `MAP_TILES_PER_DAY` | 15000 | Your processor, from all visitors together. |
+| `MAP_NEW_PICTURES_PER_HOUR` | 600 | The source of the elevation pictures, from a single visitor. |
 | `MAP_REQUESTS_PER_MINUTE` | 240 | Your connection, from a single visitor. |
 | `MAP_MAX_CONNECTIONS` | 64 | Memory. |
 | `MAP_MAX_AGE_HOURS` | 168 | Geofabrik. Older maps stay in use while the server prepares new ones, or when Geofabrik is unavailable. |
@@ -115,8 +121,9 @@ The Overpass server in the `server` folder of overpass-turbo works with the same
 ## Paths
 - `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML. Tiles with a motorway or trunk road also have a `highways` element, with all of those roads in about 2 kilometers as JSON.
 - `/area/<relation>.osm.gz` has a complete multipolygon, such as a river, when it touches a stored region.
-- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with the sum of 1 for literal buildings and 2 for pitched houses, such as `43-3`.
+- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with the sum of 1 for literal buildings, 2 for pitched houses and 4 for hills, such as `44-3`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
+- `/elevation/14/<x>/<y>.png` is an elevation picture of zoom level 14 in the Terrarium format, when `MAP_HILLS` is on.
 
 Tiles of a region that isn't ready, and areas that may be in it, get status 503 with JSON such as `{"region": "Oregon", "seconds": 42}`, and the list of finished tiles has the same under `preparing`. A region that can't be prepared has a `problem` with a text for the player.
 
@@ -129,4 +136,4 @@ python3 test_extracts.py
 ## Credits
 `cut_map.cpp` reads the extracts with [libosmium](https://osmcode.org/libosmium/) and [protozero](https://github.com/mapbox/protozero), under the Boost Software License and the BSD License. [Geofabrik](https://download.geofabrik.de/) offers the extracts for free.
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. The elevation pictures have [their own credits](../README.md#elevation).
