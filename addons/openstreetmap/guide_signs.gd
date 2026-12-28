@@ -5,6 +5,9 @@ extends RefCounted
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 
+# Has to match the levels in road_network.gd
+const ROAD = 2
+
 # These are in meters
 const DISTANCE = 30.0
 const MIN_SPACE = 60.0
@@ -15,6 +18,8 @@ const DECK_POST_DISTANCES = [ 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 
 const MAX_PLACES = 3
 # Mappers write this for lanes that lead nowhere special
 const NO_PLACES = [ "", "none" ]
+# The small sign between a highway and its exit stands where they are this far apart
+const GORE_WIDTH = 2.6
 
 # Returns null without destinations, or otherwise what applies to the whole road and to each of its lanes from left to right
 static func parse(tags: Dictionary):
@@ -60,34 +65,81 @@ static func signs_at(ends: Array, node_tags: Dictionary, scale: float, is_free: 
 				panels = _lane_panels(piece, scale)
 		elif ways_out.size() > 1:
 			panels = _branch_panels(ways_out, heading, exit)
+			mark_exit_only(panels, piece.turns if forward else [ ])
 		if panels.is_empty():
 			continue
-		var edges = _edges(piece, forward, scale)
-		for panel in panels:
-			if !panel.has("center"):
-				panel.center = lerp(edges.x, edges.y, panel.place)
 		# The gantry moves away from the split until nothing is above it
 		var distance = min(DISTANCE*scale, 0.6*piece.length)
 		while distance < piece.length-2.0*scale:
-			var s = piece.length-distance if forward else distance
-			var position = _point(piece, s)
-			var height = Elevation.height_at(piece.elevation, piece.elevation_offset+s)*scale if piece.is_raised else 0.0
-			if is_open.call(position, height, piece):
-				var ahead = _point(piece, min(s+scale, piece.length))-_point(piece, max(s-scale, 0.0))
-				var direction = ahead.normalized()*(1.0 if forward else -1.0)
-				var posts = [ ]
-				for side in [ -1.0, 1.0 ]:
-					var edge = edges.x if side < 0 else edges.y
-					for extra in POST_DISTANCES if height < scale else DECK_POST_DISTANCES:
-						if is_free.call(position+(edge+side*extra)*scale*Vector2(-direction.y, direction.x), height):
-							posts.append(edge+side*extra)
-							break
-				if posts.is_empty():
-					posts = [ edges.x-0.5, edges.y+0.5 ]
-				result.append({ kind = "guide", position = position, direction = direction, height = height, posts = posts, panels = panels })
+			var gantry = make_gantry(piece, forward, piece.length-distance if forward else distance, panels, scale, is_free, is_open)
+			if gantry != null:
+				result.append(gantry)
 				break
 			distance += 12.0*scale
 	return result
+
+# Returns null where another road is above
+static func make_gantry(piece, forward: bool, s: float, panels: Array, scale: float, is_free: Callable, is_open: Callable):
+	var edges = _edges(piece, forward, scale)
+	for panel in panels:
+		if !panel.has("center"):
+			panel.center = lerp(edges.x, edges.y, panel.place)
+	var position = _point(piece, s)
+	var height = Elevation.height_at(piece.elevation, piece.elevation_offset+s)*scale if piece.is_raised else 0.0
+	if !is_open.call(position, height, piece):
+		return null
+	var ahead = _point(piece, min(s+scale, piece.length))-_point(piece, max(s-scale, 0.0))
+	var direction = ahead.normalized()*(1.0 if forward else -1.0)
+	var posts = [ ]
+	for side in [ -1.0, 1.0 ]:
+		var edge = edges.x if side < 0 else edges.y
+		for extra in POST_DISTANCES if height < scale else DECK_POST_DISTANCES:
+			if is_free.call(position+(edge+side*extra)*scale*Vector2(-direction.y, direction.x), height):
+				posts.append(edge+side*extra)
+				break
+	if posts.is_empty():
+		posts = [ edges.x-0.5, edges.y+0.5 ]
+	return { kind = "guide", position = position, direction = direction, height = height, posts = posts, panels = panels }
+
+# Returns the small sign where an exit parts from its highway, or null
+static func gore_at(ends: Array, node_tags: Dictionary, scale: float, is_free: Callable):
+	if node_tags.get("highway", "") != "motorway_junction":
+		return null
+	var ways_out = ends.filter(func(end): return end.at_start and end.piece.lanes.any(func(lane): return lane.forward and lane.type == Lanes.DRIVING))
+	var arriving = ends.filter(func(end): return !end.at_start and end.piece.lanes.any(func(lane): return lane.forward and lane.type == Lanes.DRIVING))
+	if ways_out.size() != 2 or arriving.is_empty():
+		return null
+	var heading = -_outward(arriving[0])
+	ways_out.sort_custom(func(a, b): return _outward(a).dot(heading) > _outward(b).dot(heading))
+	var main = ways_out[0].piece
+	var exit = ways_out[1].piece
+	var side = signf(heading.angle_to(_outward(ways_out[1])))
+	var s = 8.0*scale
+	while s < min(main.length, exit.length, 140.0*scale):
+		var a = _point(main, s)
+		var b = _point(exit, s)
+		var across = (b-a).normalized()
+		var from = a+across*max(-main.base_bounds[0], main.base_bounds[-1])
+		var to = b-across*max(-exit.base_bounds[0], exit.base_bounds[-1])
+		if (to-from).dot(across) > GORE_WIDTH*scale:
+			var height = Elevation.height_at(main.elevation, main.elevation_offset+s)*scale if main.is_raised else 0.0
+			var position = 0.5*(from+to)
+			if height > 0.5*scale or !is_free.call(position, height):
+				return null
+			var guide = exit.guide
+			var number = guide.whole.exit if guide != null and guide.whole.exit != "" else node_tags.get("ref", "")
+			return { kind = "exit", position = position, direction = (_point(main, min(s+scale, main.length))-_point(main, s-scale)).normalized(), height = height, exit = number, side = side }
+		s += 4.0*scale
+	return null
+
+# Lanes that only lead to an exit get a yellow panel
+static func mark_exit_only(panels: Array, turns: Array):
+	if turns.size() < 2:
+		return
+	for panel in panels:
+		if panel.is_exit:
+			var turn = turns[-1 if panel.place > 0.5 else 0]
+			panel.is_only = turn.contains("right" if panel.place > 0.5 else "left") and !turn.contains("through") and !turn.contains("merge")
 
 # Signs close behind each other would hide each other, and the one with more to read stays
 static func thin_out(signs: Array, scale: float) -> Array:
@@ -159,6 +211,7 @@ static func _branch_panels(ways_out, heading, exit) -> Array:
 		if is_empty(panel):
 			continue
 		var is_exit = !is_same(way_out, straightest)
+		panel.is_exit = is_exit
 		panel.exit = guide.whole.exit if guide.whole.exit != "" else exit if is_exit else ""
 		var turn = heading.angle_to(_outward(way_out))
 		panel.arrows = [ 0.0 if !is_exit and abs(turn) < 0.2 else clamp(turn, -0.35*PI, 0.35*PI) if abs(turn) > 0.5 else sign(turn)*0.5 ]

@@ -60,6 +60,8 @@ SETTINGS = {
 TILE_ZOOM = 16
 # Blocks have this many tiles on each side
 SPLIT = 8
+# Raise this when cut_map.cpp changes what it writes, and the server cuts all blocks again
+BLOCK_FORMAT = 2
 REGION_TILES = 1 << (TILE_ZOOM - REGION_ZOOM)
 # Regions get prepared before visitors reach them, at this many tiles from their border
 TILES_AHEAD = 6
@@ -293,6 +295,7 @@ class Maps:
         self.settings = settings
         megabyte = 1000000
         self.cache = Cache(settings["MAP_CACHE"], settings["MAP_CACHE_MB"] * megabyte, settings["MAP_MIN_FREE_MB"] * megabyte)
+        self.cache.keep_only("block", "block%d_" % BLOCK_FORMAT)
         self.new_blocks = RateLimit(settings["MAP_NEW_BLOCKS_PER_HOUR"], 3600)
         self.new_regions = RateLimit(settings["MAP_NEW_REGIONS_PER_HOUR"], 3600)
         self.visitor_regions = RateLimit(settings["MAP_VISITOR_REGIONS_PER_DAY"], 86400)
@@ -315,7 +318,7 @@ class Maps:
     def welcome(self, region, is_renewed):
         """Removes what came from the last version of a region, and lets others use the new one."""
         blocks = REGION_TILES // SPLIT
-        names = ["block_%d_%d" % (region[0] * blocks + i, region[1] * blocks + j) for i in range(blocks) for j in range(blocks)]
+        names = [self.block_name(region[0] * blocks + i, region[1] * blocks + j) for i in range(blocks) for j in range(blocks)]
         # The thread that prepares regions can't wait for a method that asks for others
         threading.Timer(0, self.when_ready, [region]).start()
         if not is_renewed:
@@ -338,7 +341,7 @@ class Maps:
         return result
 
     def is_ready(self, x, y):
-        return self.cache.size("block_%d_%d" % (x // SPLIT, y // SPLIT)) > 0 or self.cache.size(self.regions.name((x // REGION_TILES, y // REGION_TILES))) > 0
+        return self.cache.size(self.block_name(x // SPLIT, y // SPLIT)) > 0 or self.cache.size(self.regions.name((x // REGION_TILES, y // REGION_TILES))) > 0
 
     def get_tile(self, x, y, visitor):
         region, file = (x // REGION_TILES, y // REGION_TILES), "%d_%d.osm.gz" % (x, y)
@@ -363,7 +366,7 @@ class Maps:
 
     @staticmethod
     def block_name(x, y):
-        return "block_%d_%d" % (x, y)
+        return "block%d_%d_%d" % (BLOCK_FORMAT, x, y)
 
     def find_missing_blocks(self, x, y):
         """Returns the smallest rectangle of blocks that holds everything missing around a tile, within its region."""

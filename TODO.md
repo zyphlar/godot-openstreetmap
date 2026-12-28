@@ -1,22 +1,5 @@
 # TODO
 
-## Advance signs ahead of highway exits
-Exits and splits only have a sign about 30 meters ahead (`DISTANCE` in `guide_signs.gd`), which leaves no room to change lanes. Add advance signs like those in the MUTCD, chapter 2E. The section numbers and distances below come from the Texas edition of 2025, which follows the federal 11th edition.
-
-- Most exits get signs 1 mile and 1/2 mile ahead, and a third one 2 miles ahead where there's space. Minor exits get one between 1/2 mile and 1 mile ahead (2E.23).
-- Signs keep at least 800 feet between each other (2E.21).
-- Advance signs show the same text as the sign at the exit, with the distance as the last line, such as "1/2 MILE". Within 1000 feet they show feet (2E.23).
-- Exits less than 800 feet apart share a sign that lists the next two or three with their distances (2E.24).
-- Splits with a lane that can go both ways have one arrow per lane on their signs, about 1/2 mile and 1 mile ahead (2E.40).
-
-More ideas from the same chapter:
-- A yellow "EXIT ONLY" panel for lanes that end at an exit (2E.28)
-- A small "EXIT" sign with its number where the ramp leaves the road (2E.26)
-- Signs for the road that goes straight on, where that isn't obvious (2E.27)
-- Exit numbers on a plaque above the sign, on the side of the exit (2E.23)
-
-Signs a mile ahead often belong to an exit several tiles away, and tiles are only about 400 meters wide. The converter needs a way to find exits outside its own maps first.
-
 ## Train crossings and trains
 Railways aren't drawn yet. Draw the tracks first, then crossings, and then a train every now and then.
 

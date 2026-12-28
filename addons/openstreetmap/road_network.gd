@@ -5,6 +5,7 @@ extends RefCounted
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Guides = preload("res://addons/openstreetmap/guide_signs.gd")
+const AdvanceSigns = preload("res://addons/openstreetmap/advance_signs.gd")
 const Surface = preload("res://addons/openstreetmap/road_surface.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
@@ -70,7 +71,7 @@ const WALL_HEIGHT = 2.4
 const STOP_SIGNS = [ "stop", "US:R1-1", "CA:R1-1", "DE:206" ]
 
 # Units per meter grows with latitude because tiles are drawn at the same size everywhere, and elevations come from elevation.gd
-static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ], bridges: Array = [ ]) -> Dictionary:
+static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ], bridges: Array = [ ], highways: Dictionary = { }) -> Dictionary:
 	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ], decks = [ ], piers = [ ], beams = [ ], panels = [ ] }
 	var roads = [ ]
 	var crossing_ways = { }
@@ -156,7 +157,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	for ref in junctions:
 		if rect.has_point(nodes[ref]):
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
-	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale)
+	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale, highways)
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
 	_add_decks(network, pieces, raised, creeks, scale, bridges, rect)
 	_open_ground(network, pieces, junctions, nodes, raised, rect, scale)
@@ -263,6 +264,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		tiles = tiles,
 		level = level,
 		guide = Guides.parse(tags) if level == ROAD else null,
+		turns = Array(tags.get("turn:lanes:forward", tags.get("turn:lanes", "")).split("|", false)),
 		is_roundabout = tags.get("junction", "") in [ "roundabout", "circular" ],
 		speed = _speed_of(tags, kind),
 		is_steps = highway == "steps",
@@ -1066,7 +1068,7 @@ static func _add_one_way_signs(network, ends, center, pieces, scale, drive_on_le
 			_add_free_sign(network, "one_way", places, heading, road, pieces, scale, turn)
 
 # Every tile adds the signs for the splits inside of it, even when they stand in a neighbor
-static func _add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale):
+static func _add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale, highways):
 	var signs = [ ]
 	var is_free = func(position, height): return !_is_on_road(position, pieces, network.junctions, height, 3.0*scale)
 	var is_open = func(position, height, own):
@@ -1078,7 +1080,17 @@ static func _add_guide_signs(network, ends, node_tags, nodes, rect, pieces, rais
 	for ref in ends:
 		if rect.has_point(nodes[ref]) and ends[ref].any(func(end): return end.piece.guide != null):
 			signs.append_array(Guides.signs_at(ends[ref].filter(func(end): return end.piece.level == ROAD), node_tags.get(ref, { }), scale, is_free, is_open))
-	network.signs.append_array(Guides.thin_out(signs, scale))
+	signs = Guides.thin_out(signs, scale)
+	if !highways.is_empty():
+		for sign_ahead in AdvanceSigns.build(highways, pieces, rect, scale, is_free, is_open):
+			if !signs.any(func(other): return other.direction.dot(sign_ahead.direction) > 0.7 and other.position.distance_to(sign_ahead.position) < Guides.MIN_SPACE*2.0*scale and abs(other.height-sign_ahead.height) < 3.0*scale):
+				signs.append(sign_ahead)
+	network.signs.append_array(signs)
+	for ref in ends:
+		if node_tags.has(ref) and rect.has_point(nodes[ref]):
+			var gore = Guides.gore_at(ends[ref].filter(func(end): return end.piece.level == ROAD), node_tags[ref], scale, is_free)
+			if gore != null:
+				network.signs.append(gore)
 
 static func _distance_to(piece, point) -> float:
 	var nearest = INF

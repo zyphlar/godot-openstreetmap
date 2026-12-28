@@ -218,6 +218,18 @@ class MapServerTest(unittest.TestCase):
         self.assertEqual("%s %s" % (root.find("node").get("lat"), root.find("node").get("lon")), place(X + 0.5, Y + 0.5).replace("lat=", "").replace("lon=", "").replace('"', ""))
         self.assertEqual(self.geofabrik.downloads, ["/west.pbf"])
 
+    def test_tiles_with_a_highway_know_the_exits_nearby(self):
+        nodes = f'<node id="6" {place(X + 0.2, Y + 0.2)}/><node id="7" {place(X + 3.5, Y + 0.2)}><tag k="highway" v="motorway_junction"/><tag k="ref" v="26&quot;A"/></node><node id="8" {place(X + 5.5, Y + 0.3)}/><node id="9" {place(X + 3.8, Y + 0.4)}/><node id="13" {place(X + 30, Y + 0.3)}/><node id="14" {place(X + 31, Y + 0.3)}/>'
+        ways = "".join('<way id="%d"><nd ref="%d"/><nd ref="%d"/><tag k="highway" v="%s"/><tag k="name" v="Not needed"/>%s</way>' % way for way in [(30, 6, 7, "motorway", ""), (31, 7, 8, "motorway", ""), (32, 7, 9, "motorway_link", '<tag k="destination" v="A &amp; B"/>'), (33, 13, 14, "trunk", "")])
+        self.start()
+        self.geofabrik.body = make_extract(make_map(nodes, ways))
+        root = ElementTree.fromstring(gzip.decompress(self.tile()[1]))
+        highways = json.loads(root.find("highways").get("data"))
+        self.assertEqual([way[0] for way in highways["ways"]], ["30", "31", "32"])
+        self.assertEqual(highways["ways"][2], ["32", ["7", "9"], {"highway": "motorway_link", "destination": "A & B"}])
+        self.assertEqual({node[0]: node[3:] for node in highways["nodes"]}, {"6": [], "7": ['26"A'], "8": [], "9": []})
+        self.assertIsNone(ElementTree.fromstring(gzip.decompress(self.tile(X, Y + 1)[1])).find("highways"))
+
     def test_tells_how_long_a_region_takes(self):
         self.start()
         self.geofabrik.delay = 0.3
@@ -292,7 +304,7 @@ class MapServerTest(unittest.TestCase):
         corner = (X // 8 * 8 + 8, Y // 8 * 8 + 8)
         for x, y in [corner, (corner[0] - 1, corner[1] - 1), (corner[0] + 4, corner[1] - 1)]:
             self.assertEqual(self.tile(x, y)[0], 200)
-        self.assertEqual(len(self.server.maps.cache.names("block_")), 4)
+        self.assertEqual(len(self.server.maps.cache.names("block")), 4)
 
     def test_areas_wait_for_the_region_that_gets_prepared(self):
         self.start()

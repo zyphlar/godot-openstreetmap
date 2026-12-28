@@ -15,6 +15,7 @@ const SIGN_RED = Color(0.72, 0.06, 0.08)
 const SIGN_WHITE = Color(0.94, 0.94, 0.92)
 const SIGN_BLACK = Color(0.03, 0.03, 0.03)
 const SIGN_BLUE = Color(0.02, 0.2, 0.6)
+const SIGN_YELLOW = Color(0.98, 0.75, 0.05)
 const NAME_GREEN = Color(0.0, 0.36, 0.22)
 const NAME_BLUE = Color(0.05, 0.17, 0.42)
 const LAMPS = [ Color(1.0, 0.12, 0.08), Color(1.0, 0.7, 0.05), Color(0.1, 0.95, 0.45) ]
@@ -120,6 +121,8 @@ func build(data) -> Mesh:
 			add_disabled_parking_sign()
 		elif traffic_sign.kind == "guide":
 			add_guide_sign(text, dark_text, traffic_sign, network.yellow_center)
+		elif traffic_sign.kind == "exit":
+			add_exit_sign(text, traffic_sign, network.yellow_center)
 		elif traffic_sign.kind == "one_way":
 			add_one_way_sign(traffic_sign.turn, traffic_sign.stack, network.yellow_center)
 		elif traffic_sign.kind == "no_entry":
@@ -337,6 +340,10 @@ func get_guide_rows(panel, is_american: bool) -> Array:
 		rows.append(row)
 	for place in panel.streets+panel.places:
 		rows.append([ { text = abbreviate(place) if is_american else place, shield = "" } ])
+	for entry in panel.get("list", [ ]):
+		rows.append([ { text = abbreviate(entry[0]) if is_american else entry[0], shield = "" }, { text = entry[1], shield = "" } ])
+	if panel.has("distance"):
+		rows.append([ { text = panel.distance, shield = "" } ])
 	rows = rows.filter(func(row): return !row.is_empty())
 	for row in rows:
 		for item in row:
@@ -353,7 +360,11 @@ func add_guide_sign(text: Letters, dark_text: Letters, guide, is_american: bool)
 		var width = 1.0*panel.arrows.size()
 		for row in rows:
 			width = max(width, row.reduce(func(sum, item): return sum+item.width+0.25, -0.25))
-		panels.append({ rows = rows, size = Vector2(width+0.7, (rows.size()+1.5)*ROW_HEIGHT+0.3), center = panel.center, exit = panel.exit, arrows = panel.arrows })
+		var is_only = is_american and panel.get("is_only", false)
+		var last_row = 1.5 if !panel.arrows.is_empty() else 1.2 if is_only else 0.0
+		if is_only:
+			width = max(width, 6.2)
+		panels.append({ rows = rows, size = Vector2(width+0.7, (rows.size()+last_row)*ROW_HEIGHT+0.3), center = panel.center, exit = panel.exit, arrows = panel.arrows, is_only = is_only, side = panel.get("side", 0.0) })
 	# Wide panels push the next ones aside
 	var excess = 0.0
 	for i in range(1, panels.size()):
@@ -377,7 +388,7 @@ func add_guide_sign(text: Letters, dark_text: Letters, guide, is_american: bool)
 		if panel.exit != "":
 			var exit_letters = Text.get_text(("EXIT " if is_american else "")+panel.exit)
 			var size = Vector2(GUIDE_TEXT_SIZE*exit_letters.width+0.4, ROW_HEIGHT+0.15)
-			var side = sign(panel.arrows[0]) if panel.arrows[0] != PI else 1.0
+			var side = panel.side if panel.side != 0 else sign(panel.arrows[0]) if !panel.arrows.is_empty() and panel.arrows[0] != PI else 1.0
 			var place = middle+Vector3(side*0.5*(panel.size.x-size.x), 0.5*(panel.size.y+size.y), 0)
 			add_guide_plate(place, size, color)
 			add_guide_text(text, exit_letters, place)
@@ -393,8 +404,39 @@ func add_guide_sign(text: Letters, dark_text: Letters, guide, is_american: bool)
 				add_guide_text(dark_text if item.shield == "route" else text, item.letters, place)
 				x += item.width+0.25
 			y -= ROW_HEIGHT
+		if panel.is_only:
+			add_exit_only(dark_text, panel)
+			continue
 		for i in range(panel.arrows.size()):
 			add_arrow(Vector3(panel.center+(i-0.5*(panel.arrows.size()-1))*min(3.0, panel.size.x/panel.arrows.size()), GUIDE_HEIGHT+0.15+0.75*ROW_HEIGHT, 0.09), panel.arrows[i])
+
+func add_exit_only(dark_text: Letters, panel):
+	var height = (1.4 if !panel.arrows.is_empty() else 1.1)*ROW_HEIGHT
+	var center = Vector3(panel.center, GUIDE_HEIGHT+0.1+0.5*height, 0)
+	add_rectangle(center+Vector3(0, 0, 0.085), Vector2(panel.size.x-0.2, height), SIGN_YELLOW)
+	if panel.arrows.is_empty():
+		add_guide_text(dark_text, Text.get_text("EXIT ONLY"), center)
+		return
+	for side in [ -1, 1 ]:
+		add_guide_text(dark_text, Text.get_text("EXIT" if side < 0 else "ONLY"), center+Vector3(side*0.27*panel.size.x, 0, 0))
+	add_arrow(center+Vector3(0, 0, 0.09), panel.arrows[0], SIGN_BLACK)
+
+# Stands in the corner between a highway and its exit
+func add_exit_sign(text: Letters, exit_sign, is_american: bool):
+	var color = NAME_GREEN if is_american else NAME_BLUE
+	var letters = [ Text.get_text("EXIT" if is_american else "") ]
+	if exit_sign.exit != "":
+		letters.append(Text.get_text(exit_sign.exit))
+	letters = letters.filter(func(line): return line.width > 0)
+	var width = letters.reduce(func(widest, line): return max(widest, GUIDE_TEXT_SIZE*line.width), 0.9)+0.4
+	var size = Vector2(width, (letters.size()+1.1)*ROW_HEIGHT+0.15)
+	var middle = Vector3(0, 1.5+0.5*size.y, 0)
+	for x in [ -0.3*width, 0.3*width ]:
+		add_box(Vector3(x, 0.5*(1.5+size.y), -0.1), Vector3(0.08, 1.5+size.y, 0.08), POLE)
+	add_guide_plate(middle, size, color)
+	for i in range(letters.size()):
+		add_guide_text(text, letters[i], middle+Vector3(0, 0.5*size.y-0.075-(i+0.5)*ROW_HEIGHT, 0))
+	add_arrow(middle+Vector3(0, -0.5*size.y+0.075+0.55*ROW_HEIGHT, 0.09), exit_sign.side*0.25*PI)
 
 func add_guide_text(text: Letters, letters: Dictionary, place: Vector3):
 	text.add(letters, frame*Transform3D(Basis().scaled(GUIDE_TEXT_SIZE*Vector3.ONE), place+Vector3(0, 0, 0.11)))
@@ -411,7 +453,7 @@ func add_rectangle(center: Vector3, size: Vector2, color: Color):
 	add_face([ center-right-up, center+right-up, center+right+up, center-right+up ], Vector3.BACK, color)
 
 # The angle turns to the right from straight up
-func add_arrow(center: Vector3, angle: float):
+func add_arrow(center: Vector3, angle: float, color = SIGN_WHITE):
 	var turn = func(points): return points.map(func(p): return center+Vector3(p.x, p.y, 0).rotated(Vector3.BACK, -angle))
-	add_face(turn.call([ Vector2(-0.1, -0.5), Vector2(0.1, -0.5), Vector2(0.1, 0.08), Vector2(-0.1, 0.08) ]), Vector3.BACK, SIGN_WHITE)
-	add_face(turn.call([ Vector2(-0.36, 0.05), Vector2(0.36, 0.05), Vector2(0, 0.55) ]), Vector3.BACK, SIGN_WHITE)
+	add_face(turn.call([ Vector2(-0.1, -0.5), Vector2(0.1, -0.5), Vector2(0.1, 0.08), Vector2(-0.1, 0.08) ]), Vector3.BACK, color)
+	add_face(turn.call([ Vector2(-0.36, 0.05), Vector2(0.36, 0.05), Vector2(0, 0.55) ]), Vector3.BACK, color)

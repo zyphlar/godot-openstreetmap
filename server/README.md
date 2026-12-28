@@ -113,7 +113,7 @@ The Overpass server in the `server` folder of overpass-turbo works with the same
 - The folder has to be on a disk of this computer, because locks may not work on network drives.
 
 ## Paths
-- `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML.
+- `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML. Tiles with a motorway or trunk road also have a `highways` element, with all of those roads in about 2 kilometers as JSON.
 - `/area/<relation>.osm.gz` has a complete multipolygon, such as a river, when it touches a stored region.
 - `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with the sum of 1 for literal buildings and 2 for pitched houses, such as `43-3`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
