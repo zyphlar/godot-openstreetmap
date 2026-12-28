@@ -8,6 +8,8 @@ const INTERVAL = 0.5
 
 # Aircraft by the id of their place. Players may fly one away, and its place stays empty until they leave it behind
 var aircraft = { }
+# Aircraft that stay frozen until the player comes closer and the ground below them is solid
+var distant = { }
 var waited = 0.0
 
 @onready var map = get_node("../Map")
@@ -23,6 +25,13 @@ func _physics_process(delta):
 		if node != driver.body and !is_near(node.position):
 			node.queue_free()
 			aircraft.erase(id)
+			distant.erase(id)
+	for id in distant.keys():
+		var node = distant[id]
+		if map.is_solid_at(Vector2(node.position.x, node.position.z)):
+			put_down(node)
+			node.freeze = false
+			distant.erase(id)
 	for tile in map.tiles:
 		if !tile.visible or !tile.data.has("road_network"):
 			continue
@@ -37,15 +46,23 @@ func is_near(position: Vector3) -> bool:
 	return map.is_in_view(int(tile.x), int(tile.y))
 
 func add_aircraft(place: Dictionary, position: Vector3):
-	var height = map.height_at(Vector2(position.x, position.z))
-	if height == null:
+	if map.height_at(Vector2(position.x, position.z)) == null:
 		return
-	# Pads can be on a roof
-	var ray = PhysicsRayQueryParameters3D.create(Vector3(position.x, height+400.0, position.z), Vector3(position.x, height-1.0, position.z), 3)
-	var hit = map.get_world_3d().direct_space_state.intersect_ray(ray)
 	var node = KINDS[place.kind].new()
 	node.map = map
-	node.position = Vector3(position.x, (hit.position.y if !hit.is_empty() else height)+0.15, position.z)
+	node.position = position
+	node.freeze = true
+	put_down(node)
 	node.rotation.y = atan2(place.direction.x, place.direction.y)
 	get_parent().add_child(node)
 	aircraft[place.id] = node
+	distant[place.id] = node
+
+# Pads can be on a roof, which only counts once it's solid
+func put_down(node):
+	var height = map.height_at(Vector2(node.position.x, node.position.z))
+	if height == null:
+		return
+	var ray = PhysicsRayQueryParameters3D.create(Vector3(node.position.x, height+400.0, node.position.z), Vector3(node.position.x, height-1.0, node.position.z), 3, [ node.get_rid() ])
+	var hit = map.get_world_3d().direct_space_state.intersect_ray(ray)
+	node.position.y = (hit.position.y if !hit.is_empty() else height)+0.15

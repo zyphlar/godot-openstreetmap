@@ -503,6 +503,11 @@ func count_missing_tiles() -> int:
 func is_center_missing() -> bool:
 	return tiles.any(func(t): return t.is_visible() and t.x == x and t.y == y and t.data.is_empty())
 
+# Ask this before something falls to the ground at a position in the scene, because it falls through everywhere else
+func is_solid_at(p: Vector2) -> bool:
+	var place = (reference_position+p/osm.TILE_SIZE).floor()
+	return tiles.any(func(t): return t.x == int(place.x) and t.y == int(place.y) and t.is_solid())
+
 # Returns the height of the ground at a position in the scene, and zero while its tile still loads
 func ground_at(p: Vector2) -> float:
 	var place = (reference_position+p/osm.TILE_SIZE).floor()

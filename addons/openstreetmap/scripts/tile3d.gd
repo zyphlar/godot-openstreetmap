@@ -249,6 +249,10 @@ func set_center(p):
 		if c.has_method("set_center"):
 			c.set_center(p)
 
+# Only tiles close to the center are solid, and everything on the others needs to stay frozen
+func is_solid() -> bool:
+	return !data.is_empty() and get_children().all(func(c): return !("waiting" in c) or c.waiting.is_empty())
+
 func fill_multimesh(array, parent, mesh):
 	var multimesh_instance = MultiMeshInstance3D.new()
 	parent.add_child(multimesh_instance)
