@@ -432,7 +432,7 @@ static func _add_through_truss(builder, stations, is_path):
 				for side in range(2):
 					builder.add(_at(a, side, top.call(i), edge), _at(b, 1-side, top.call(i+1), edge), 0.35*size, a.normal)
 
-# Towers of a lift bridge hold the weights that balance the span
+# Towers hold the weights that balance a span that moves up
 static func _add_lift_tower(builder, bridge, s, outward, length):
 	var scale = builder.scale
 	var depth = 5.0*scale
