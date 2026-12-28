@@ -10,6 +10,7 @@ const TURN_SPEED = 1.3
 
 func _init():
 	super()
+	title = "Helicopter"
 	add_model(Models.helicopter())
 	blades[add_model(Models.rotor(), Vector3(0, 3.0, -0.1))] = Vector3.UP
 	blades[add_model(Models.tail_rotor(), Vector3(0.2, 2.35, -5.6))] = Vector3.RIGHT

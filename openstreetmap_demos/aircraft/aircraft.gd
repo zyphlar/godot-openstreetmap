@@ -13,6 +13,8 @@ const EXIT_HEIGHT = 1.5
 # Aircraft may land on roofs, which have a layer of their own
 const SOLID_LAYERS = 3
 
+# The map shows this
+var title = ""
 # The driver node sets these
 var is_driven = false
 var map = null

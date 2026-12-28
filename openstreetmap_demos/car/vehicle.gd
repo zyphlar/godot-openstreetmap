@@ -25,6 +25,8 @@ var steer_target = 0
 var flipped_time = 0.0
 
 var map = null
+# The map shows this
+var title = "Car"
 # The driver node sets this, and parked cars ignore the keys
 var is_driven = true
 

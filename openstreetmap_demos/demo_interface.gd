@@ -54,6 +54,9 @@ func _process(_delta):
 func show_loading(is_open: bool):
 	$LoadingScreen.visible = is_open
 	$HUD.visible = !is_open
+	$Minimap.visible = !is_open
+	if $Minimap.is_large:
+		$Minimap.open(false)
 	$FPS.visible = !is_open
 	$TouchControls.set_enabled(!is_open)
 	place_buttons()
@@ -113,6 +116,7 @@ func use_phone_layout():
 	for button in [ $BackToMenu, $FullScreen ]:
 		button.theme = theme
 	$BackToMenu.text = "Menu"
+	$Minimap.place_map()
 	place_buttons()
 
 func place_buttons():
