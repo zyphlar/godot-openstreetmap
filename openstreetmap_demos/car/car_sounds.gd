@@ -25,6 +25,10 @@ var throttle = 0.0
 @onready var car = get_parent()
 
 func _process(delta):
+	for player in get_children():
+		player.stream_paused = !car.is_driven
+	if !car.is_driven:
+		return
 	var speed = car.linear_velocity.length()/get_units_per_meter()
 	throttle = move_toward(throttle, clamp(abs(car.engine_force)/max(car.max_engine_force, 1.0), 0.0, 1.0), 4.0*delta)
 	if speed*GEARS[gear] > SHIFT_UP_RPM+SHIFT_UP_EXTRA*throttle and gear < GEARS.size()-1:

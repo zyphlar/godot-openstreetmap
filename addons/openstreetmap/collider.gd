@@ -11,6 +11,8 @@ const Passages = preload("res://addons/openstreetmap/passages.gd")
 # Tiles overlap a little to leave no seams between them
 const OVERLAP = 0.1
 const THICKNESS = 10.0
+# Roofs have a layer of their own, because roads on bridges may pass right above low ones. People and aircraft add it to their collision mask
+const ROOF_LAYER = 2
 
 func _ready():
 	clear()
@@ -21,13 +23,15 @@ func clear():
 	$Walls.shape = null
 	if has_node("Bridges"):
 		$Bridges.shape = null
+	if has_node("Roofs"):
+		$Roofs/Shape.shape = null
 
 func update_data(data):
 	show_built(build(data))
 
 # Tiles call this outside the main thread, so it only returns the faces
 func build(data) -> Dictionary:
-	return { ground = ground_faces(data.road_network.ground, data.terrain), bridges = Bridges.collision_faces(data.road_network, data.terrain) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data) if walls else PackedVector3Array() }
+	return { ground = ground_faces(data.road_network.ground, data.terrain), bridges = Bridges.collision_faces(data.road_network, data.terrain) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data) if walls else PackedVector3Array(), roofs = roof_faces(data.buildings) if walls else PackedVector3Array() }
 
 static func ground_faces(triangles: PackedVector2Array, terrain) -> PackedVector3Array:
 	var faces = PackedVector3Array()
@@ -66,6 +70,16 @@ func show_built(built):
 		$Bridges.shape = get_shape(built.bridges)
 	if walls:
 		$Walls.shape = get_shape(built.walls)
+		if !has_node("Roofs"):
+			var body = StaticBody3D.new()
+			body.name = "Roofs"
+			body.collision_layer = ROOF_LAYER
+			body.collision_mask = 0
+			var shape = CollisionShape3D.new()
+			shape.name = "Shape"
+			body.add_child(shape)
+			add_child(body)
+		$Roofs/Shape.shape = get_shape(built.roofs)
 
 static func get_shape(faces: PackedVector3Array) -> Shape3D:
 	if faces.is_empty():
@@ -105,4 +119,15 @@ static func wall_faces(buildings: Array) -> PackedVector3Array:
 					for i in [ 0, 1, 2, 1, 3, 2 ]:
 						faces.append(corners[i]+Vector3(0, b.get("base", 0.0)-(b.get("foundation", 0.0) if wall[2] <= 0.0 and i in [ 0, 2 ] else 0.0), 0))
 				p1 = p2
+	return faces
+
+static func roof_faces(buildings: Array) -> PackedVector3Array:
+	var faces = PackedVector3Array()
+	for b in buildings:
+		var base = Vector3(0, b.get("base", 0.0), 0)
+		if base == Vector3.ZERO:
+			faces.append_array(b.roof_vertices)
+		else:
+			for p in b.roof_vertices:
+				faces.append(p+base)
 	return faces

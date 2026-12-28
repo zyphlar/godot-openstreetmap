@@ -1,0 +1,112 @@
+extends Node
+
+# Decides what the player controls. The use_vehicle action gets out of a vehicle that stands still, and into the nearest one
+# Every node in the group of vehicles needs is_driven, map, a cambase/Camera and get_doors, which returns places beside it to get out
+
+signal changed
+
+const Person = preload("res://openstreetmap_demos/person/person.tscn")
+const VEHICLES = "vehicles"
+# Distance to the middle of a vehicle that a person can get into
+const REACH = 5.0
+# Nobody gets out above this speed
+const MAX_EXIT_SPEED = 4.0
+const PERSON_RADIUS = 0.35
+const PERSON_HEIGHT = 1.7
+# Parked vehicles stop moving below this speed, because the ground below them may disappear in the distance
+const PARKED_SPEED = 0.1
+
+# The vehicle or person that the player controls
+var body = null
+
+@onready var scene = get_parent()
+
+func _ready():
+	control(scene.get_node("Car"))
+
+func is_walking() -> bool:
+	return body is CharacterBody3D
+
+# Returns the nearest vehicle within reach of a walking person, or null
+func find_vehicle():
+	if !is_walking():
+		return null
+	var best = null
+	for vehicle in get_tree().get_nodes_in_group(VEHICLES):
+		var distance = vehicle.global_position.distance_to(body.global_position)
+		if distance < REACH and (best == null or distance < best.global_position.distance_to(body.global_position)):
+			best = vehicle
+	return best
+
+# Returns what the action would do right now, or an empty text
+func get_offer() -> String:
+	if is_walking():
+		return "Get in" if find_vehicle() != null else ""
+	return "Get out" if body != null and body.linear_velocity.length() < MAX_EXIT_SPEED else ""
+
+func _physics_process(_delta):
+	if Input.is_action_just_pressed("use_vehicle"):
+		if is_walking():
+			var vehicle = find_vehicle()
+			if vehicle != null:
+				get_in(vehicle)
+		elif get_offer() != "":
+			get_out()
+	for vehicle in get_tree().get_nodes_in_group(VEHICLES):
+		if !vehicle.is_driven and !vehicle.freeze and vehicle.linear_velocity.length() < PARKED_SPEED and vehicle.angular_velocity.length() < PARKED_SPEED:
+			vehicle.freeze = true
+
+func get_in(vehicle):
+	var person = body
+	control(vehicle)
+	person.queue_free()
+
+func get_out():
+	var vehicle = body
+	var place = find_exit(vehicle)
+	if place == null:
+		return
+	var person = Person.instantiate()
+	person.map = scene.map
+	person.position = place
+	person.rotation.y = vehicle.rotation.y
+	scene.add_child(person)
+	person.reset_physics_interpolation()
+	control(person)
+
+func control(next):
+	var old_camera = get_viewport().get_camera_3d()
+	if body != null and body.is_in_group(VEHICLES):
+		body.is_driven = false
+	body = next
+	if next.is_in_group(VEHICLES):
+		next.freeze = false
+		next.is_driven = true
+	var camera = next.get_node("cambase/Camera")
+	if old_camera != null and old_camera != camera:
+		camera.far = old_camera.far
+		camera.global_transform = old_camera.global_transform
+		camera.reset_physics_interpolation()
+	camera.make_current()
+	changed.emit()
+
+# Looks for a floor beside the vehicle with enough room for a person
+func find_exit(vehicle):
+	var space = vehicle.get_world_3d().direct_space_state
+	for door in vehicle.get_doors():
+		var place = vehicle.global_transform*door
+		var ray = PhysicsRayQueryParameters3D.create(place+Vector3.UP, place+4.0*Vector3.DOWN, 3)
+		ray.hit_from_inside = true
+		var hit = space.intersect_ray(ray)
+		if hit.is_empty():
+			continue
+		var room = PhysicsShapeQueryParameters3D.new()
+		room.shape = CapsuleShape3D.new()
+		room.shape.radius = PERSON_RADIUS
+		room.shape.height = PERSON_HEIGHT
+		# Slopes reach a little into the space of the feet
+		room.transform.origin = hit.position+Vector3(0, 0.5*PERSON_HEIGHT+0.25, 0)
+		room.collision_mask = 3
+		if space.intersect_shape(room, 1).is_empty():
+			return hit.position+Vector3(0, 0.1, 0)
+	return null

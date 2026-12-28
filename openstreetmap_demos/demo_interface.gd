@@ -7,6 +7,8 @@ const TouchControls = preload("res://openstreetmap_demos/touch_controls.gd")
 var is_phone_layout = false
 
 @onready var map = get_node_or_null("../Map")
+# Only the vehicle demo has one
+@onready var driver = get_node_or_null("../Driver")
 
 const ELEVATION_CREDITS = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
 
@@ -40,6 +42,9 @@ func add_elevation_credits():
 func _process(_delta):
 	$FPS.text = "%d FPS" % Performance.get_monitor(Performance.TIME_FPS)
 	$Loading.text = get_loading_text()
+	# Phones get a button for it
+	var offer = driver.get_offer() if driver != null and !$LoadingScreen.visible and !$TouchControls.visible else ""
+	$Offer.text = "E  "+offer if offer != "" else ""
 	if $LoadingScreen.visible:
 		$LoadingScreen/Progress.value = 100.0*map.get_loading_progress() if map.is_loading else 100.0
 	if $FullScreen.visible != can_switch_screen() or $FullScreen.text != get_screen_text():

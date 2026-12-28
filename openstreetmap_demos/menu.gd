@@ -84,7 +84,9 @@ func _on_FullScreen_pressed():
 	DemoInterface.switch_screen()
 
 func start_last_demo():
-	_on_Button_pressed(game_state.get_var(DEMO_VARIABLE, DEFAULT_DEMO))
+	var demo = game_state.get_var(DEMO_VARIABLE, DEFAULT_DEMO)
+	# Older versions had more demos
+	_on_Button_pressed(demo if ResourceLoader.exists(demo) else DEFAULT_DEMO)
 
 # The menu keeps running while a demo loads, except in browsers without threads
 func _on_Button_pressed(path):

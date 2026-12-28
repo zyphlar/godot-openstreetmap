@@ -25,15 +25,21 @@ var steer_target = 0
 var flipped_time = 0.0
 
 var map = null
+# The driver node sets this, and parked cars ignore the keys
+var is_driven = true
+
+# Places beside the car for people who get out, and the roof comes last
+func get_doors() -> Array:
+	return [ Vector3(1.6, 0.5, 0.3), Vector3(-1.6, 0.5, 0.3), Vector3(0, 0.5, -3.2), Vector3(0, 0.5, 3.4), Vector3(0, 1.6, 0) ]
 
 @export var max_engine_force = 40
 @export var max_brake = 2.0
 
 func _physics_process(delta):
 	# Sticks press these partly, and keys press them fully
-	var brake_action = Input.get_action_strength("ui_select")
-	var force = max_engine_force*Input.get_axis("ui_down", "ui_up")
-	steer_target = get_steer_limit()*Input.get_axis("ui_right", "ui_left")
+	var brake_action = Input.get_action_strength("ui_select") if is_driven else 1.0
+	var force = max_engine_force*Input.get_axis("ui_down", "ui_up") if is_driven else 0.0
+	steer_target = get_steer_limit()*Input.get_axis("ui_right", "ui_left") if is_driven else 0.0
 	set_engine_force(limit_speed(force))
 	set_brake(max_brake*brake_action)
 	if (steer_target < steer_angle):
@@ -47,13 +53,13 @@ func _physics_process(delta):
 	set_steering(steer_angle)
 	resist_rolling(self)
 	stand_up_when_flipped(delta)
-	if force < 0 || brake_action > 0:
+	if is_driven and (force < 0 || brake_action > 0):
 		$BackLights.show()
 	else:
 		$BackLights.hide()
 	if map == null:
 		map = get_node("../Map")
-	else:
+	elif is_driven:
 		map.set_center(Vector2(position.x, position.z))
 
 # Reaches the same top speed at every latitude, and holds the car back when it rolls downhill faster than that

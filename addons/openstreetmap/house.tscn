@@ -1,6 +1,6 @@
 [gd_scene load_steps=18 format=2]
 
-[ext_resource path="res://openstreetmap_demos/third_person/house_wall.tres" type="Material" id=1]
+[ext_resource path="res://openstreetmap_demos/car/materials/house_wall.tres" type="Material" id=1]
 [ext_resource path="res://openstreetmap_demos/car/materials/mat_house_roof.tres" type="Material" id=2]
 [ext_resource path="res://addons/openstreetmap/scripts/house.gd" type="Script" id=3]
 [ext_resource path="res://addons/openstreetmap/textures/177.JPG" type="Texture" id=4]

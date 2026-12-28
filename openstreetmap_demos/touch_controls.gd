@@ -22,6 +22,8 @@ const CAR_BUTTONS = [
 	{ action = "ui_select", at = Vector2(-113, -246), icon = "Brake" },
 ]
 const PLAYER_BUTTONS = [ { action = "jump", at = Vector2(-70, -150), icon = "Jump" } ]
+# Gets in and out of vehicles, and only shows up when that's possible
+const USE_BUTTON = { action = "use_vehicle", at = Vector2(-70, -350), icon = "" }
 const STICK_POSITION = Vector2(100, -170)
 # Phones held upright drive the car with this stick alone
 const CAR_STICK_POSITION = Vector2(0, -190)
@@ -31,8 +33,11 @@ const REVERSE_SPEED = 0.5
 var buttons = [ ]
 var has_stick = false
 var stick_position = STICK_POSITION
-# Only set in the vehicle demo
+# Only set while the player drives
 var car : VehicleBody3D = null
+# Only the vehicle demo has one
+var driver = null
+var offer = ""
 # Fingers that started on a control, by touch index
 var touches = { }
 var stick_finger = -1
@@ -82,15 +87,13 @@ static func get_phone_theme() -> Theme:
 
 func _ready():
 	var scene = owner.get_parent()
-	if scene.has_node("Car"):
-		car = scene.get_node("Car")
-		stick_position = CAR_STICK_POSITION
-		choose_car_controls()
-		resized.connect(choose_car_controls)
+	if scene.has_node("Driver"):
+		driver = scene.get_node("Driver")
+		driver.changed.connect(choose_controls)
+		resized.connect(choose_controls)
+		choose_controls()
 	else:
 		has_stick = true
-		if scene.has_node("Player"):
-			buttons = PLAYER_BUTTONS
 	visible = false
 	scale_interface(get_window())
 	if is_phone():
@@ -106,13 +109,27 @@ func start():
 	# The scene around the interface has to be ready first
 	owner.use_phone_layout.call_deferred()
 
-# Upright phones get the stick, and wide ones get the buttons
-func choose_car_controls():
-	var is_upright = size.y > size.x
-	if is_upright != has_stick or !is_upright and buttons.is_empty():
-		has_stick = is_upright
-		buttons = [ ] if is_upright else CAR_BUTTONS
+# Upright phones drive with the stick, and wide ones with the buttons
+func choose_controls():
+	car = driver.body as VehicleBody3D
+	offer = driver.get_offer()
+	var new_buttons = PLAYER_BUTTONS.duplicate()
+	if car != null:
+		new_buttons = CAR_BUTTONS.duplicate() if size.y <= size.x else [ ]
+	has_stick = car == null or new_buttons.is_empty()
+	stick_position = CAR_STICK_POSITION if car != null else STICK_POSITION
+	if offer != "":
+		var button = USE_BUTTON.duplicate()
+		button.icon = offer
+		new_buttons.append(button)
+	if new_buttons != buttons:
+		buttons = new_buttons
 		release_all()
+
+func _process(_delta):
+	# A finger on another control keeps it, because the buttons change while the car rolls
+	if driver != null and driver.get_offer() != offer and touches.is_empty():
+		choose_controls()
 
 func _physics_process(_delta):
 	# Braking turns into reversing while the finger stays still

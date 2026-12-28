@@ -24,9 +24,8 @@ func _enter_tree():
 
 # Turns everything that starts in the middle of the map toward a compass heading
 func face(heading: float):
-	for body in [ get_node_or_null("Car"), get_node_or_null("Player") ]:
-		if body != null:
-			body.rotation.y = PI-heading
+	if has_node("Car"):
+		$Car.rotation.y = PI-heading
 	var view = get_node_or_null("Camera/RotateY" if has_node("Camera/RotateY") else "Camera")
 	if view != null:
 		view.transform = Transform3D(Basis(Vector3.UP, -heading), Vector3.ZERO)*view.transform
@@ -123,18 +122,21 @@ var road_heights = { }
 
 func remember_heights():
 	road_heights.clear()
-	for body in [ get_node_or_null("Car"), get_node_or_null("Player") ]:
-		if body != null:
-			road_heights[body] = map.height_at(Vector2(body.position.x, body.position.z))
+	for body in get_bodies():
+		road_heights[body] = map.height_at(Vector2(body.position.x, body.position.z))
 
 func follow_heights():
-	for body in road_heights:
+	for body in road_heights.keys().filter(is_instance_valid):
 		var height = map.height_at(Vector2(body.position.x, body.position.z))
 		var old_height = road_heights[body]
 		# Those below a bridge stay there
 		if height != null and old_height != null and abs(height-old_height) > 0.05 and abs(body.position.y-old_height) < 2.0:
 			body.position.y += height-old_height+(0.1 if height > old_height else 0.0)
 			body.reset_physics_interpolation()
+
+# Returns the vehicles and the person on foot
+func get_bodies() -> Array:
+	return get_tree().get_nodes_in_group("vehicles")+get_tree().get_nodes_in_group("people")
 
 # Puts the car or person back on the ground after a fall through it
 func rescue(body):
@@ -146,17 +148,15 @@ func rescue(body):
 		body.reset_physics_interpolation()
 
 func _physics_process(_delta):
-	for body in [ get_node_or_null("Car"), get_node_or_null("Player") ]:
-		if body != null:
-			rescue(body)
+	for body in get_bodies():
+		rescue(body)
 	if !is_landing or map == null:
 		return
-	for body in [ get_node_or_null("Car"), get_node_or_null("Player") ]:
-		if body != null:
-			var height = map.height_at(Vector2(body.position.x, body.position.z))
-			if height == null:
-				return
-			if height != 0:
-				body.position.y = height+0.3
-				body.reset_physics_interpolation()
+	for body in get_bodies():
+		var height = map.height_at(Vector2(body.position.x, body.position.z))
+		if height == null:
+			return
+		if height != 0:
+			body.position.y = height+0.3
+			body.reset_physics_interpolation()
 	is_landing = false

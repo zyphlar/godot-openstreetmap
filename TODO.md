@@ -10,14 +10,9 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea.
 - Distant hills are a single color without woods, roads or buildings.
 
-## Walking, helicopters and biplanes in the vehicle demo
-Remove the third person demo and let players get out of the car and walk in the vehicle demo.
-
-- One button gets in and out of the nearest vehicle, on the keyboard and as a touch button. The car stays where it was left.
-- Walking players can jump onto things such as cars, walls and low roofs. Those need a collider that carries a person.
-- The camera follows a walking person much like it follows the car (`car/follow_camera.gd`).
-- `third_person/player.gd` and `human.tscn` have the person and the animations. `house.tscn` in the plugin and the roof material of the vehicle demo also use files from that folder, so move those before deleting it.
+## Helicopters and biplanes in the vehicle demo
 - A helicopter that players can fly stands on every mapped helipad (`aeroway=helipad`) and at every airport (`aeroway=aerodrome`), also at airports without a mapped helipad. Every airport has a biplane too, next to a runway or on an apron. Nothing reads `aeroway` yet, and the models need an open license and a line in the credits.
+- `driver.gd` lets players get into every node in the group `vehicles`, and its comment lists what those need.
 - Flying is faster and higher than driving. Check how far ahead tiles load, how far away they show, and what the 75 mph limit applies to.
 
 ## Minimap in the vehicle demo

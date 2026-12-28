@@ -11,6 +11,8 @@ var collision_exception=[]
 @export var angle_v_adjust=0.0
 @export var autoturn_ray_aperture=25
 @export var autoturn_speed=50
+# Moves the camera closer when something stands between it and its target
+@export var stops_at_walls=false
 var max_height = 2.0
 var min_height = 0
 
@@ -38,6 +40,12 @@ func _physics_process(dt):
 	if map != null and osm.terrain and target.y > map.ground_at(Vector2(target.x, target.z))-0.3:
 		pos.y = max(pos.y, map.ground_at(Vector2(pos.x, pos.z))+0.7)
 
+	if stops_at_walls:
+		var ray = PhysicsRayQueryParameters3D.create(target, pos, 1, collision_exception)
+		var hit = get_world_3d().direct_space_state.intersect_ray(ray)
+		if !hit.is_empty() and hit.position.distance_to(target) > 0.3:
+			pos = target.lerp(hit.position, 0.9)
+
 	look_at_from_position(pos,target,up)
 
 	# TODO: turn a little up or down
@@ -48,7 +56,7 @@ func _physics_process(dt):
 func _ready():
 	var node = self
 	while node != null:
-		if node.is_class("RigidBody"):
+		if node is CollisionObject3D:
 			collision_exception.append(node.get_rid())
 			break
 		else:

@@ -33,10 +33,7 @@ func get_heading() -> float:
 
 func find_body():
 	var scene = get_tree().current_scene
-	for body_name in [ "Car", "Player" ]:
-		if scene != null and scene.has_node(body_name):
-			return scene.get_node(body_name)
-	return null
+	return scene.get_node("Driver").body if scene != null and scene.has_node("Driver") else null
 
 # Returns meters per second, because the size of a meter on the map depends on the latitude
 func get_speed(body) -> float:

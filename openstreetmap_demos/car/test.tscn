@@ -11,6 +11,7 @@
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/car/collider.tscn" id="9"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/car/car_base.tscn" id="10"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/demo_interface.tscn" id="11"]
+[ext_resource type="Script" path="res://openstreetmap_demos/driver.gd" id="30"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/roads.tscn" id="13"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/traffic_signs.tscn" id="20"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/bridges.tscn" id="22"]
@@ -51,8 +52,11 @@ map_objects = [ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource
 [node name="DirectionalLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.325859, 0.945418, 0, -0.945418, 0.325859, 0, 39.6899, 0.910561)
 
-[node name="Car" parent="." groups=["traffic_obstacles"] instance=ExtResource("10")]
+[node name="Car" parent="." groups=["traffic_obstacles", "vehicles"] instance=ExtResource("10")]
 physics_material_override = SubResource("3")
 engine_force = 0.0
+
+[node name="Driver" type="Node" parent="."]
+script = ExtResource("30")
 
 [node name="UserInterface" parent="." instance=ExtResource("11")]
