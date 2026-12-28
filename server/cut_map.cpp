@@ -28,6 +28,8 @@ constexpr int TILE_ZOOM = 16;
 constexpr int TOO_MUCH = 3;
 // Relations with these tags may be ground or water, and the game asks for their complete outline
 constexpr const char* AREA_KEYS[] = {"natural", "water", "waterway", "landuse", "leisure", "amenity", "golf"};
+// What the game reads of an area that a tile lies in the middle of
+constexpr const char* AROUND_TAGS[] = {"natural", "water", "waterway", "landuse", "leisure", "amenity", "golf", "surface", "sport", "tunnel", "covered", "indoor", "location", "building", "building:part"};
 
 // Advance signs belong to exits up to this many tiles away, which is a mile and some room to spare at a latitude of 60 degrees
 constexpr int HIGHWAY_REACH = 6;
@@ -69,8 +71,12 @@ public:
     }
 };
 
+bool has_area_key(const osmium::OSMObject& object) {
+    return std::any_of(std::begin(AREA_KEYS), std::end(AREA_KEYS), [&](const char* key) { return object.tags().has_key(key); });
+}
+
 bool is_area(const osmium::Relation& relation) {
-    return !std::strcmp(relation.tags().get_value_by_key("type", ""), "multipolygon") && std::any_of(std::begin(AREA_KEYS), std::end(AREA_KEYS), [&](const char* key) { return relation.tags().has_key(key); });
+    return !std::strcmp(relation.tags().get_value_by_key("type", ""), "multipolygon") && has_area_key(relation);
 }
 
 bool is_highway(const osmium::OSMObject& way) {
@@ -253,6 +259,35 @@ class Map {
     // The sea lies on the right of these lines
     std::vector<std::pair<Point, Point>> coast;
 
+    // The outline of a lake, wood or other area, which tiles in the middle of it don't know from their own ways
+    struct Outline {
+        std::string tags;
+        std::vector<std::pair<Point, Point>> lines;
+        // Nodes where a way starts or ends without another one, which only broken outlines keep
+        std::set<int64_t> open_ends;
+        size_t missing = 0;
+        std::set<Tile> touched;
+        double left = HUGE_VAL, top = HUGE_VAL, right = -HUGE_VAL, bottom = -HUGE_VAL;
+
+        void add_end(int64_t node) {
+            if (!open_ends.insert(node).second) {
+                open_ends.erase(node);
+            }
+        }
+
+        bool contains(const Point& point) const {
+            bool result = false;
+            for (const auto& [a, b] : lines) {
+                if ((a.y > point.y) != (b.y > point.y) && point.x < a.x + (point.y - a.y) / (b.y - a.y) * (b.x - a.x)) {
+                    result = !result;
+                }
+            }
+            return result;
+        }
+    };
+    std::vector<Outline> outlines;
+    std::unordered_map<int64_t, std::vector<size_t>> outlines_of_way;
+
     template <typename Function>
     void read(osmium::osm_entity_bits::type type, Function&& function) const {
         for (const auto& part : parts) {
@@ -380,6 +415,82 @@ class Map {
         }
     }
 
+    void add_line(Outline& outline, const osmium::Way& way, const std::set<Tile>& touched) const {
+        const osmium::Location* last = nullptr;
+        for (const auto& ref : way.nodes()) {
+            const auto* location = find_location(ref.ref());
+            if (!location) {
+                outline.missing++;
+                continue;
+            }
+            const Point point = position(*location);
+            outline.left = std::min(outline.left, point.x);
+            outline.top = std::min(outline.top, point.y);
+            outline.right = std::max(outline.right, point.x);
+            outline.bottom = std::max(outline.bottom, point.y);
+            if (last) {
+                outline.lines.emplace_back(position(*last), point);
+            }
+            last = location;
+        }
+        if (!way.nodes().empty()) {
+            outline.add_end(way.nodes().front().ref());
+            outline.add_end(way.nodes().back().ref());
+        }
+        outline.touched.insert(touched.begin(), touched.end());
+    }
+
+    // Relations come after the ways in every file, and their outlines need to know their ways first
+    void find_outlines() {
+        std::set<int64_t> known;
+        read(osmium::osm_entity_bits::relation, [&](const osmium::OSMObject& object) {
+            const auto& relation = static_cast<const osmium::Relation&>(object);
+            if (!is_area(relation) || !known.insert(relation.id()).second) {
+                return;
+            }
+            Outline outline;
+            outline.tags = describe_area(relation);
+            for (const auto& member : relation.members()) {
+                if (member.type() == item_type::way) {
+                    outline.missing++;
+                    outlines_of_way[member.ref()].push_back(outlines.size());
+                }
+            }
+            outlines.push_back(std::move(outline));
+        });
+    }
+
+    void add_outline(const osmium::Way& way, const std::set<Tile>& touched) {
+        const auto found = outlines_of_way.find(way.id());
+        if (found != outlines_of_way.end()) {
+            for (const auto index : found->second) {
+                outlines[index].missing--;
+                add_line(outlines[index], way, touched);
+            }
+        }
+        if (way.is_closed() && way.nodes().size() > 3 && has_area_key(way)) {
+            Outline outline;
+            add_line(outline, way, touched);
+            // Smaller ones have no tile in their middle
+            if (outline.right - outline.left > 1 && outline.bottom - outline.top > 1) {
+                outline.tags = describe_area(way);
+                outlines.push_back(std::move(outline));
+            }
+        }
+    }
+
+    static std::string describe_area(const osmium::OSMObject& object) {
+        std::string out = "<around>";
+        for (const char* key : AROUND_TAGS) {
+            if (const char* value = object.tags().get_value_by_key(key)) {
+                out += std::string{"<tag k=\""} + key + "\" v=\"";
+                add_text(out, value);
+                out += "\"/>";
+            }
+        }
+        return out + "</around>";
+    }
+
     // Looks in four directions for the closest coastline, and places far away from any are land
     bool is_sea(const Point& point) const {
         double closest = HUGE_VAL;
@@ -403,7 +514,7 @@ class Map {
         return result;
     }
 
-    // Tells what a tile can't find out from its own ways, which are the towers around it and whether its northwestern corner is in the sea
+    // Tells what a tile can't find out from its own ways, which are the towers around it, the areas that it's in the middle of, and whether its northwestern corner is in the sea
     std::string describe_surroundings(const Tile& tile) const {
         std::string list;
         for (const auto& [point, text] : towers) {
@@ -416,6 +527,11 @@ class Map {
             out += "<towers data=\"";
             add_text(out, ("[" + list + "]").c_str());
             out += "\"/>";
+        }
+        for (const auto& outline : outlines) {
+            if (outline.missing == 0 && outline.open_ends.empty() && outline.left < tile.first && outline.top < tile.second && outline.right > tile.first + 1 && outline.bottom > tile.second + 1 && !outline.touched.count(tile) && outline.contains({tile.first + 0.5, tile.second + 0.5})) {
+                out += outline.tags;
+            }
         }
         return out + (is_sea({static_cast<double>(tile.first), static_cast<double>(tile.second)}) ? "<sea/>" : "");
     }
@@ -631,8 +747,13 @@ public:
             }
         }
         std::unordered_map<int64_t, std::set<Tile>> tiles_of_way;
+        find_outlines();
+        std::set<int64_t> known_ways;
         read(osmium::osm_entity_bits::way, [&](const osmium::OSMObject& object) {
             const auto touched = find_tiles(static_cast<const osmium::Way&>(object), wanted);
+            if ((outlines_of_way.count(object.id()) || has_area_key(object)) && known_ways.insert(object.id()).second) {
+                add_outline(static_cast<const osmium::Way&>(object), touched);
+            }
             if (is_highway(object)) {
                 add_highway(static_cast<const osmium::Way&>(object), wanted);
             }

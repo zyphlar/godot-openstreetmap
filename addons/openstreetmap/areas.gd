@@ -73,9 +73,13 @@ static func creek_strips(ways: Dictionary, nodes: Dictionary, area: Rect2, scale
 static func incomplete_relations(relations: Array, ways: Dictionary) -> Array:
 	return relations.filter(func(relation): return kind_of(relation.tags) != "" and relation.members.any(func(member): return !ways.has(member.id))).map(func(relation): return relation.id)
 
-# Pass the outer and inner rings of downloaded relations by their id as rings, and is_sea as in sea_areas
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, rings: Dictionary, scale: float, is_sea: bool) -> Dictionary:
+# Pass the outer and inner rings of downloaded relations by their id as rings, is_sea as in sea_areas, and the tags of areas that the whole tile lies in
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, rings: Dictionary, scale: float, is_sea: bool, around: Array = [ ]) -> Dictionary:
 	var result = { grass = [ ], wild_grass = [ ], water = [ ] }
+	for tags in around:
+		var kind = kind_of(tags)
+		if kind != "" and result[kind].is_empty():
+			_add(result[kind], [ _square(rect) ], [ ], rect)
 	for relation in relations:
 		var kind = kind_of(relation.tags)
 		if kind == "":

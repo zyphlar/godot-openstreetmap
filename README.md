@@ -147,7 +147,7 @@ Turn on `openstreetmap/terrain` in the project settings (with Advanced Settings 
 - Tiles convert again when this changes, and places take two to three times as long to load.
 
 ## Known limits
-- A tile in the middle of a lake that no shoreline passes through isn't drawn as water.
+- Tiles in the middle of a lake or wood learn about it from the map server, unless its outline stays outside of the whole region that the server cuts at once.
 - The ground is flat unless you turn on hills. Tunnels for railways, paths and service roads aren't drawn, nor are road tunnels longer than about 400 meters. Where three or more street levels lie on top of each other, such as around Wacker Drive in Chicago, some walls still stand across a lane.
 - Junction shapes and stop lines are estimated from the roads that meet, because OSM rarely maps them.
 - Many buildings have no height or level count in OSM and get a single level.

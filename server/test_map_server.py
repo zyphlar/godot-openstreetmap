@@ -248,6 +248,21 @@ class MapServerTest(unittest.TestCase):
         self.geofabrik.body = make_extract(make_map(nodes, ways))
         self.assertEqual([ElementTree.fromstring(gzip.decompress(self.tile(x)[1])).find("sea") is not None for x in range(X - 2, X + 4)], [True, True, True, True, False, False])
 
+    def test_tiles_know_the_areas_around_them(self):
+        # A lake with an island as a relation, a wood as a single way, and a lake with a gap in its outline
+        corners = [(-2, -2), (5, -2), (5, 5), (-2, 5), (1.2, 1.2), (3.8, 1.2), (3.8, 3.8), (1.2, 3.8)]
+        nodes = "".join(f'<node id="{40 + i}" {place(X + x, Y + y)}/>' for i, (x, y) in enumerate(corners))
+        ways = "".join(f'<way id="{id}">{"".join(f'<nd ref="{ref}"/>' for ref in refs)}{tags}</way>' for id, refs, tags in [(30, [40, 41, 42], ""), (31, [42, 43, 40], ""), (32, [44, 45, 46, 47, 44], ""), (33, [40, 41, 42, 43, 40], '<tag k="landuse" v="forest"/><tag k="name" v="Not needed"/>')])
+        member = '<member type="way" ref="%d" role="%s"/>'
+        relations = f'<relation id="21">{member % (30, "outer")}{member % (31, "outer")}{member % (32, "inner")}<tag k="natural" v="water"/><tag k="type" v="multipolygon"/></relation>'
+        relations += f'<relation id="22">{member % (30, "outer")}<tag k="landuse" v="meadow"/><tag k="type" v="multipolygon"/></relation>'
+        self.start()
+        self.geofabrik.body = make_extract(make_map(nodes, ways, relations))
+        areas = lambda x, y: [{tag.get("k"): tag.get("v") for tag in area} for area in ElementTree.fromstring(gzip.decompress(self.tile(X + x, Y + y)[1])).findall("around")]
+        # Inside the lake, on its island, on the shore of the island, and outside
+        self.assertCountEqual(areas(0, 0), [{"natural": "water"}, {"landuse": "forest"}])
+        self.assertEqual([areas(2, 2), areas(1, 1), areas(6, 0)], [[{"landuse": "forest"}], [{"landuse": "forest"}], []])
+
     def test_tiles_know_the_bridge_towers_nearby(self):
         nodes = "".join(f'<node id="{id}" {place(X + x, Y + y)}/>' for id, x, y in [(6, 3.4, 0.4), (7, 3.6, 0.4), (8, 3.5, 0.7), (9, 9.5, 0.5), (13, 9.6, 0.5)])
         nodes += f'<node id="14" {place(X + 0.5, Y + 0.6)}><tag k="bridge:support" v="pylon"/></node><node id="15" {place(X + 0.5, Y + 0.7)}><tag k="bridge:support" v="pier"/></node>'
