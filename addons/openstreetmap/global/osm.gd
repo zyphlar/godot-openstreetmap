@@ -597,7 +597,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale, map.is_sea)
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var railways = bridge_map.ways.values().filter(func(way): return way.tags.get("railway", "") in Railways.DRAWN)
-	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)
+	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale, hills)
 	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y), hills)
 	var towers = BridgeStructures.parse_towers(map.towers, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y), towers, hills)

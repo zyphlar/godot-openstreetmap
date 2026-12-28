@@ -493,8 +493,13 @@ func ground_at(p: Vector2) -> float:
 			return t.data.terrain.ground_at(p-Vector2(t.position.x, t.position.z))
 	return 0.0
 
+# Returns the height of the lowest floor at a position in the scene, which may be a tunnel below a hill
+func lowest_at(p: Vector2) -> float:
+	var height = height_at(p, true)
+	return height if height != null else 0.0
+
 # Returns the height of the top road at a position in the scene, or null while its tile still loads
-func height_at(p: Vector2):
+func height_at(p: Vector2, wants_lowest: bool = false):
 	var place = (reference_position+p/osm.TILE_SIZE).floor()
 	var height = -INF
 	# Lower than zero where a street comes down to a tunnel
@@ -516,10 +521,10 @@ func height_at(p: Vector2):
 			for triangle in [ [ 0, 1, 3 ], [ 0, 3, 2 ] ]:
 				var hit = Geometry3D.ray_intersects_triangle(Vector3(local.x, 10000, local.y), Vector3.DOWN, corners[triangle[0]], corners[triangle[1]], corners[triangle[2]])
 				if hit != null and Cuttings.is_cut(deck.heights):
-					ground = ground if deck.get("is_covered", false) else min(ground, hit.y)
+					ground = ground if deck.get("is_covered", false) and !wants_lowest else min(ground, hit.y)
 				elif hit != null:
 					height = max(height, hit.y)
-	return max(height, ground) if is_loaded else null
+	return null if !is_loaded else ground if wants_lowest else max(height, ground)
 
 # Every tile keeps a viewport of its own, because reading a picture back from the graphics card takes long on phones
 func generate_ground_texture(o):

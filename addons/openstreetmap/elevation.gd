@@ -53,6 +53,8 @@ const TUNNEL_SLOPE = 0.1
 const CROSSWALK_SLOPE = 0.075
 # Large roads run through a hill or below a lid and stay on the ground, and all other streets dip below it
 const LEVEL_TUNNELS = [ "motorway", "trunk" ]
+# Large roads need this much of a hill above them to go through it
+const HILL = 3.0
 const DIP_SLOPE = 0.09
 const DIP_SMOOTH_LENGTH = 10.0
 # Stairs climb this much faster than paths
@@ -74,7 +76,7 @@ static func is_road_tunnel(tags: Dictionary) -> bool:
 	return tags.get("highway", "") != "" and !(tags.highway in RoadNetwork.HIDDEN+RoadNetwork.PATHS+[ "service" ]) and tags.get("tunnel", "no") == "yes" and tags.get("indoor", "no") != "yes" and tags.get("area", "no") != "yes"
 
 # Returns how deep every road tunnel runs that is short enough to draw, by way id, and zero for those on the ground
-static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float) -> Dictionary:
+static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float, terrain = null) -> Dictionary:
 	var waiting = ways.values().filter(func(way): return is_road_tunnel(way.tags) and way.refs.size() > 1)
 	var result = { }
 	# Streets that go from a tunnel straight onto a bridge have no room for a ramp
@@ -94,12 +96,35 @@ static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float) -> 
 				chain.append(way)
 		var box = chain.reduce(func(sum, way): return sum.merge(_box(way, nodes)), _box(chain[0], nodes))
 		if box.size.length() < MAX_TUNNEL*scale:
-			var depth = 0.0 if chain.any(func(way): return way.tags.highway.trim_suffix("_link") in LEVEL_TUNNELS or way.refs.any(func(ref): return bridge_ends.has(ref))) else _depth_of(chain)
+			var is_large = chain.any(func(way): return way.tags.highway.trim_suffix("_link") in LEVEL_TUNNELS)
+			var is_level = is_large and !chain.any(func(way): return _hill_above(way, nodes, terrain, scale) > HILL)
+			var depth = 0.0 if is_level or chain.any(func(way): return way.refs.any(func(ref): return bridge_ends.has(ref))) else _depth_of(chain)
 			for way in chain:
 				result[way.id] = depth
 	return result
 
-# Tunnels only have a single depth, which fits their highest vehicles
+# Returns how far a hill reaches above a straight line between the ends of a way, in meters
+static func _hill_above(way: Dictionary, nodes: Dictionary, terrain, scale: float) -> float:
+	if terrain == null:
+		return 0.0
+	var length = 0.0
+	for i in range(1, way.refs.size()):
+		length += nodes[way.refs[i-1]].distance_to(nodes[way.refs[i]])
+	var from = terrain.smooth_at(nodes[way.refs[0]])
+	var to = terrain.smooth_at(nodes[way.refs[-1]])
+	var result = 0.0
+	var before = 0.0
+	for i in range(1, way.refs.size()):
+		var a = nodes[way.refs[i-1]]
+		var b = nodes[way.refs[i]]
+		var count = ceili(a.distance_to(b)/(STEP*scale))
+		for j in range(count):
+			var t = float(j)/count
+			result = max(result, terrain.smooth_at(a.lerp(b, t))-lerpf(from, to, (before+t*a.distance_to(b))/length))
+		before += a.distance_to(b)
+	return result/scale
+
+# Tunnels only have a single depth below their ends, which fits their highest vehicles
 static func _depth_of(chain: Array) -> float:
 	var clearance = 0.0
 	for way in chain:
@@ -255,6 +280,7 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 	crossings.append_array(_find_overlaps(tunnels.filter(func(way): return tunnel_ids[way.id] == 0), bridges, ways, boxes, nodes, scale))
 	var roads = _make_graph(ways, boxes, uses, nodes, scale, bridges.filter(func(way): return !_is_path(way))+tunnels, false)
 	_find_spans(roads, terrain, scale)
+	var sinks = _find_sinks(roads, tunnel_ids, terrain)
 	var meetings = _find_meetings(roads, ways, scale)
 	_link_merging_roads(roads, meetings, scale)
 	_level_intersections(roads, meetings, scale)
@@ -302,7 +328,7 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 			path_targets[paths.ids[ref]] = road_depths[roads.ids[ref]]
 	var path_depths = _find_depths(paths, path_targets)
 	var result = { }
-	for solution in [ [ roads, road_heights, road_depths ], [ paths, path_heights, path_depths ], [ rails, rail_heights, PackedFloat32Array() ] ]:
+	for solution in [ [ roads, road_heights, road_depths, sinks ], [ paths, path_heights, path_depths, { } ], [ rails, rail_heights, PackedFloat32Array(), { } ] ]:
 		var graph = solution[0]
 		var all = solution[1]
 		var depths = solution[2]
@@ -310,7 +336,7 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 			var samples = graph.samples[id]
 			var heights = PackedFloat32Array()
 			for index in samples.indexes:
-				heights.append(max(0.0, _ease(all[index])+graph.spans[index])-(0.0 if depths.is_empty() else _ease(depths[index])))
+				heights.append(max(0.0, _ease(all[index])+graph.spans[index])-(0.0 if depths.is_empty() else _ease(depths[index]))-solution[3].get(index, 0.0))
 			if Array(heights).max() > 0.02 or Cuttings.is_cut(heights):
 				result[id] = { distances = samples.distances, heights = heights, is_bridge = samples.is_bridge }
 	return result
@@ -728,7 +754,30 @@ static func _find_spans(graph, terrain, scale: float):
 		return
 	for index in range(graph.points.size()):
 		graph.grounds[index] = terrain.smooth_at(graph.points[index])/scale
-	var ends = range(graph.points.size()).filter(func(index): return graph.on_bridge[index] and Array(graph.to[index]).any(func(other): return !graph.on_bridge[other]))
+	var lines = _straight_lines(graph, graph.on_bridge)
+	for index in lines:
+		graph.spans[index] = max(0.0, lines[index]-graph.grounds[index])
+
+# Finds how far the hill above every tunnel reaches when the tunnel runs straight from one end to the other, in meters
+static func _find_sinks(graph, tunnel_ids: Dictionary, terrain) -> Dictionary:
+	var result = { }
+	if terrain == null:
+		return result
+	var is_below = PackedByteArray()
+	is_below.resize(graph.points.size())
+	for id in tunnel_ids:
+		if tunnel_ids[id] > 0 and graph.samples.has(id):
+			for index in graph.samples[id].indexes:
+				is_below[index] = 1
+	var lines = _straight_lines(graph, is_below)
+	for index in lines:
+		result[index] = max(0.0, graph.grounds[index]-lines[index])
+	return result
+
+# Returns the heights of straight lines through all chosen nodes, from the ground at one end to the ground at the other
+static func _straight_lines(graph, is_chosen: PackedByteArray) -> Dictionary:
+	var result = { }
+	var ends = range(graph.points.size()).filter(func(index): return is_chosen[index] and Array(graph.to[index]).any(func(other): return !is_chosen[other]))
 	var totals = { }
 	var sums = { }
 	for end in ends:
@@ -741,7 +790,7 @@ static func _find_spans(graph, terrain, scale: float):
 				for i in range(graph.to[index].size()):
 					var other = graph.to[index][i]
 					var distance = distances[index]+max(graph.cost[index][i], 0.01)
-					if graph.on_bridge[other] and distance < distances.get(other, INF)-0.001:
+					if is_chosen[other] and distance < distances.get(other, INF)-0.001:
 						distances[other] = distance
 						if !ends.has(other):
 							next[other] = true
@@ -751,7 +800,8 @@ static func _find_spans(graph, terrain, scale: float):
 			sums[index] = sums.get(index, 0.0)+graph.grounds[end]/distances[index]
 	for index in totals:
 		if !ends.has(index):
-			graph.spans[index] = max(0.0, sums[index]/totals[index]-graph.grounds[index])
+			result[index] = sums[index]/totals[index]
+	return result
 
 # Bridges rise from their ends towards a usual height, and skybridges between buildings have no ends
 static func _base_heights(graph, fixed) -> Dictionary:

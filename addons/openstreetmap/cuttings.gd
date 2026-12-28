@@ -6,6 +6,8 @@ const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
 
 # These are in meters, and the slab is what lies between a tunnel and the ground above it
 const SLAB = 0.5
+# Height of a tunnel below a hill
+const ROOM = 7.0
 # Closes the seams between two openings
 const SEAM = 0.004
 # Streets this far below the ground count as cut into it
@@ -18,8 +20,8 @@ static func is_cut(heights: PackedFloat32Array) -> bool:
 	return false
 
 # Returns the triangles of the ground around the openings and the walls below its edges. Both stay empty for tiles that nothing runs below, and tunnels only need the triangles to be thin.
-# Areas have an outline and the floors in it, which are quads or triangles with a height for every corner
-static func build(openings: Array, tunnels: Array, rect: Rect2, scale: float) -> Dictionary:
+# Tunnels below hills only reach up to the given height above their floor. Areas have an outline and the floors in it, which are quads or triangles with a height for every corner
+static func build(openings: Array, tunnels: Array, rect: Rect2, scale: float, room: float = INF) -> Dictionary:
 	var result = { ground = PackedVector2Array(), walls = [ ] }
 	var near = openings.filter(func(area): return _box(area.outline).intersects(rect))
 	var below = tunnels.filter(func(area): return _box(area.outline).intersects(rect))
@@ -40,7 +42,7 @@ static func build(openings: Array, tunnels: Array, rect: Rect2, scale: float) ->
 		_add_walls(result.walls, edges, open_floors, covered_floors, rect, 0.0, ceiling)
 	var covers = _merge(below.map(func(area): return area.outline))
 	for edges in covers.outlines+covers.islands:
-		_add_walls(result.walls, edges, covered_floors, open_floors, rect, ceiling, null)
+		_add_walls(result.walls, edges, covered_floors, open_floors, rect, ceiling, null, room)
 	_add_steps(result.walls, near, open_floors, rect)
 	return result
 
@@ -83,7 +85,7 @@ static func _weights(p: Vector2, a: Vector2, b: Vector2, c: Vector2):
 	return Vector3(1-v-w, v, w) if min(v, w) > -0.001 and v+w < 1.001 else null
 
 # Closes the side between the floors and the top along an outline. Where others go on behind it only the slab gets a face, and none at all without a slab
-static func _add_walls(walls: Array, outline: PackedVector2Array, floors: Dictionary, others: Dictionary, rect: Rect2, top: float, slab):
+static func _add_walls(walls: Array, outline: PackedVector2Array, floors: Dictionary, others: Dictionary, rect: Rect2, top: float, slab, room: float = INF):
 	for i in range(outline.size()):
 		var a = outline[i]
 		var b = outline[(i+1)%outline.size()]
@@ -101,7 +103,7 @@ static func _add_walls(walls: Array, outline: PackedVector2Array, floors: Dictio
 			var is_mouth = _floor_at(others, p-REACH*side) != null
 			if is_mouth and slab == null:
 				return null
-			return [ slab if is_mouth else low, top, is_mouth ])
+			return [ slab if is_mouth else low, min(top, low+room), is_mouth ])
 
 # Closes the side of streets that run above a sidewalk or another street beside them
 static func _add_steps(walls: Array, areas: Array, floors: Dictionary, rect: Rect2):

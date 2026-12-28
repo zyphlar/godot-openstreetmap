@@ -139,7 +139,7 @@ func follow_heights():
 # Puts the car or person back on the ground after a fall through it
 func rescue(body):
 	var ground = map.ground_at(Vector2(body.position.x, body.position.z)) if map != null else 0.0
-	if body.position.y < ground+BOTTOM:
+	if body.position.y < ground+BOTTOM and (!osm.terrain or body.position.y < map.lowest_at(Vector2(body.position.x, body.position.z))+BOTTOM):
 		body.position.y = ground+0.5
 		body.set("linear_velocity", Vector3.ZERO)
 		body.set("velocity", Vector3.ZERO)

@@ -164,7 +164,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale, terrain)
 	Railways.add_crossings(network, pieces, rails, node_tags, scale, drive_on_left)
 	_add_decks(network, pieces+rails, raised+rails.filter(func(piece): return piece.is_raised), creeks, scale, bridges, rect, terrain)
-	_open_ground(network, pieces, junctions, nodes, raised, rect, scale)
+	_open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain)
 	_order_footways(pieces, scale)
 	for piece in pieces+rails:
 		if piece.visible.has(1):
@@ -1343,6 +1343,8 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 			network.decks.append(deck)
 			if piece.is_sunken:
 				deck.is_covered = true
+				if piece.get("terrain") != null:
+					deck.is_below_hill = true
 			if piece.is_bridge and piece.s[i+1] > next_pier and heights[1] > WALL_HEIGHT*scale:
 				var width = piece.base_bounds[-1]-piece.base_bounds[0]
 				var pier = {
@@ -1388,7 +1390,7 @@ static func _deck_heights(piece, i: int, s: Array, edge: float) -> PackedFloat32
 	return result
 
 # Every tile opens its own ground, also for the streets and junctions that a neighbor draws
-static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale):
+static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain):
 	var openings = [ ]
 	var tunnels = [ ]
 	for piece in raised:
@@ -1414,7 +1416,7 @@ static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale)
 				var next = (i+1)%outline.size()
 				floors.append({ points = PackedVector2Array([ shape.center, outline[i], outline[next] ]), heights = PackedFloat32Array([ shape.center_height, heights[i], heights[next] ]), edges = [ 1 ] })
 			(tunnels if shape.is_covered else openings).append({ outline = outline, floors = floors })
-	var cuttings = Cuttings.build(openings, tunnels, rect, scale)
+	var cuttings = Cuttings.build(openings, tunnels, rect, scale, INF if terrain == null else Cuttings.ROOM*scale)
 	network.ground = cuttings.ground
 	network.cutting_walls = cuttings.walls
 

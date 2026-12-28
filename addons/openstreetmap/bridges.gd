@@ -135,8 +135,8 @@ static func add_deck(surface, deck, scale: float):
 	add_quad(surface, top[0], top[1], top[3], top[2], DECK_COLOR, Vector3.UP)
 	if Cuttings.is_cut(deck.heights):
 		if deck.get("is_covered", false):
-			var ceiling = -Cuttings.SLAB*scale
-			add_quad(surface, _at(top[0], ceiling), _at(top[1], ceiling), _at(top[3], ceiling), _at(top[2], ceiling), CEILING_COLOR, Vector3.DOWN)
+			var ceiling = top.map(func(corner): return _at(corner, min(-Cuttings.SLAB*scale, corner.y+(Cuttings.ROOM+SINK)*scale if deck.get("is_below_hill", false) else INF)))
+			add_quad(surface, ceiling[0], ceiling[1], ceiling[3], ceiling[2], CEILING_COLOR, Vector3.DOWN)
 		return
 	if !deck.is_grounded:
 		var below = corners(deck, -Network.DECK_THICKNESS*scale)
