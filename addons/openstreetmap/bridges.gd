@@ -5,12 +5,16 @@ extends MeshInstance3D
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
+const Structures = preload("res://addons/openstreetmap/bridge_structures.gd")
 
 @export var material : Material
 
 # The zero alpha tells the road shader to draw plain concrete
 const DECK_COLOR = Color(0.58, 0.57, 0.54, 0.0)
 const RAILING_COLOR = Color(0.7, 0.69, 0.66, 0.0)
+
+# In the order of the kinds in bridge_structures.gd
+const BEAM_COLORS = [ Color(0.36, 0.42, 0.42, 0.0), Color(0.3, 0.31, 0.32, 0.0), DECK_COLOR ]
 
 # These are in meters
 const RAILING_HEIGHT = 0.95
@@ -36,6 +40,10 @@ func build(data) -> Mesh:
 		add_deck(surface, deck, network.scale)
 	for pier in network.piers:
 		add_pier(surface, pier, network.scale)
+	for beam in network.beams:
+		add_beam(surface, beam)
+	for panel in network.panels:
+		add_quad(surface, panel.points[0], panel.points[1], panel.points[2], panel.points[3], DECK_COLOR, panel.normal)
 	for wall in network.cutting_walls:
 		_add_cutting_wall(surface, wall, network.scale)
 	add_passages(surface, network)
@@ -184,6 +192,23 @@ static func add_pier(surface, pier, scale: float):
 			var b = center+side*axes[0]+axes[1]
 			add_quad(surface, a, b, b+up, a+up, DECK_COLOR, side*axes[0].normalized())
 
+static func add_beam(surface, beam):
+	var color = BEAM_COLORS[beam.kind]
+	if beam.color != "":
+		color = Color(Color.from_string(beam.color, color), 0.0)
+	var axes = beam_axes(beam)
+	for i in range(4):
+		var out = axes[i%2]*(1 if i < 2 else -1)
+		var side = axes[1-i%2]
+		add_quad(surface, beam.from+out-side, beam.from+out+side, beam.to+out+side, beam.to+out-side, color, out.normalized())
+
+# Returns half of the width and height of a beam
+static func beam_axes(beam) -> Array:
+	var along = (beam.to-beam.from).normalized()
+	var side = beam.side if abs(along.dot(beam.side)) < 0.7 else Vector3.UP
+	var up = along.cross(side).normalized()
+	return [ 0.5*beam.size*up.cross(along), 0.5*beam.size*up ]
+
 # Tunnels have thick walls and a roof, and passages inside a building only show their inner side
 static func add_passages(surface, network):
 	var scale = network.scale
@@ -255,6 +280,10 @@ static func collision_faces(network) -> PackedVector3Array:
 		var center = Vector3(pier.position.x, 0, pier.position.y)
 		var up = Vector3(0, pier.height, 0)
 		_add_faces(faces, [ center-across, center+across, center+across+up, center-across+up ])
+	for beam in network.beams:
+		if beam.is_solid:
+			for axis in beam_axes(beam):
+				_add_faces(faces, [ beam.from-axis, beam.from+axis, beam.to+axis, beam.to-axis ])
 	for wall in network.cutting_walls:
 		var from = Vector3(wall.from.x, 0, wall.from.y)
 		var to = Vector3(wall.to.x, 0, wall.to.y)

@@ -89,6 +89,7 @@ const BuildingKinds = preload("res://addons/openstreetmap/building_kinds.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
+const BridgeStructures = preload("res://addons/openstreetmap/bridge_structures.gd")
 
 # The maps that were read last, because tiles also need the maps of their neighbors
 var recent_maps = [ ]
@@ -578,7 +579,8 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)
 	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y))
-	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings)
+	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y))
+	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings, bridges)
 	for list in [ trees, rocks, post_boxes, fountains ]:
 		for i in range(list.size()-1, -1, -1):
 			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):

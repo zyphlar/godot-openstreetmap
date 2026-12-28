@@ -17,14 +17,6 @@ More ideas from the same chapter:
 
 Signs a mile ahead often belong to an exit several tiles away, and tiles are only about 400 meters wide. The converter needs a way to find exits outside its own maps first.
 
-## Bridges that look like their type
-All bridges have the same deck, railings and piers. Read `bridge:structure` and draw a plain version of each type.
-
-- The stored maps of Portland have `beam`, `truss`, `arch`, `suspension` and `girder`. Good examples are the Fremont Bridge (arch) and the Hawthorne Bridge (truss).
-- The Marquam Bridge is the difficult case. It's a truss with two decks, and none of its road ways in the stored maps has `bridge:structure`. Look for the tag on a `man_made=bridge` outline too, and choose a sane default without it.
-- Several ways often form one bridge, such as both directions or a path beside the road. They need to share one structure.
-- `bridges.gd` draws the bridges now.
-
 ## Train crossings and trains
 Railways aren't drawn yet. Draw the tracks first, then crossings, and then a train every now and then.
 

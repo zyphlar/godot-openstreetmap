@@ -9,6 +9,7 @@ const Surface = preload("res://addons/openstreetmap/road_surface.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
+const Structures = preload("res://addons/openstreetmap/bridge_structures.gd")
 
 enum { PATH, SERVICE, ROAD }
 
@@ -69,8 +70,8 @@ const WALL_HEIGHT = 2.4
 const STOP_SIGNS = [ "stop", "US:R1-1", "CA:R1-1", "DE:206" ]
 
 # Units per meter grows with latitude because tiles are drawn at the same size everywhere, and elevations come from elevation.gd
-static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ]) -> Dictionary:
-	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ], decks = [ ], piers = [ ] }
+static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ], bridges: Array = [ ]) -> Dictionary:
+	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ], decks = [ ], piers = [ ], beams = [ ], panels = [ ] }
 	var roads = [ ]
 	var crossing_ways = { }
 	for way in ways:
@@ -157,7 +158,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
 	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale)
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
-	_add_decks(network, pieces, raised, creeks, scale)
+	_add_decks(network, pieces, raised, creeks, scale, bridges, rect)
 	_open_ground(network, pieces, junctions, nodes, raised, rect, scale)
 	_order_footways(pieces, scale)
 	for piece in pieces:
@@ -304,7 +305,8 @@ static func surface_of(tags, highway) -> String:
 		return "concrete"
 	if surface in [ "paving_stones", "sett", "cobblestone", "unhewn_cobblestone", "bricks", "brick" ]:
 		return "paving"
-	if surface in [ "asphalt", "paved", "chipseal" ]:
+	# Drawbridges often have a steel grid
+	if surface in [ "asphalt", "paved", "chipseal", "metal", "metal_grid" ]:
 		return "asphalt"
 	if surface != "" or highway in [ "track", "bridleway", "path" ]:
 		return "unpaved"
@@ -1238,7 +1240,7 @@ static func _corner_curve(center, a, b, right_extra, left_extra, scale) -> Packe
 	return curve
 
 # Adds the structure that carries raised roads as quads with a wall flag for both sides, and the piers below them
-static func _add_decks(network, pieces, raised, creeks, scale):
+static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect):
 	var grid = _segment_grid(raised, CELL*scale)
 	var links = _links(pieces)
 	var edge = DECK_EDGE*scale
@@ -1251,6 +1253,15 @@ static func _add_decks(network, pieces, raised, creeks, scale):
 	# Most points only have few junctions nearby
 	var crowns = network.junctions.filter(func(junction): return junction.is_raised)
 	var boxes = crowns.map(func(junction): return _box(junction.outline))
+	var has_room = func(stations, height):
+		var outline = PackedVector2Array()
+		for corner in [ [ 0, "left" ], [ 0, "right" ], [ 1, "right" ], [ 1, "left" ] ]:
+			outline.append(stations[corner[0]].point+stations[corner[0]][corner[1]]*stations[corner[0]].normal)
+		return !_is_above_road(outline, height, below, scale)
+	var structures = Structures.build(bridges, rect, scale, has_room, func(pier): return _blocks_road(pier, pieces, areas, network.junctions, scale))
+	network.beams = structures.beams
+	network.panels = structures.panels
+	network.piers = structures.piers
 	for piece in raised:
 		var near = range(crowns.size()).filter(func(i): return boxes[i].intersects(piece.area)).map(func(i): return crowns[i])
 		var next_pier = 0.5*PIER_SPACING*scale
@@ -1293,7 +1304,7 @@ static func _add_decks(network, pieces, raised, creeks, scale):
 					height = heights[1]-DECK_THICKNESS*scale, width = clamp(0.45*width, PIER_SIZE*scale, 5.0*scale),
 				}
 				# Piers that would block a road move on to the next free place
-				if !_blocks_road(pier, pieces, areas, network.junctions, scale):
+				if !structures.spans.any(func(span): return Geometry2D.is_point_in_polygon(pier.position, span)) and !_blocks_road(pier, pieces, areas, network.junctions, scale):
 					next_pier = piece.s[i+1]+PIER_SPACING*scale
 					network.piers.append(pier)
 	for junction in network.junctions:

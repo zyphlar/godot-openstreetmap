@@ -87,6 +87,7 @@ Bridges rise just far enough to leave room above the roads, railways and paths b
 - `bridges.tscn` draws decks, railings and piers. Piers stay off the roads and paths below. Add it to the `map_objects` next to `roads.tscn`.
 - `collider.tscn` makes the decks solid. Turn off `bridges` if you don't need that.
 - Bridges with two decks, like the Fremont Bridge in Portland, get room for the traffic between them.
+- `bridge_structures.gd` adds what makes a bridge look like its type, from `bridge:structure` on its roads or on the `man_made=bridge` outline around them. Trusses, arches, suspension bridges and cable-stayed bridges get their own shape, and `bridge:movable=lift` adds towers. Other bridges only have a deck and piers. Trusses stand above the road on bridges with up to four lanes, below it on wider ones, and between the decks where there are two. Parallel roads and paths share one structure. Good examples in Portland are the Hawthorne, Fremont, Marquam and Tilikum bridges (45.5131, -122.6690).
 - `height_at` on a map returns the height of the road at a position, and that's how the demos put you on top of a bridge.
 
 Lanes use typical widths, scaled like the rest of the map. Traffic drives on the left where that's the rule, and center lines are yellow in the Americas and white elsewhere.
