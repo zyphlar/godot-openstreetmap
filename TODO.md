@@ -45,6 +45,8 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Better parking
 - Turn the symbols on spaces for disabled people so that they're upright from the closest road or aisle.
+- Make parking garages drivable. Aisles on an upper level (`layer` or `level`) lie on the ground now, and belong on their floor inside the building with ramps between the floors. Check first which garages are only mapped wrong.
+- Open underground garages. The entrance tunnel has to branch into the aisles with `layer=-1` and into the parking area around them, which needs a floor, walls and a ceiling.
 
 ## Fences and walls
 - Draw mapped fences, walls and other barriers, such as hedges, guard rails, bollards and jersey barriers. Cars and people should bump into them, and gates should leave a gap.
