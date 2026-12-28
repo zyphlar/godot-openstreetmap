@@ -32,7 +32,7 @@ Linux builds use Wayland and fall back to X11 without it. Start them with `--dis
 ## Map server
 The game never downloads from OpenStreetMap itself. A map server does it once for everyone, with limits for disk space and requests, and [server](server/README.md) has it with instructions. Projects that only use the addon can set `openstreetmap/map_server` in the project settings instead of `.env`.
 
-The server can also convert tiles ahead of time, which makes new places appear several times faster. The game downloads finished tiles where it finds them, and converts the others itself from the maps. `osm.finished_format()` tells which ones fit, and the server needs an update whenever `TWM_VERSION` changes.
+The server can also convert tiles ahead of time, which makes new places appear several times faster. The game downloads finished tiles where it finds them, and converts the others itself from the maps. Finished tiles also contain the meshes of roads, bridges, tracks and the ground from `ready_meshes.gd`, and map objects with changed settings build their own. `osm.finished_format()` tells which ones fit, and the server needs an update whenever `TWM_VERSION` changes.
 
 The map node also downloads the maps around the visible ones, and builds the hidden tiles behind the borders that the center moves to. `rings_ahead` and `build_ahead` on the map change that, and phones with little memory do better without `build_ahead`.
 

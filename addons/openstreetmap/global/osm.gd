@@ -651,8 +651,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 		artwork.base = owner.base if owner != null else hills.ground_at(artwork.position)
 	out.store_var(artworks)
 	out.store_var(Areas.incomplete_relations(map.relations, map.ways))
-	if hills != null:
-		out.store_var(hills.grid)
+	out.store_var(hills.grid if hills != null else PackedFloat32Array())
 	out.close()
 	DirAccess.rename_absolute(new_file, out_file)
 	return is_complete

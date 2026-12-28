@@ -3,7 +3,7 @@
 ## Finish the elevation prototype
 Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The README explains them, and `terrain.gd` explains how heights work. The map server needs `MAP_HILLS=1`. San Francisco and the West Hills in Portland are good places to test.
 
-- Load even faster. A place with finished tiles takes 1.7 to 3.5 seconds on a fast computer, and flat ground 0.5 to 1.1 seconds. Most of it goes into cutting roads and curbs along the bends of the ground.
+- Load even faster. Tiles that a device converts itself still take 0.4 seconds each for their meshes on a fast computer, and `ready_meshes.gd` only helps with finished tiles.
 - Short residential streets on steep hills climb by up to 20 percent, and nothing limits that.
 - Ramps that leave a road at another height still overlap it with a step of up to 0.7 meters at a few places, such as along Barbur Boulevard in Portland.
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.

@@ -143,7 +143,11 @@ static func run_job(job):
 	for builder in job.builders:
 		if job.is_canceled:
 			return
-		job.built[builder.scene_file_path] = builder.build(job.data)
+		job.built[builder.scene_file_path] = make_built(job.data, builder)
+
+static func make_built(new_data: Dictionary, builder: Node):
+	var ready_meshes = load("res://addons/openstreetmap/ready_meshes.gd")
+	return ready_meshes.restore(new_data, builder) if ready_meshes.has(new_data, builder) else builder.build(new_data)
 
 # Tiles that moved on to another place ignore the job
 func finish_job(job):
@@ -192,10 +196,13 @@ static func read_twm(twm_file_name) -> Dictionary:
 	# Outlines of rivers and lakes that have a file of their own
 	result.areas = file.get_var()
 	result.terrain = Terrain.new(Vector2i.ZERO, osm.TILE_SIZE, Callable())
-	if file.get_position() < file.get_size():
-		result.terrain.grid = file.get_var()
+	result.terrain.grid = file.get_var()
+	if !result.terrain.grid.is_empty():
 		for piece in result.road_network.pieces+result.road_network.tracks:
 			piece.terrain = result.terrain
+	# Only the map server adds these
+	if file.get_position() < file.get_size():
+		result.meshes = file.get_var()
 	return result
 
 # Draws one map object per frame, and starts with those that cars and people stand on. Loading screens get the whole tile at once
@@ -210,12 +217,15 @@ func show_data(new_data, built_objects = { }):
 			c.set_terrain(data.terrain)
 		if built_objects.has(c.scene_file_path):
 			c.show_built(built_objects[c.scene_file_path])
+		elif c.has_method("build"):
+			c.show_built(make_built(data, c))
 		else:
 			c.update_data(data)
 		if !(c is CollisionObject3D) and !get_parent().is_loading:
 			await get_tree().process_frame
 			if !is_same(data, new_data) or !is_inside_tree():
 				return
+	data.erase("meshes")
 	get_parent().generate_ground_texture(self)
 	if !FileAccess.file_exists(osm.finished_file(x, y)):
 		get_parent().renew_areas(data.areas)

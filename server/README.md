@@ -73,7 +73,7 @@ The game asks which tiles around a place are finished. The server puts the other
 
 Update the server together with the game. Both have a `TWM_VERSION` in `addons/openstreetmap/global/osm.gd`, and the game ignores the finished tiles of a server with another one. Raise it with every change that makes different tiles, because the server throws away its old ones then. `literal_buildings` in `converter/project.godot` also has to match the project settings of the game.
 
-Finished tiles share `MAP_CACHE_MB` with the maps. A dense city center takes about 200 kB for each tile. Tiles older than `MAP_MAX_AGE_HOURS` stay in use while the server checks their maps, and only get converted again when something changed.
+Finished tiles share `MAP_CACHE_MB` with the maps. A dense city center takes about 1 MB for each tile, because most of that is ready-made meshes, and other places take 400 kB or less. Tiles older than `MAP_MAX_AGE_HOURS` stay in use while the server checks their maps, and only get converted again when something changed.
 
 Ask for a place once to have it ready before anyone visits, with its tile numbers and up to 8 rings around it:
 ```sh
