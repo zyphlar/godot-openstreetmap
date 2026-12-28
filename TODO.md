@@ -26,6 +26,10 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Draw cul-de-sacs whole, because they cut themselves off.
 - Keep the width of roads through intersections with turn lanes. Some still narrow like an hourglass in the middle, but lanes almost never get narrower on real roads, because cars have to fit.
 - Leave out lane lines for a stretch where a transition is too complex, because no lines look better than wrong ones.
+- Draw bike lanes and paths the way they're mapped, such as painted, buffered, separated by posts or curbs, or shared with cars or pedestrians.
+
+## Woods
+- Fill mapped woods and forests with low-poly trees, evergreen or deciduous as `leaf_type` and `leaf_cycle` say. Only trees that are mapped one by one show up so far. Phones need a very simple mesh for this.
 
 ## Lower rivers
 - Draw rivers and other water at least a few inches below the ground around them, and lower the ground beneath. Many rivers are mapped with `layer=-1` and lie in a bed.
@@ -57,6 +61,3 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Web version
 - Find out why browsers don't list the web version in their history. The page has an ordinary address and answers with status 200, but its title is still the project name with an old version number. The service worker also loads the page again after an update.
-
-## Ideas
-- Woods are green ground with tall grass and only get the trees that are mapped one by one. Scattered trees would look better, but they need a simple mesh for phones.
