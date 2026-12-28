@@ -28,6 +28,7 @@ const CURBLESS = [ "motorway", "trunk", "track", "raceway" ]
 const CIRCLE_RADIUS = 6.0
 const SIGN_DISTANCE = 0.6
 const NAME_SIGN_DISTANCE = 2.4
+const WALK_SIGNAL_DISTANCE = 0.7
 # Free space around one-way signs, and signs without it move or stay away
 const SIGN_SPACE = 1.5
 # Parallel one-way signs that are closer than this share a post
@@ -134,7 +135,12 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 				if rect.has_point(nodes[control.junction]):
 					network.signs.append(_place_far_light(piece, control, ends, uses, junctions, nodes, pieces, scale, drive_on_left))
 			elif is_visible_at(piece, control.position):
-				network.signs.append(_place_sign(piece, control, scale, drive_on_left))
+				if control.kind != "walk_signal":
+					network.signs.append(_place_sign(piece, control, scale, drive_on_left))
+					continue
+				var signal_place = _place_walk_signal(piece, control, scale)
+				if !_is_on_road(signal_place.position, pieces, network.junctions, signal_place.height):
+					network.signs.append(signal_place)
 	for ref in node_tags:
 		if !uses.has(ref) and rect.has_point(nodes[ref]):
 			_add_roadside_sign(network.signs, node_tags[ref], nodes[ref], pieces, scale, drive_on_left)
@@ -602,6 +608,12 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, ends, clai
 		if crossing_ways.has(ref) or tags.has("crossing"):
 			var crossing_tags = crossing_ways.get(ref, { }).merged(tags, true)
 			var style = _crossing_style(crossing_tags)
+			if (crossing_tags.get("crossing", "") == "traffic_signals" or crossing_tags.get("crossing:signals", "") == "yes") and !claimed.has([ ref, "walkers" ]):
+				claimed[[ ref, "walkers" ]] = true
+				# Poles stand beside the crossing, and leave the corner of the intersection to other signs
+				var shift = (half+0.4*scale)*(1 if s < 0.5*piece.length else -1)
+				for side in [ -1, 1 ]:
+					piece.signs.append({ kind = "walk_signal", position = s, forward = true, side = side, shift = shift })
 			if style != "":
 				if !claimed.has(ref):
 					claimed[ref] = true
@@ -841,6 +853,14 @@ static func _place_sign(piece, control, scale, drive_on_left) -> Dictionary:
 	var direction = _direction_at(piece, s, control.forward)
 	var position = point_at(piece, s, offset)
 	var result = _sign(control.kind, position, direction, _reaches(piece, control, position, direction, scale) if control.kind == "traffic_signals" else [ ])
+	result.height = height_at(piece, s, offset)
+	return result
+
+# People on the other side of the road look at it, and it stands behind the curb
+static func _place_walk_signal(piece, control, scale) -> Dictionary:
+	var s = clamp(control.position+control.shift, 0.1, piece.length-0.1)
+	var offset = piece.base_bounds[piece.roadway.y if control.side > 0 else piece.roadway.x]+control.side*WALK_SIGNAL_DISTANCE*scale
+	var result = _sign("walk_signal", point_at(piece, s, offset), control.side*_normal(_direction_at(piece, s, true)), [ ])
 	result.height = height_at(piece, s, offset)
 	return result
 

@@ -25,9 +25,6 @@ All bridges have the same deck, railings and piers. Read `bridge:structure` and 
 - Several ways often form one bridge, such as both directions or a path beside the road. They need to share one structure.
 - `bridges.gd` draws the bridges now.
 
-## Pedestrian signals
-Crossings with `crossing=traffic_signals` have no signals for people on foot. Draw small ones on the sidewalk at both ends, and let them change together with the lights for the cars.
-
 ## Train crossings and trains
 Railways aren't drawn yet. Draw the tracks first, then crossings, and then a train every now and then.
 

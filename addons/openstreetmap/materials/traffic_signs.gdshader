@@ -2,7 +2,7 @@ shader_type spatial;
 
 #include "res://addons/openstreetmap/materials/vertex_color.gdshaderinc"
 
-// UV.x is 1 for red, 2 for yellow and 3 for green lamps, and UV.y is the half of the cycle that a light belongs to
+// UV.x is 1 for red, 2 for yellow and 3 for green lamps, 4 for people who wait and 5 for those who walk, and UV.y is the half of the cycle that a light belongs to
 uniform float cycle_seconds = 40.0;
 // Traffic sets this so that cars see the same lights, and lights run on their own below zero
 uniform float clock = -1.0;
@@ -16,7 +16,13 @@ varying flat float lit;
 void vertex() {
 	float time = fract((clock < 0.0 ? TIME : clock) / cycle_seconds + 0.5 * UV.y);
 	float lamp = time < 0.4 ? 3.0 : (time < 0.48 ? 2.0 : 1.0);
-	lit = 1.0 - step(0.5, abs(UV.x - lamp));
+	if (UV.x > 3.5) {
+		// The sign to wait blinks while cars have yellow
+		float waits = time < 0.4 ? 0.0 : (time < 0.48 ? step(0.5, fract(time * cycle_seconds)) : 1.0);
+		lit = UV.x > 4.5 ? 1.0 - step(0.4, time) : waits;
+	} else {
+		lit = 1.0 - step(0.5, abs(UV.x - lamp));
+	}
 	if (lit > 0.5) {
 		float distance_to_camera = distance((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz, CAMERA_POSITION_WORLD);
 		float growth = clamp(distance_to_camera / full_size_distance - 1.0, 0.0, max_growth);

@@ -25,6 +25,14 @@ const SIGN_RADIUS = 0.42
 const PLATE_SIZE = Vector2(1.3, 0.46)
 const NO_ENTRY_SIZE = 0.9
 const MAST_HEIGHT = 6.3
+const WALK_SIGNAL_HEIGHT = 2.55
+const WALK_SIGNAL_SIZE = 0.44
+const WALK_WHITE = Color(0.95, 0.97, 1.0)
+const WALK_ORANGE = Color(1.0, 0.36, 0.05)
+# Strokes from the top left corner, with one as the full width and height
+const WALKING = [ [ 0.52, 0.06, 0.52, 0.12 ], [ 0.5, 0.26, 0.48, 0.58, 0.3, 0.95 ], [ 0.48, 0.58, 0.66, 0.74, 0.74, 0.95 ], [ 0.27, 0.52, 0.34, 0.34, 0.5, 0.27, 0.62, 0.42, 0.78, 0.48 ] ]
+const STANDING = [ [ 0.5, 0.06, 0.5, 0.12 ], [ 0.5, 0.26, 0.5, 0.58 ], [ 0.42, 0.3, 0.42, 0.95 ], [ 0.58, 0.3, 0.58, 0.95 ], [ 0.29, 0.32, 0.29, 0.6 ], [ 0.71, 0.32, 0.71, 0.6 ] ]
+const HAND = [ [ 0.32, 0.18, 0.32, 0.6 ], [ 0.44, 0.08, 0.44, 0.6 ], [ 0.56, 0.08, 0.56, 0.6 ], [ 0.68, 0.16, 0.68, 0.6 ], [ 0.14, 0.44, 0.34, 0.72 ], [ 0.36, 0.64, 0.64, 0.64 ], [ 0.38, 0.76, 0.62, 0.76 ], [ 0.42, 0.88, 0.6, 0.88 ] ]
 const HEAD_SIZE = Vector3(0.56, 1.6, 0.3)
 const LAMP_RADIUS = 0.2
 # Overhead signs keep this much space below, and rows of text are this high
@@ -106,6 +114,8 @@ func build(data) -> Mesh:
 		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, traffic_sign.height, traffic_sign.position.y))
 		if traffic_sign.kind == "stop":
 			add_stop_sign()
+		elif traffic_sign.kind == "walk_signal":
+			add_walk_signal(traffic_sign.phase, network.yellow_center)
 		elif traffic_sign.kind == "disabled_parking":
 			add_disabled_parking_sign()
 		elif traffic_sign.kind == "guide":
@@ -132,11 +142,11 @@ func build(data) -> Mesh:
 	dark_text.add_to_mesh(result, dark_text_material)
 	return result
 
-# The points have to form a flat convex polygon, and lamp is the uv that tells the shader when it's lit
-func add_face(points: Array, normal: Vector3, color: Color, lamp = Vector2.ZERO):
+# The points have to form a flat convex polygon, and lamp is the uv that tells the shader when it's lit. Lamps with several faces pass the center they share
+func add_face(points: Array, normal: Vector3, color: Color, lamp = Vector2.ZERO, lamp_center = null):
 	var is_flipped = (points[1]-points[0]).cross(points[2]-points[0]).dot(normal) > 0
 	var world_normal = (frame.basis*normal).normalized()
-	var center = points.reduce(func(sum, p): return sum+p, Vector3.ZERO)/points.size()
+	var center = lamp_center if lamp_center != null else points.reduce(func(sum, p): return sum+p, Vector3.ZERO)/points.size()
 	for i in range(1, points.size()-1):
 		for p in [ points[0], points[i+1], points[i] ] if is_flipped else [ points[0], points[i], points[i+1] ]:
 			vertices.append(frame*p)
@@ -177,15 +187,34 @@ func add_disabled_parking_sign():
 	add_box(Vector3(0, 0.5*(center.y+0.5*size), 0), Vector3(0.06, center.y+0.5*size, 0.06), POLE)
 	add_plate(center, 1.12*size*Vector2.ONE, SIGN_WHITE)
 	add_rectangle(center+Vector3(0, 0, 0.018), size*Vector2.ONE, SIGN_BLUE)
-	var corner = center+Vector3(-0.42*size, 0.42*size, 0.024)
-	for stroke in Parking.SYMBOL:
-		for i in range(0, stroke.size()-2, 2):
-			add_stroke(corner+0.84*size*Vector3(stroke[i], -stroke[i+1], 0), corner+0.84*size*Vector3(stroke[i+2], -stroke[i+3], 0), 0.05*size, SIGN_WHITE)
+	add_symbol(Parking.SYMBOL, center+Vector3(0, 0, 0.024), 0.84*size, 0.06, SIGN_WHITE)
 
-func add_stroke(a: Vector3, b: Vector3, half_width: float, color: Color):
+func add_symbol(strokes: Array, center: Vector3, size: float, thickness: float, color: Color, lamp = Vector2.ZERO):
+	var corner = center+0.5*size*Vector3(-1, 1, 0)
+	for stroke in strokes:
+		for i in range(0, stroke.size()-2, 2):
+			add_stroke(corner+size*Vector3(stroke[i], -stroke[i+1], 0), corner+size*Vector3(stroke[i+2], -stroke[i+3], 0), thickness*size, color, lamp, center)
+
+# American ones show a hand and a walking figure in one box, and others have a red and a green figure
+func add_walk_signal(phase: int, is_american: bool):
+	var size = WALK_SIGNAL_SIZE
+	var count = 1 if is_american else 2
+	var center = Vector3(0, WALK_SIGNAL_HEIGHT+0.5*size, 0.16)
+	add_box(Vector3(0, 0.5*(WALK_SIGNAL_HEIGHT+size), 0), Vector3(0.11, WALK_SIGNAL_HEIGHT+size, 0.11), POLE)
+	add_box(Vector3(0, 1.05, 0.08), Vector3(0.1, 0.16, 0.07), HOUSING)
+	add_box(center+Vector3(0, 0.5*(count-1)*size, 0), Vector3(size, count*size, 0.2), HOUSING)
+	var front = center+Vector3(0, 0, 0.105)
+	if is_american:
+		add_symbol(HAND, front, 0.8*size, 0.055, WALK_ORANGE, Vector2(4, phase))
+		add_symbol(WALKING, front+Vector3(0, 0, 0.004), 0.8*size, 0.055, WALK_WHITE, Vector2(5, phase))
+	else:
+		add_symbol(STANDING, front+Vector3(0, size, 0), 0.8*size, 0.055, LAMPS[0], Vector2(4, phase))
+		add_symbol(WALKING, front, 0.8*size, 0.055, LAMPS[2], Vector2(5, phase))
+
+func add_stroke(a: Vector3, b: Vector3, half_width: float, color: Color, lamp = Vector2.ZERO, lamp_center = null):
 	var along = half_width*(b-a).normalized()
 	var side = Vector3(-along.y, along.x, 0)
-	add_face([ a-along-side, b+along-side, b+along+side, a-along+side ], Vector3.BACK, color)
+	add_face([ a-along-side, b+along-side, b+along+side, a-along+side ], Vector3.BACK, color, lamp, lamp_center)
 
 # Only knows the characters in LETTERS
 func add_words(words: String, center: Vector3, size: Vector2, color: Color):
