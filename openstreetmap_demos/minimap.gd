@@ -6,6 +6,8 @@ extends Control
 # Pixels across the small map, and how many units of the scene it shows
 const SMALL_SIZE = 170.0
 const PHONE_SIZE = 120.0
+# Wide phones have a touch button in the corner
+const BUTTON_WIDTH = 102.0
 const SMALL_RANGE = 340.0
 # The picture reaches farther than the small map, and gets drawn again after this part of the way to its edge
 const PICTURE_SIZE = 640
@@ -93,6 +95,8 @@ func place_map():
 		var width = PHONE_SIZE if owner.is_phone_layout else SMALL_SIZE
 		size = width*Vector2.ONE
 		position = Vector2(screen.x-width-8, 8)
+		if owner.is_phone_layout and screen.x > screen.y:
+			position.x -= BUTTON_WIDTH
 	var wanted = Vector2i(size) if is_large else PICTURE_SIZE*Vector2i.ONE
 	if viewport.size != wanted:
 		viewport.size = wanted

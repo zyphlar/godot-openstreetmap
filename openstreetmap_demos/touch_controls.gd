@@ -94,13 +94,10 @@ static func get_phone_theme() -> Theme:
 
 func _ready():
 	var scene = owner.get_parent()
-	if scene.has_node("Driver"):
-		driver = scene.get_node("Driver")
-		driver.changed.connect(choose_controls)
-		resized.connect(choose_controls)
-		choose_controls()
-	else:
-		has_stick = true
+	driver = scene.get_node("Driver")
+	driver.changed.connect(choose_controls)
+	resized.connect(choose_controls)
+	choose_controls()
 	visible = false
 	scale_interface(get_window())
 	if is_phone():

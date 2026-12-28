@@ -4,15 +4,8 @@ const Locations = preload("res://openstreetmap_demos/locations.gd")
 # All streets run higher than this, even in tunnels
 const BOTTOM = -20.0
 
-@onready var camera = get_node_or_null("Camera")
 @onready var map = get_node("Map")
 
-var quads = []
-var texture_cache = {}
-var reference_position = Vector2(0, 0)
-var x = null
-var y = null
-var event_timestamp = 0
 # The car or person moves up when a new location turns out to be on a bridge
 var is_landing = false
 
@@ -26,9 +19,6 @@ func _enter_tree():
 func face(heading: float):
 	if has_node("Car"):
 		$Car.rotation.y = PI-heading
-	var view = get_node_or_null("Camera/RotateY" if has_node("Camera/RotateY") else "Camera")
-	if view != null:
-		view.transform = Transform3D(Basis(Vector3.UP, -heading), Vector3.ZERO)*view.transform
 	var follower = get_node_or_null("Car/cambase/Camera")
 	if follower != null:
 		# Straight behind the car, where the compass shows the same heading
@@ -96,24 +86,10 @@ func warm_up():
 	if map.is_loading:
 		get_viewport().disable_3d = true
 
-func _on_Ground_input_event(_c, event, click_pos, _click_normal, _shape_idx):
-	if event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_LEFT:
-			if event.is_pressed():
-				event_timestamp = Time.get_ticks_msec()
-			elif Time.get_ticks_msec()-event_timestamp < 200:
-				if event.double_click:
-					pass
-				elif camera != null:
-					camera.set_target_pos(click_pos)
-					map.set_center(Vector2(click_pos.x, click_pos.z))
-
 func teleport(lat : float, lon : float):
 	if map != null:
-		var default_pos = osm.pos2tile(lon, lat)
-		x = default_pos.x
-		y = default_pos.y
-		map.reference_position = Vector2(x, y) # reference_position?
+		var place = osm.pos2tile(lon, lat)
+		map.reference_position = Vector2(place.x, place.y)
 		map.set_center(Vector2(0, 0))
 		is_landing = true
 

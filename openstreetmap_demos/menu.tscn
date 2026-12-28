@@ -25,17 +25,11 @@ layout_mode = 2
 [node name="Buttons" type="GridContainer" parent="Center/VBoxContainer"]
 layout_mode = 2
 
-[node name="Simple" type="Button" parent="Center/VBoxContainer/Buttons"]
+[node name="Start" type="Button" parent="Center/VBoxContainer/Buttons"]
 layout_mode = 2
 mouse_filter = 1
 size_flags_horizontal = 3
-text = "Simple demo"
-
-[node name="Vehicle" type="Button" parent="Center/VBoxContainer/Buttons"]
-layout_mode = 2
-mouse_filter = 1
-size_flags_horizontal = 3
-text = "Vehicle demo"
+text = "Start"
 
 [node name="FullScreen" type="Button" parent="Center/VBoxContainer/Buttons"]
 visible = false
@@ -111,10 +105,9 @@ horizontal_alignment = 1
 
 [connection signal="pressed" from="Center/VBoxContainer/Buttons/Storage" to="." method="_on_Storage_pressed"]
 [connection signal="focus_exited" from="Center/VBoxContainer/Buttons/Storage" to="." method="show_storage"]
-[connection signal="pressed" from="Center/VBoxContainer/Buttons/Simple" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/simple/test.tscn"]]
-[connection signal="pressed" from="Center/VBoxContainer/Buttons/Vehicle" to="." method="_on_Button_pressed" binds= ["res://openstreetmap_demos/car/test.tscn"]]
+[connection signal="pressed" from="Center/VBoxContainer/Buttons/Start" to="." method="start"]
 [connection signal="pressed" from="Center/VBoxContainer/Buttons/FullScreen" to="." method="_on_FullScreen_pressed"]
-[connection signal="submitted" from="Center/VBoxContainer/Locations" to="." method="start_last_demo"]
+[connection signal="submitted" from="Center/VBoxContainer/Locations" to="." method="start"]
 [connection signal="pressed" from="Center/VBoxContainer/Buttons/Download" to="." method="show_downloads" binds= [true]]
 [connection signal="pressed" from="Center/VBoxContainer/Downloads/Back" to="." method="show_downloads" binds= [false]]
 [connection signal="pressed" from="Center/VBoxContainer/Protection/Help" to="." method="show_help" binds= [true]]

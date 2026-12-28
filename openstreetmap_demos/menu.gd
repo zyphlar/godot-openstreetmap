@@ -22,9 +22,7 @@ Firefox, IronFox and similar browsers
 Other browsers
 Turn off the protection against fingerprinting for this site and reload the page."""
 
-# Enter in the location form starts the demo that was played last
-const DEMO_VARIABLE = "Demo"
-const DEFAULT_DEMO = "res://openstreetmap_demos/car/test.tscn"
+const DEMO = "res://openstreetmap_demos/car/test.tscn"
 
 @onready var box = $Center/VBoxContainer
 @onready var notice = box.get_node("Protection/Text").text
@@ -83,25 +81,19 @@ func _on_Storage_pressed():
 func _on_FullScreen_pressed():
 	DemoInterface.switch_screen()
 
-func start_last_demo():
-	var demo = game_state.get_var(DEMO_VARIABLE, DEFAULT_DEMO)
-	# Older versions had more demos
-	_on_Button_pressed(demo if ResourceLoader.exists(demo) else DEFAULT_DEMO)
-
-# The menu keeps running while a demo loads, except in browsers without threads
-func _on_Button_pressed(path):
-	game_state.set_var(DEMO_VARIABLE, path)
+# The menu keeps running while the demo loads, except in browsers without threads
+func start():
 	if !box.get_node("Locations").save_place():
 		return
-	if OS.has_feature("nothreads") or ResourceLoader.load_threaded_request(path) != OK:
-		get_tree().change_scene_to_file(path)
+	if OS.has_feature("nothreads") or ResourceLoader.load_threaded_request(DEMO) != OK:
+		get_tree().change_scene_to_file(DEMO)
 		return
 	for button in box.get_node("Buttons").get_children():
 		button.disabled = true
 	box.get_node("Version").text = "Loading"
-	while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	while ResourceLoader.load_threaded_get_status(DEMO) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		await get_tree().process_frame
-	get_tree().change_scene_to_packed(ResourceLoader.load_threaded_get(path))
+	get_tree().change_scene_to_packed(ResourceLoader.load_threaded_get(DEMO))
 
 # Web pages that have a downloads folder beside them also offer the app for other systems, see README.md
 const DOWNLOADS = "downloads/"

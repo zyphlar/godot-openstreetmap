@@ -10,18 +10,22 @@ Rendering 3d scenes from openstreetmap data...
 Exported apps contain the address that's in `.env` during the export, and nothing else from that file. The OpenStreetMap plugin does that, so keep it turned on in the project settings. An environment variable with the same name wins over the file.
 
 ## Running
-Open the project in Godot 4.8 and run it, then choose a place and a demo in the menu. Tiles come from a map server and are cached under `user://tiles3d`. The demos wait and try again when the server is busy. The menu shows how much space that takes and can clear it. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
+Open the project in Godot 4.8 and run it, then choose a place in the menu. Tiles come from a map server and are cached under `user://tiles3d`. The game waits and tries again when the server is busy. The menu shows how much space that takes and can clear it. Turn on `show_tile_states` on the map to see the loading state of every tile as a sign above it.
 
-- **Simple demo**: map view, arrow keys to move, drag to rotate, wheel to zoom
-- **Vehicle demo**: arrow keys to drive, space to brake, and E to get out and in. On foot, the arrow keys walk and space jumps, also onto cars and low roofs. Helipads have a helicopter, and runways also have a biplane. Space and shift climb and descend in both, and up and down change the speed. The biplane needs a few seconds on the runway first. The top speed of the car is 75 mph, which `MAX_SPEED` in `vehicle.gd` sets
+- **Driving**: arrow keys to drive, space to brake, and E to get out and in
+- **Walking**: arrow keys to walk, and space to jump, also onto cars and low roofs
+- **Flying**: helipads have a helicopter, and runways also have a biplane. Space and shift climb and descend in both, and the arrow keys steer and change the speed. The biplane needs a few seconds on the runway first
+- **Map**: M, a click or a tap opens the small map in the corner, which shows the parked aircraft too. Drag it to move and use the wheel or two fingers to zoom
 
-Drag the view with the mouse or a finger to look around in the vehicle demo, or use the right stick of a gamepad. The camera returns behind a moving vehicle after two seconds.
+The top speed of the car is 75 mph, which `MAX_SPEED` in `vehicle.gd` sets.
 
-Phones get a stick and buttons on the screen, and two fingers zoom in the simple demo. Upright phones drive the car with the stick alone, where pulling back brakes first and then reverses. The Full screen button is there on computers, where F11 does the same, and in browsers where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
+Drag the view with the mouse or a finger to look around, or use the right stick of a gamepad. The camera returns behind a moving vehicle after two seconds.
 
-The red end of the compass at the top points north, and the vehicle demo shows your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both. `openstreetmap_demos/driver.gd` knows what the player controls, and any vehicle in the group `vehicles` can be next. `openstreetmap_demos/aircraft/hangar.gd` parks the aircraft, and `airfields.gd` in the addon finds their places and draws runways, taxiways and helipads.
+Phones get a stick and buttons on the screen. Upright phones drive the car with the stick alone, where pulling back brakes first and then reverses. The Full screen button is there on computers, where F11 does the same, and in browsers where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
 
-The menu lists cities from `openstreetmap_demos/cities.json`, where an optional `heading` sets the compass direction that you face at the start. Other places need a latitude and longitude. Enter in one of those boxes starts the demo that you played last. `game_state` remembers the place, and the demos read it when they start. Central Moscow (55.75, 37.6) has plenty of colored buildings. A flipped car gets back on its wheels after two seconds.
+The red end of the compass at the top points north, and the game shows your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both. `openstreetmap_demos/driver.gd` knows what the player controls, and any vehicle in the group `vehicles` can be next. `openstreetmap_demos/aircraft/hangar.gd` parks the aircraft, and `airfields.gd` in the addon finds their places and draws runways, taxiways and helipads.
+
+The menu lists cities from `openstreetmap_demos/cities.json`, where an optional `heading` sets the compass direction that you face at the start. Other places need a latitude and longitude. Enter in one of those boxes starts the game too. `game_state` remembers the place, and `demo.gd` reads it at the start. Central Moscow (55.75, 37.6) has plenty of colored buildings. A flipped car gets back on its wheels after two seconds.
 
 Linux builds use Wayland and fall back to X11 without it. Start them with `--display-driver x11` to choose X11 yourself. The interface follows the scale of the system.
 

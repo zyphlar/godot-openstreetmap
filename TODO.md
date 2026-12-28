@@ -15,11 +15,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Airports whose outline is mapped without any runway get no aircraft, because a tile inside of them doesn't know about it.
 - Runways have no numbers.
 
-## Minimap in the vehicle demo
-Remove the simple demo and show its map view as a minimap in the vehicle demo.
-
-- The minimap sits in a corner and expands to a large map with a click, a tap or a key. The large map keeps the drag, rotate and zoom controls of the simple demo.
-- It follows the player and shows where they are and which way they face.
-- Phones and browsers have little time left for a second view. Try a flat picture of the ground and roads first, and draw it less often than the main view.
-- The vehicle demo uses `test.gd`, `fountains.tscn`, `post_boxes.tscn` and the grass from `simple/`, so move those before deleting the folder.
-- With both demos gone, the main menu only needs the place and a start button. Update the README too.
+## Better map
+- The large map only shows the loaded tiles, which end about 900 units away. Pictures of places that the player passed could stay on it.
+- Street names would help on the large map.
