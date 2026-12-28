@@ -1,9 +1,5 @@
 extends VehicleBody3D
 
-# member variables here, example:
-# var a=2
-# var b="textvar"
-
 const STEER_SPEED = 1
 const STEER_LIMIT = 0.4
 const WHEEL_BASE = 2.76
@@ -18,6 +14,8 @@ const MAX_FLIPPED_TIME = 2.0
 const MAX_SPEED = 33.53
 # The engine fades out within this many meters per second of the top speed
 const SPEED_FADE = 0.2
+# Without any key, the car holds itself in place below this speed, also on hills
+const HOLD_SPEED = 0.7
 
 var steer_angle = 0
 var steer_target = 0
@@ -49,7 +47,7 @@ func _physics_process(delta):
 	var force = max_engine_force*Input.get_axis("ui_down", "ui_up") if is_driven else 0.0
 	steer_target = get_steer_limit()*Input.get_axis("ui_right", "ui_left") if is_driven else 0.0
 	set_engine_force(limit_speed(force))
-	set_brake(max_brake*brake_action)
+	set_brake(max_brake if force == 0 and linear_velocity.length() < HOLD_SPEED else max_brake*brake_action)
 	if (steer_target < steer_angle):
 		steer_angle -= STEER_SPEED*delta
 		if (steer_target > steer_angle):
