@@ -39,6 +39,9 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Better map
 - The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.
 
+## Credits
+- Show the credits for the maps and the elevation in the main menu, and no longer during the game. Check the attribution guidelines of OpenStreetMap and Terrain Tiles first.
+
 ## Web version
 - Find out why browsers don't list the web version in their history. The page has an ordinary address and answers with status 200, but its title is still the project name with an old version number. The service worker also loads the page again after an update.
 
