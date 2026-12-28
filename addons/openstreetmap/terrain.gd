@@ -21,8 +21,8 @@ const MAX_BANK = 2.0
 const BLEND = 9.0
 # Free space between a bridge and the ground
 const BELOW_BRIDGE = 0.9
-# The same where a bridge starts, because the road before it still lies on the ground
-const DECK_GAP = 0.03
+# The ground stays this far below the roads on it, in meters
+const BELOW_ROAD = 0.12
 const HALF_ROOT = 0.70710678
 
 var place : Vector2i
@@ -271,11 +271,11 @@ func shape_at(p: Vector2, strips: Array) -> float:
 	# Bridges only take away ground that would cover their deck
 	var cap = INF
 	var cap_weight = 0.0
-	var deck = INF
-	var deck_share = 0.0
+	var top = INF
 	for strip in strips:
 		var along = strip.to-strip.from
-		var t = clampf((p-strip.from).dot(along)/maxf(along.length_squared(), 0.0001), 0.0, 1.0)
+		var ahead = (p-strip.from).dot(along)/maxf(along.length_squared(), 0.0001)
+		var t = clampf(ahead, 0.0, 1.0)
 		var distance = p.distance_to(strip.from+t*along)
 		var inner = strip.reach+LEVEL_CELLS*size/CELLS
 		var outer = inner+BLEND*units
@@ -283,13 +283,13 @@ func shape_at(p: Vector2, strips: Array) -> float:
 			continue
 		var weight = 1.0-smoothstep(inner, outer, distance)
 		var height = lerpf(strip.from_height, strip.to_height, t)
+		if distance < inner:
+			# Triangles that reach below this stretch end here, and its slope tells how high they may go
+			top = minf(top, lerpf(strip.from_height, strip.to_height, ahead))
 		# Roads that overlap share the ground, and beside them it belongs to the closest one
 		var beside = maxf(0.0, distance-strip.reach)*CELLS/size
 		var share = weight*weight/(0.02+pow(minf(distance/strip.reach, 1.0), 4))*pow(2.0, -SHARPNESS*beside)
 		if strip.is_bridge:
-			if share > deck_share:
-				deck_share = share
-				deck = height
 			if weight > cap_weight or (weight == cap_weight and height < cap):
 				cap_weight = weight
 				cap = height
@@ -310,9 +310,8 @@ func shape_at(p: Vector2, strips: Array) -> float:
 	cap -= BELOW_BRIDGE*units
 	if result > cap:
 		result = lerpf(result, cap, cap_weight*(1.0-best))
-	# The ground at the end of a bridge goes down with its deck
-	deck -= DECK_GAP*units
-	return lerpf(result, deck, deck_share/(deck_share+total)) if result > deck and deck_share > 0 else result
+	# No triangle that reaches below a road may cover it
+	return minf(result, top-BELOW_ROAD*units)
 
 # Returns the height of a grid at a place in its tile. Every cell consists of two triangles, and the ground has the same ones
 static func sample(heights: PackedFloat32Array, p: Vector2, tile_size: float) -> float:

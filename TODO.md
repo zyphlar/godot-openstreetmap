@@ -4,8 +4,8 @@
 Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The README explains them, and `terrain.gd` explains how heights work. The map server needs `MAP_HILLS=1`. San Francisco and the West Hills in Portland are good places to test.
 
 - Load even faster. A place with finished tiles takes 1.7 to 3.5 seconds on a fast computer, and flat ground 0.5 to 1.1 seconds. Most of it goes into cutting roads and curbs along the bends of the ground.
-- Some driveways and alleys on steep slopes still tilt sideways by up to 25 percent, and so do short connections between two streets at different heights.
-- The ground covers a few spots at the edges of roads where several of them run beside each other at different heights, such as at the west end of the Ross Island Bridge in Portland.
+- Short residential streets on steep hills climb by up to 20 percent, and nothing limits that.
+- Ramps that leave a road at another height still overlap it with a step of up to 0.7 meters at a few places, such as along Barbur Boulevard in Portland.
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 - Distant hills are a single color without woods, roads or buildings.

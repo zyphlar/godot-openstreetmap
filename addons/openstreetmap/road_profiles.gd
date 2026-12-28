@@ -10,24 +10,26 @@ const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd"
 # Heights are sampled this often along a road, in meters
 const STEP = 10.0
 # Hills shorter than this get leveled, in meters. Larger numbers make a road smoother and its banks higher
-const LENGTHS = { "motorway": 130.0, "trunk": 110.0, "primary": 80.0, "secondary": 65.0, "tertiary": 50.0, "service": 20.0 }
-const OTHER_LENGTH = 35.0
+const LENGTHS = { "motorway": 150.0, "trunk": 130.0, "primary": 90.0, "secondary": 75.0, "tertiary": 60.0, "service": 30.0 }
+const OTHER_LENGTH = 45.0
 const TRACK_LENGTH = 150.0
 # The second round only takes the edge off the ends of bridges and tunnels
 const SECOND_ROUND = 0.5
-# How much the ground counts at the end of a bridge, where the pictures often show the valley already, and on the bridge itself
+# How much the ground counts at the end of a bridge, where the pictures often show the valley already, and on the bridge itself. Ends count too when the road after them is on an unknown tile
 const END_WEIGHT = 0.15
 const SPAN_WEIGHT = 0.0002
 # Samples that lie this close to a straight line are left out, in meters
 const TOLERANCE = 0.03
 const TRACK_WIDTH = 3.4
-# Roads that hang over the ground by more than this at an edge stand on walls, in meters
-const MAX_GAP = 0.6
-const MIN_GAP = 0.1
-const GAP_STEP = 5.0
-const MAX_COVER = 0.3
-# Neighboring tiles have to find the same walls this far beyond their border
-const GAP_MARGIN = 60.0
+# Paths this close to the edge of a road follow it, unless they lie higher or lower than the second number. Both are in meters
+const PATH_REACH = 5.0
+const MAX_PATH_STEP = 4.0
+# Roads get a new height this often, in meters
+const STATION = 7.0
+# Roads that go down farther than this open the ground, in meters
+const MAX_SINK = 0.3
+# Neighboring tiles have to know the heights this far beyond their border
+const MARGIN = 60.0
 
 static func is_track(tags: Dictionary) -> bool:
 	return tags.get("railway", "") in Elevation.RAILWAYS and !tags.has("highway")
@@ -107,13 +109,53 @@ static func _solve(ways: Dictionary, nodes: Dictionary, scale: float, natural_at
 	var heights = PackedFloat32Array()
 	for index in range(count):
 		heights.append(natural_at.call(graph.points[index])/scale)
-	heights = _smooth(graph, heights, lengths, 1.0, func(index): return SPAN_WEIGHT if is_free[index] else END_WEIGHT if is_up[index] else 1.0)
+	heights = _smooth(graph, heights, lengths, 1.0, func(index): return SPAN_WEIGHT if is_free[index] and graph.to[index].size() > 1 else END_WEIGHT if is_up[index] else 1.0)
+	_join_paths(graph, heights, ways, scale)
 	heights = _smooth(graph, heights, lengths, SECOND_ROUND, func(_index): return 1.0)
 	var result = { }
 	for id in graph.samples:
 		var samples = graph.samples[id]
 		result[id] = { distances = samples.distances, heights = PackedFloat32Array(Array(samples.indexes).map(func(index): return heights[index])) }
 	return result
+
+# Paths beside a road lie as high as the road, unless a wall or bank separates them
+static func _join_paths(graph, heights: PackedFloat32Array, ways: Dictionary, scale: float):
+	var cell = 40.0*scale
+	var roads = { }
+	var on_road = { }
+	for id in graph.samples:
+		var tags = ways[id].tags
+		if is_track(tags) or Elevation._is_path(ways[id]) or !is_on_ground(tags):
+			continue
+		var bounds = RoadNetwork.lane_bounds(Lanes.parse(tags, false), tags, scale, false)
+		var half = max(-bounds[0], bounds[-1])
+		var indexes = graph.samples[id].indexes
+		for i in range(indexes.size()):
+			on_road[indexes[i]] = true
+			if i > 0:
+				var box = Rect2(graph.points[indexes[i-1]], Vector2.ZERO).expand(graph.points[indexes[i]]).grow(half+PATH_REACH*scale)
+				for x in range(floori(box.position.x/cell), floori(box.end.x/cell)+1):
+					for y in range(floori(box.position.y/cell), floori(box.end.y/cell)+1):
+						roads.get_or_add(Vector2i(x, y), [ ]).append([ indexes[i-1], indexes[i], half ])
+	for id in graph.samples:
+		if is_track(ways[id].tags) or !Elevation._is_path(ways[id]) or !is_on_ground(ways[id].tags):
+			continue
+		for index in graph.samples[id].indexes:
+			if on_road.has(index):
+				continue
+			var p = graph.points[index]
+			var best = 0.0
+			var height = 0.0
+			for road in roads.get(Vector2i((p/cell).floor()), [ ]):
+				var from = graph.points[road[0]]
+				var along = graph.points[road[1]]-from
+				var t = clampf((p-from).dot(along)/maxf(along.length_squared(), 0.0001), 0.0, 1.0)
+				var share = 1.0-smoothstep(road[2]+1.5*scale, road[2]+PATH_REACH*scale, p.distance_to(from+t*along))
+				if share > best:
+					best = share
+					height = lerpf(heights[road[0]], heights[road[1]], t)
+			if best > 0.0 and absf(height-heights[index]) < MAX_PATH_STEP:
+				heights[index] = lerpf(heights[index], height, best)
 
 # Every height ends up between its own target and its neighbors, and long lengths count the neighbors more
 static func _smooth(graph, targets: PackedFloat32Array, lengths: PackedFloat32Array, factor: float, weight_of: Callable) -> PackedFloat32Array:
@@ -161,74 +203,47 @@ static func strips(ways: Dictionary, nodes: Dictionary, cells: Dictionary, profi
 				result.append({ from = line[i].point, to = line[i+1].point, from_height = scale*line[i].height, to_height = scale*line[i+1].height, reach = reach, is_bridge = !is_on_ground(tags), cells = cells.get(id, 1) })
 	return result
 
-# Finds the roads that can't lie on the ground because a lower one beside them needs it, and adds them to the elevations as level roads on walls
+# Turns every road into a surface of its own just above the ground, which stays smooth where the ground has bends
 static func add_supports(elevations: Dictionary, ways: Dictionary, nodes: Dictionary, profiles: Dictionary, size: float, scale: float, terrain):
-	var area = Rect2(Vector2.ZERO, size*Vector2.ONE).grow(GAP_MARGIN*scale)
-	var roads = { }
-	var by_ref = { }
-	var queue = [ ]
+	var area = Rect2(Vector2.ZERO, size*Vector2.ONE).grow(MARGIN*scale)
 	for id in profiles:
 		var way = ways[id]
-		if !is_on_ground(way.tags) or is_track(way.tags):
+		if is_track(way.tags) or !Elevation._box(way, nodes).intersects(area, true):
 			continue
-		var bounds = RoadNetwork.lane_bounds(Lanes.parse(way.tags, false), way.tags, scale, false)
-		if !Elevation._box(way, nodes).grow(max(-bounds[0], bounds[-1])).intersects(area, true):
-			continue
-		var road = { samples = [ ], refs = { } }
-		roads[id] = road
-		var distance = 0.0
-		for i in range(way.refs.size()):
-			var from = nodes[way.refs[i]]
-			var is_last = i == way.refs.size()-1
-			var to = nodes[way.refs[i-1 if is_last else i+1]]
-			var length = from.distance_to(to)
-			var side = Vector2(from.y-to.y, to.x-from.x)/max(length, 0.001)*(-1 if is_last else 1)
-			road.refs[way.refs[i]] = road.samples.size()
-			by_ref.get_or_add(way.refs[i], [ ]).append(id)
-			var count = 1 if is_last else max(1, ceili(length/(GAP_STEP*scale)))
-			for j in range(count):
-				var sample = { distance = distance+(0.0 if is_last else length*j/count), ref = way.refs[i] if j == 0 else null, is_hanging = false }
-				var p = from.lerp(to, 0.0 if is_last else float(j)/count)
-				sample.rise = Elevation.height_at(elevations[id], sample.distance) if elevations.has(id) else 0.0
-				sample.top = Elevation.height_at(profiles[id], sample.distance)
-				sample.middle = terrain.drawn_at(p)/scale
-				var edges = [ sample.middle, terrain.drawn_at(p+bounds[0]*side)/scale, terrain.drawn_at(p+bounds[-1]*side)/scale ]
-				sample.gap = sample.top+sample.rise-edges.min() if sample.rise > -0.01 else 0.0
-				sample.cover = edges.max()-sample.top-sample.rise
-				if sample.gap > MAX_GAP:
-					queue.append([ id, road.samples.size() ])
-				road.samples.append(sample)
-			distance += length
-	# Walls end one step after the road is back on the ground, also on the next roads
-	while !queue.is_empty():
-		var place = queue.pop_back()
-		var road = roads[place[0]]
-		if place[1] < 0 or place[1] >= road.samples.size():
-			continue
-		var sample = road.samples[place[1]]
-		if sample.is_hanging:
-			continue
-		sample.is_hanging = true
-		if sample.gap > MIN_GAP:
-			queue.append([ place[0], place[1]-1 ])
-			queue.append([ place[0], place[1]+1 ])
-		if sample.ref != null:
-			for id in by_ref[sample.ref]:
-				queue.append([ id, roads[id].refs[sample.ref] ])
-	for id in roads:
-		var samples = roads[id].samples
-		if !samples.any(func(sample): return sample.is_hanging):
+		var known = elevations.get(id)
+		var profile = profiles[id]
+		if known != null and (known.is_bridge or Array(known.heights).min() < -MAX_SINK):
 			continue
 		var result = { distances = PackedFloat32Array(), heights = PackedFloat32Array(), grounds = PackedFloat32Array(), supports = PackedFloat32Array(), is_bridge = false }
-		for sample in samples:
-			# Higher ground beside a wall has to stay below the road
-			var top = sample.top+sample.rise+(clamp(sample.cover+0.05, 0.05, MAX_COVER) if sample.is_hanging else 0.0)
-			var height = top-sample.middle if sample.is_hanging else sample.rise
-			result.distances.append(sample.distance)
-			result.heights.append(height)
-			result.grounds.append(top-height)
-			result.supports.append(1.0 if sample.is_hanging else 0.0)
+		var distance = 0.0
+		for i in range(way.refs.size()):
+			var is_last = i == way.refs.size()-1
+			var from = nodes[way.refs[i]]
+			var to = from if is_last else nodes[way.refs[i+1]]
+			var length = from.distance_to(to)
+			var count = 1 if is_last else max(1, ceili(length/(STATION*scale)))
+			for j in range(count):
+				var at = distance+length*j/count
+				var ground = terrain.drawn_at(from.lerp(to, float(j)/count))/scale
+				result.distances.append(at)
+				result.heights.append(smooth_height_at(profile, at)+(Elevation.height_at(known, at) if known != null else 0.0)-ground)
+				result.grounds.append(ground)
+				result.supports.append(1.0)
+			distance += length
 		elevations[id] = result
+
+# Returns the height between two samples on a curve without bends
+static func smooth_height_at(profile: Dictionary, distance: float) -> float:
+	var d = profile.distances
+	var h = profile.heights
+	var i = clampi(d.bsearch(distance)-1, 0, d.size()-2)
+	var length = d[i+1]-d[i]
+	if length < 0.001:
+		return h[i]
+	var from = (h[i+1]-h[i-1])/max(d[i+1]-d[i-1], 0.001) if i > 0 else (h[i+1]-h[i])/length
+	var to = (h[i+2]-h[i])/max(d[i+2]-d[i], 0.001) if i < d.size()-2 else (h[i+1]-h[i])/length
+	var t = clampf((distance-d[i])/length, 0.0, 1.0)
+	return h[i]*(1+2*t)*(1-t)*(1-t)+h[i+1]*t*t*(3-2*t)+length*(from*t*(1-t)*(1-t)-to*t*t*(1-t))
 
 # Joins the bends of a way and the samples of its height into one line without needless points
 static func _simplify(way, nodes, profile) -> Array:

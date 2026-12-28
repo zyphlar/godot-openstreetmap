@@ -25,6 +25,9 @@ const OPEN_HEIGHT = 0.5
 const CEILING_COLOR = Color(0.46, 0.45, 0.43, 0.0)
 # Keeps the top of the deck below the road surface
 const SINK = 0.02
+# Walls and sides reach this far into the ground
+const FOOT = 0.3
+const EARTH_COLOR = Color(0.3, 0.27, 0.22, 0.0)
 
 func update_data(data):
 	show_built(build(data))
@@ -94,7 +97,7 @@ static func all_decks(network) -> Array:
 						for edge in [ ring, ring+1 ]:
 							points.append(junction.center.lerp(corner[0].points[corner[1]], float(edge)/rings))
 							heights.append(corner[0].heights[edge][corner[1]])
-					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_grounded = junction.is_grounded, is_bridge = junction.is_bridge, ends = [ false, false ], mouth = is_mouth and ring == rings-1 and junction.is_grounded, is_covered = junction.is_covered })
+					decks.append({ points = points, heights = heights, walls = [ false, ring == rings-1 and !is_mouth and side.walls[j] ], is_grounded = junction.is_grounded, is_bridge = junction.is_bridge, is_flush = junction.get("is_flush", false), ends = [ false, false ], mouth = is_mouth and ring == rings-1 and junction.is_grounded, is_covered = junction.is_covered })
 	return decks
 
 # Decks are sorted into squares of this many tile units
@@ -141,6 +144,12 @@ static func wall_bottom(height: float, deck, scale: float) -> float:
 
 static func add_deck(surface, deck, scale: float):
 	var top = corners(deck, -SINK*scale)
+	if deck.get("is_flush", false):
+		for side in range(2):
+			if deck.walls[side]:
+				var out = Vector3(top[side+2].z-top[side].z, 0, top[side].x-top[side+2].x).normalized()
+				add_quad(surface, top[side], top[side+2], _at(top[side+2], -FOOT*scale), _at(top[side], -FOOT*scale), EARTH_COLOR, out if side == 0 else -out)
+		return
 	add_quad(surface, top[0], top[1], top[3], top[2], DECK_COLOR, Vector3.UP)
 	if Cuttings.is_cut(deck.heights):
 		if deck.get("is_covered", false):
@@ -167,6 +176,9 @@ static func add_deck(surface, deck, scale: float):
 		var foot = wall_bottom(low, deck, scale)
 		var from_foot = Vector3(from.x, wall_bottom(deck.heights[side], deck, scale) if foot > 0 else 0.0, from.z)
 		var to_foot = Vector3(to.x, wall_bottom(deck.heights[side+2], deck, scale) if foot > 0 else 0.0, to.z)
+		if deck.is_grounded:
+			from_foot.y -= FOOT*scale
+			to_foot.y -= FOOT*scale
 		add_quad(surface, from, to, to_foot, from_foot, DECK_COLOR, outside)
 		if low > OPEN_HEIGHT*scale:
 			var up = Vector3(0, (RAILING_HEIGHT+SINK)*scale, 0)

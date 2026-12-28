@@ -938,6 +938,55 @@ static func _fill_dips(graph, heights: PackedFloat32Array):
 		filled = next
 	for index in high:
 		heights[index] = max(heights[index], filled[index])
+	_hold_bridges_up(graph, heights)
+
+# Long bridges stay at the height of their lower crest between two crests and don't come down to the river
+static func _hold_bridges_up(graph, heights: PackedFloat32Array):
+	for chain in _bridge_chains(graph):
+		# Counts from the sea, or from the ground on flat maps
+		var decks = chain.map(func(index): return heights[index]+graph.spans[index]+graph.grounds[index])
+		var from_start = PackedFloat32Array()
+		var top = -INF
+		for deck in decks:
+			top = max(top, deck)
+			from_start.append(top)
+		top = -INF
+		for i in range(chain.size()-1, -1, -1):
+			top = max(top, decks[i])
+			heights[chain[i]] += min(top, from_start[i])-decks[i]
+
+# Lists the nodes of every bridge in order, and the straightest way goes on where ramps join
+static func _bridge_chains(graph) -> Array:
+	if graph.has("chains"):
+		return graph.chains
+	graph.chains = [ ]
+	var open = { }
+	for index in range(graph.points.size()):
+		if graph.on_bridge[index]:
+			open[index] = true
+	for first in range(graph.points.size()):
+		if !open.erase(first):
+			continue
+		var chain = [ first ]
+		for turn in range(2):
+			while true:
+				var last = chain[-1]
+				var heading = (graph.points[last]-graph.points[chain[-2]]).normalized() if chain.size() > 1 else Vector2.ZERO
+				var next = -1
+				var straightest = 0.7 if chain.size() > 1 else -1.0
+				for other in graph.to[last]:
+					var share = heading.dot((graph.points[other]-graph.points[last]).normalized())
+					if open.has(other) and share > straightest:
+						straightest = share
+						next = other
+				if next == -1:
+					break
+				open.erase(next)
+				chain.append(next)
+			chain.reverse()
+		if chain.size() > 2:
+			graph.chains.append(chain)
+	return graph.chains
 
 # Rounds off everything that's shorter than the length, and fixed heights stay
 static func _smooth(graph, heights: PackedFloat32Array, fixed: Dictionary, length: float) -> PackedFloat32Array:

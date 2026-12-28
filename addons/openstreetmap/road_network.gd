@@ -1331,6 +1331,12 @@ static func _corner_curve(center, a, b, right_extra, left_extra, scale) -> Packe
 	curve.append(last)
 	return curve
 
+# Railings stand where the ground this far beside a road is lower by the second number, both in meters
+const DROP_REACH = 3.0
+const DROP = 0.9
+# Roads up to this height above the ground stand on earth, in meters
+const FLUSH_HEIGHT = 0.6
+
 # Adds the structure that carries raised roads as quads with a wall flag for both sides, and the piers below them
 static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, terrain = null):
 	var grid = _segment_grid(raised, CELL*scale)
@@ -1370,16 +1376,22 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 			var heights = [ height_at(piece, s[0]), height_at(piece, s[1]) ]
 			var quad = _deck_corners(piece, i, s, edge)
 			var quad_heights = _deck_heights(piece, i, s, edge)
+			# Roads right on the ground need no concrete below them, only sides
+			var is_flush = !piece.is_bridge and piece.supports[i] == 1 and piece.supports[i+1] == 1 and Array(quad_heights).max() < FLUSH_HEIGHT*scale
+			if is_flush:
+				quad = _deck_corners(piece, i, s, 0.0)
+				quad_heights = _deck_heights(piece, i, s, 0.0)
 			var walls = [ ]
 			var insets = [ 0.0, 0.0, 0.0, 0.0 ]
 			for side in range(2):
 				var ends = [ quad[side], 0.5*(quad[side]+quad[side+2]), quad[side+2] ]
 				var overlaps = ends.map(func(point): return _deck_overlap(point, 0.5*(heights[0]+heights[1]), [ piece ], grid, near, links, scale))
-				walls.append(overlaps.max() < INF)
+				var outside = (quad[side]-quad[1-side]).normalized()
+				walls.append(overlaps.max() < INF and (piece.is_bridge or [ 0, 2 ].any(func(end): return _has_drop(terrain, quad[side+end], quad_heights[side+end], outside, scale))))
 				insets[side] = 0.5*overlaps[0]
 				insets[side+2] = 0.5*overlaps[2]
 			var is_open = _is_above_road(PackedVector2Array([ quad[0], quad[1], quad[3], quad[2] ]), min(heights[0], heights[1]), below, scale) or (piece.is_bridge and min(heights[0], heights[1]) > (DECK_THICKNESS+CREEK_SPACE)*scale and _is_above_creek([ quad[0], quad[1], quad[3], quad[2] ], creeks))
-			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_bridge = !is_low(piece, i), is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
+			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_bridge = !is_low(piece, i), is_flush = is_flush, is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
 			# Decks are hollow, so their ends get closed wherever the same kind doesn't continue
 			var continues = last != null and last_index == i-1 and last.is_grounded == deck.is_grounded
 			deck.ends = [ !continues, true ]
@@ -1405,6 +1417,7 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 	for junction in network.junctions:
 		if junction.is_raised:
 			junction.is_grounded = !_is_above_road(junction.outline, junction.center_height, below, scale) and (!junction.is_bridge or junction.center_height < WALL_HEIGHT*scale)
+			junction.is_flush = !junction.is_bridge and junction.pieces.all(func(piece): return !piece.supports.is_empty() and piece.supports[0] == 1) and junction.sides.all(func(side): return Array(side.heights[-1]).max() < FLUSH_HEIGHT*scale)
 			var box = _box(junction.outline).grow(MAX_CUT*scale)
 			var near = range(crowns.size()).filter(func(i): return boxes[i].intersects(box)).map(func(i): return crowns[i])
 			for side in junction.sides:
@@ -1412,10 +1425,15 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 				for i in range(side.points.size()-1):
 					var middle = 0.5*(side.points[i]+side.points[i+1])
 					var height = 0.5*(side.heights[-1][i]+side.heights[-1][i+1])
-					side.walls.append([ side.points[i], middle, side.points[i+1] ].all(func(point): return _deck_overlap(point, height, junction.pieces, grid, near, links, scale, junction) < INF))
+					var has_drop = junction.is_bridge or _has_drop(terrain, middle, height, (middle-junction.center).normalized(), scale)
+					side.walls.append(has_drop and [ side.points[i], middle, side.points[i+1] ].all(func(point): return _deck_overlap(point, height, junction.pieces, grid, near, links, scale, junction) < INF))
 
 	for junction in network.junctions:
 		junction.erase("pieces")
+
+# Tells whether somebody could fall down beside the edge of a road, because the side toward a hill needs no railing
+static func _has_drop(terrain, edge: Vector2, height: float, outside: Vector2, scale: float) -> bool:
+	return terrain == null or terrain.drawn_at(edge)+height-terrain.drawn_at(edge+DROP_REACH*scale*outside) > DROP*scale
 
 # Decks stop where a junction takes over
 static func _deck_range(piece, scale: float) -> Array:

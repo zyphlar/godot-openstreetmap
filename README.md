@@ -140,8 +140,7 @@ The sea is what lies on the right side of `natural=coastline`. `sea_areas()` clo
 ## Hills
 Turn on `openstreetmap/terrain` in the project settings (with Advanced Settings on) to get hills. It's off by default because it's new, and the map server needs `MAP_HILLS=1` for it. `terrain.gd` reads the height of the ground from pictures with a pixel about every 7 meters.
 - `road_profiles.gd` levels the roads and railways like engineers do. It fills and cuts the hills until every road climbs gradually, and freeways get the longest and flattest slopes. Change `LENGTHS` there for smoother or steeper roads.
-- Roads that run close above another road stand on concrete walls.
-
+- Every road is a smooth surface of its own just above the ground, which gets carved out below it. Roads stand on earth, and on concrete walls where they are higher than `FLUSH_HEIGHT` in `road_network.gd`.
 - Bridges reach smoothly from one side of a valley to the other, and tunnels run through a hill.
 - Buildings stand level, and their walls reach down to the lowest ground around them.
 - `ground_at` and `height_at` of the map node return the height of the ground and of the top road at a place.

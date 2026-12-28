@@ -71,7 +71,9 @@ static func _add_surfaces(picture: Dictionary, network: Dictionary):
 	var bed = 0.5*Tracks.BED_WIDTH*network.scale
 	for piece in network.pieces+network.tracks:
 		for i in range(piece.visible.size()):
-			if max(abs(piece.heights[i]), abs(piece.heights[i+1])) > LOW:
+			# Nothing grows through roads that lie on banks and walls
+			var is_supported = !piece.is_bridge and min(piece.supports[i], piece.supports[i+1]) == 1
+			if !is_supported and max(abs(piece.heights[i]), abs(piece.heights[i+1])) > LOW:
 				continue
 			var edges = [ ]
 			for j in [ i, i+1 ]:
