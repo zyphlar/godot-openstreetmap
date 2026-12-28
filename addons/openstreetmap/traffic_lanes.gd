@@ -4,6 +4,7 @@ extends RefCounted
 
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
+const Railways = preload("res://addons/openstreetmap/railways.gd")
 
 # Every lane has the users that may follow it as a combination of these
 enum { CAR = 1, CYCLIST = 2, PEDESTRIAN = 4 }
@@ -17,14 +18,55 @@ const CELL = 6.0
 
 # Returns the lanes, those that begin at every OSM node, those that begin at the tile border, and the total length for each kind of user
 static func build(network: Dictionary) -> Dictionary:
-	var result = { lanes = [ ], starts = { }, borders = { }, lengths = { CAR: 0.0, CYCLIST: 0.0, PEDESTRIAN: 0.0 }, scale = network.scale, drive_on_left = network.drive_on_left }
+	var result = { lanes = [ ], starts = { }, borders = { }, lengths = { CAR: 0.0, CYCLIST: 0.0, PEDESTRIAN: 0.0 }, scale = network.scale, drive_on_left = network.drive_on_left, rails = [ ], rail_ends = { } }
 	for index in range(network.pieces.size()):
 		var piece = network.pieces[index]
 		if piece.level == Network.PATH:
 			_add_path(result, piece, index)
 		elif piece.level == Network.ROAD:
 			_add_road(result, piece, index)
+	for track in network.tracks:
+		if track.is_main:
+			_add_rail(result, track)
 	return result
+
+# Adds the parts of a track between two switches that belong to this tile, except where it runs along a street
+static func _add_rail(result, track):
+	for n in range(track.nodes.size()-1):
+		var from = track.nodes[n][0]
+		var to = track.nodes[n+1][0]
+		var run = PackedVector3Array()
+		var run_start = 0.0
+		for i in range(track.visible.size()):
+			var is_inside = track.s[i+1] > from+0.01 and track.s[i] < to-0.01
+			var is_part = is_inside and track.visible[i] == 1 and !Railways.is_in_street(track, i, result.scale)
+			if is_part:
+				if run.is_empty():
+					run_start = track.s[i]
+					run.append(_rail_point(track, i, result.scale))
+				run.append(_rail_point(track, i+1, result.scale))
+			if !run.is_empty() and (!is_part or i == track.visible.size()-1):
+				_finish_rail(result, track, run, run_start)
+				run = PackedVector3Array()
+
+static func _rail_point(track, i, scale) -> Vector3:
+	return Vector3(track.positions[i].x, track.heights[i]+Railways.RAIL_TOP*scale, track.positions[i].y)
+
+static func _finish_rail(result, track, run, run_start):
+	var lengths = lengths_of(run)
+	if lengths[-1] < 0.05:
+		return
+	var nodes = [ ]
+	for node in track.shared_nodes:
+		if node[0] > run_start-0.01 and node[0] < run_start+lengths[-1]+0.01:
+			nodes.append([ node[0]-run_start, node[1] ])
+	var rail = { points = run, lengths = lengths, nodes = nodes, speed = track.speed, kind = track.kind, id = hash([ run[0], run[-1], track.nodes[0][1], track.nodes[-1][1] ]) }
+	result.rails.append(rail)
+	for at_start in [ true, false ]:
+		var cell = cell_of(run[0 if at_start else -1])
+		if !result.rail_ends.has(cell):
+			result.rail_ends[cell] = [ ]
+		result.rail_ends[cell].append([ rail, at_start ])
 
 static func _add_road(result, piece, index):
 	var driving = range(piece.lanes.size()).filter(func(i): return piece.lanes[i].type in [ Lanes.DRIVING, Lanes.BUS ])
@@ -102,13 +144,14 @@ static func _finish_lane(result, piece, index, run, run_start, run_end, from_nod
 		points = run, lengths = lengths, users = users, road = hash([ index, piece.positions[0] ]), start = first if forward else last, end = last if forward else first, speed = piece.speed, width = column_width, halts = [ ],
 		turns = options.get("turns", [ ]), may_turn_left = options.get("may_turn_left", true), may_turn_right = options.get("may_turn_right", true), crossing = piece.crossing,
 	}
-	if users & CAR:
+	if users & CAR or !piece.halts.is_empty():
 		for halt in piece.halts:
-			if halt.forward == forward and halt.position > run_start and halt.position < run_end+0.5:
-				lane.halts.append({ at = halt.position-run_start if forward else run_end-halt.position, kind = halt.kind, phase = _phase_at(lane, halt.position-run_start if forward else run_end-halt.position) })
+			# Bikes and people only wait for trains here
+			if halt.forward == forward and (users & CAR or halt.kind == "railway") and halt.position > run_start and halt.position < run_end+0.5:
+				lane.halts.append({ at = halt.position-run_start if forward else run_end-halt.position, kind = halt.kind, tracks = halt.get("tracks", [ ]), length = halt.get("length", 0.0), phase = _phase_at(lane, halt.position-run_start if forward else run_end-halt.position) })
 		lane.halts.sort_custom(func(a, b): return a.at < b.at)
-	elif piece.crossing != "" and piece.crossing != "unmarked":
-		lane.halts.append({ at = 0.0, kind = "traffic_signals" if piece.crossing == "traffic_signals" else "crossing", phase = _phase_at(lane, 0.0) })
+	if !(users & CAR) and piece.crossing != "" and piece.crossing != "unmarked":
+		lane.halts.push_front({ at = 0.0, kind = "traffic_signals" if piece.crossing == "traffic_signals" else "crossing", phase = _phase_at(lane, 0.0) })
 	result.lanes.append(lane)
 	for user in [ CAR, CYCLIST, PEDESTRIAN ]:
 		if users & user:

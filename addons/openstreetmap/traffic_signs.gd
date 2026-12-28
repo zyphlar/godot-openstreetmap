@@ -426,7 +426,7 @@ func add_exit_only(dark_text: Letters, panel):
 		add_guide_text(dark_text, Text.get_text("EXIT" if side < 0 else "ONLY"), center+Vector3(side*0.27*panel.size.x, 0, 0))
 	add_arrow(center+Vector3(0, 0, 0.09), panel.arrows[0], SIGN_BLACK)
 
-# The arms point up, because no train is near
+# The arms point up here, and trains.gd draws moving ones when there's traffic
 func add_railway_sign(railway_sign, is_american: bool):
 	add_box(Vector3(0, 0.5*CROSS_HEIGHT+0.2, 0), Vector3(0.12, CROSS_HEIGHT+0.4, 0.12), POLE)
 	if !railway_sign.is_far:
@@ -443,7 +443,7 @@ func add_railway_sign(railway_sign, is_american: bool):
 			add_disc(Vector3(x, LAMP_HEIGHT, 0.08), 0.15, 10, Color(0.25, 0.03, 0.03))
 	if railway_sign.reach > 0:
 		add_box(Vector3(0, ARM_HEIGHT, -0.12), Vector3(0.34, 0.5, 0.3), POLE)
-		for i in range(ceili(railway_sign.reach)):
+		for i in range(ceili(railway_sign.reach) if !osm.traffic else 0):
 			add_box(Vector3(0.05*i*railway_sign.side, ARM_HEIGHT+i+0.5, -0.12), Vector3(0.12, 1.0, 0.05), SIGN_RED if i%2 == 0 else SIGN_WHITE)
 
 # Stands in the corner between a highway and its exit

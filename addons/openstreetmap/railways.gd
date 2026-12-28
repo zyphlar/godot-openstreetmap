@@ -18,9 +18,13 @@ const SAMPLE = 2.0
 # Cars stop this far from the middle of a track
 const STOP_DISTANCE = 4.6
 const MAX_STOP_DISTANCE = 14.0
+# Signs stay out of the way of trains at this part of the stop distance
+const CLEARANCE = 0.55
 # Tracks that are closer than this along a road share a crossing
 const GROUP = 30.0
 const SIGN_DISTANCE = 0.9
+# Wheels touch the rails at this height
+const RAIL_TOP = 0.16
 # Tracks that stay on roads for longer than this run along them
 const STREET_LENGTH = 40.0
 # Roads at a smaller angle than this (as a sine) only touch a track
@@ -57,12 +61,18 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 		Network._add_stations(piece, rect, scale)
 		if piece.visible.has(1) or piece.is_raised:
 			pieces.append(piece)
+	var road_refs = { }
+	for piece in road_pieces if !pieces.is_empty() else [ ]:
+		for ref in piece.refs:
+			road_refs[ref] = true
 	for piece in pieces:
 		piece.area = Network._area_of(piece)
 		# Trains change to another track at these nodes
 		for i in range(piece.refs.size()):
 			if i == 0 or i == piece.refs.size()-1 or uses[piece.refs[i]] > 1:
 				piece.nodes.append([ piece.distances[i], piece.refs[i] ])
+		# Trains close the crossings at these nodes
+		piece.shared_nodes = range(piece.refs.size()).filter(func(i): return road_refs.has(piece.refs[i])).map(func(i): return [ piece.distances[i], piece.refs[i] ])
 		piece.embedded = PackedByteArray()
 		for i in range(piece.s.size()-1):
 			piece.embedded.append(1 if _is_on_road(0.5*(piece.positions[i]+piece.positions[i+1]), 0.5*(piece.heights[i]+piece.heights[i+1]), grid, scale) else 0)
@@ -72,7 +82,7 @@ static func _speed_of(tags) -> float:
 	var limit = tags.get("maxspeed", "")
 	var factor = 0.447 if limit.ends_with("mph") else 1.0/3.6
 	limit = limit.trim_suffix("mph").strip_edges()
-	return clamp(float(limit)*factor, 6.0, 20.0) if limit.is_valid_float() else 13.0
+	return clamp(float(limit)*factor, 9.0, 20.0) if limit.is_valid_float() else 13.0
 
 # Returns the distances where a track runs onto a road and off again
 static func _road_borders(piece, grid, scale) -> Array:
@@ -138,6 +148,13 @@ static func _street_length(rail, s: float) -> float:
 	var middle = clampi(rail.s.bsearch(s)-1, 0, rail.embedded.size()-1)
 	if rail.embedded[middle] == 0 and middle+1 < rail.embedded.size():
 		middle += 1
+	return _run_length(rail, middle)
+
+# Tells whether a segment of a track belongs to a long stretch on a road
+static func is_in_street(rail, i: int, scale: float) -> bool:
+	return _run_length(rail, i) > STREET_LENGTH*scale
+
+static func _run_length(rail, middle: int) -> float:
 	if rail.embedded[middle] == 0:
 		return 0.0
 	var first = middle
@@ -177,7 +194,8 @@ static func _add_crossing(network, piece, group: Array, scale, drive_on_left):
 		var one_way = !Network._has_lane(piece, !forward)
 		var roadway = [ piece.base_bounds[piece.roadway.x], piece.base_bounds[piece.roadway.y] ]
 		# Signs stand between the stop line and the tracks, on the side that traffic drives on
-		var s = clamp(stop+(1.6 if forward else -1.6)*scale, 0.1, piece.length-0.1)
+		var s = min(stop+1.6*scale, group[0].s-group[0].distance*CLEARANCE) if forward else max(stop-1.6*scale, group[-1].s+group[-1].distance*CLEARANCE)
+		s = clamp(s, 0.1, piece.length-0.1)
 		var direction = Network._direction_at(piece, s, forward)
 		for is_near in [ true, false ] if barrier == "double_half" or one_way and barrier in [ "half", "yes" ] and roadway[1]-roadway[0] > MAX_ARM*scale else [ true ]:
 			var is_left = (forward == drive_on_left) == is_near

@@ -1,10 +1,5 @@
 # TODO
 
-## Trains
-Tracks and crossings are drawn, but no train ever comes. Let one pass every now and then.
-
-- Trains belong behind the traffic setting. Barriers have to close early enough, and cars from `traffic.gd` have to stop.
-
 ## Proof of concept for elevation
 The ground is flat everywhere. Try real elevation in one small area with hills, such as the West Hills in Portland, before changing everything.
 

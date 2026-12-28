@@ -4,6 +4,7 @@ extends Node3D
 
 const Lanes = preload("res://addons/openstreetmap/traffic_lanes.gd")
 const Models = preload("res://addons/openstreetmap/traffic_models.gd")
+const Trains = preload("res://addons/openstreetmap/trains.gd")
 
 # The most that move at the same time, and quiet areas get fewer
 @export var cars : int = 16
@@ -15,6 +16,8 @@ const Models = preload("res://addons/openstreetmap/traffic_models.gd")
 @export var car_spacing : float = 130.0
 @export var cyclist_spacing : float = 400.0
 @export var pedestrian_spacing : float = 90.0
+# Lets a train pass every few minutes where there are railways
+@export var has_trains : bool = true
 @export var material : Material
 # Traffic lights and cars share a clock through this material
 @export var signs_material : ShaderMaterial
@@ -34,6 +37,10 @@ const CYCLING_SPEED = 4.8
 const STOP_SECONDS = 1.2
 # Free space between two cars that wait, in scene units
 const GAP = 1.8
+# Trains need this much room beside the middle of the track, in scene units
+const TRACK_DISTANCE = 4.5
+# Lanes can be this far from the middle of a crossing
+const ROAD_WIDTH = 14.0
 # Bodies exist for cars that are closer than this to an obstacle
 const SOLID_DISTANCE = 45.0
 # Nobody appears closer than this, except right after a map loads
@@ -83,6 +90,7 @@ var junctions = { }
 # Seconds for the traffic lights
 var clock = 0.0
 var meshes = { }
+var trains = null
 var frame = 0
 var age = 0.0
 var random = RandomNumberGenerator.new()
@@ -106,6 +114,11 @@ func _ready():
 		instance.multimesh = multimesh
 		add_child(instance)
 		meshes[kind[0]] = multimesh
+	if has_trains:
+		trains = Trains.new()
+		trains.name = "Trains"
+		trains.material = material
+		add_child(trains)
 
 func _exit_tree():
 	signs_material.set_shader_parameter("clock", -1.0)
@@ -118,6 +131,8 @@ func clear():
 	users.clear()
 	junctions.clear()
 	age = 0.0
+	if trains != null:
+		trains.clear()
 
 func _process(delta):
 	# Slow frames must not let anyone jump
@@ -410,34 +425,89 @@ func find_limit(user, obstacles: Array, delta: float) -> float:
 			var free_distance = claim_junction(user, rest-nose, halt_distance)
 			limit = min(limit, speed_before(free_distance))
 	limit = min(limit, find_gap(user, obstacles))
+	if trains != null and user.kind != Lanes.PEDESTRIAN:
+		limit = min(limit, speed_before(find_closed_track(user)))
 	return limit if limit > 0.15 else 0.0
 
-# Returns how far away the next closed light or stop line is
+# Returns how far away the next closed light, stop line or railway crossing is
 func find_halt(user, nose: float, delta: float) -> float:
-	while user.next_halt < user.lane.halts.size():
-		var halt = user.lane.halts[user.next_halt]
-		var distance = halt.at-user.at-nose
-		var is_open = true
-		if halt.kind == "traffic_signals":
-			var light = light_at(halt.phase)
-			is_open = light == 2 or (light == 1 and user.kind != Lanes.PEDESTRIAN and user.speed*user.speed > 2.0*HARD_BRAKING*0.6*distance)
-			if !is_open:
-				# Waiting at a red light is fine
-				user.stuck = 0.0
-		elif halt.kind == "stop":
-			if user.speed < 0.3 and distance < 2.0:
-				user.waited += delta
-			is_open = user.waited > STOP_SECONDS
-		elif halt.kind == "crossing":
-			user.waited += delta
-			is_open = user.waited > 10.0 or !is_car_coming(user)
-		if !is_open:
-			return max(0.0, distance-0.2)
-		if distance > 1.0:
-			return INF
+	var halts = user.lane.halts
+	while user.next_halt < halts.size() and halts[user.next_halt].at-user.at-nose <= 1.0 and is_halt_open(user, halts[user.next_halt], halts[user.next_halt].at-user.at-nose, delta):
 		user.next_halt += 1
 		user.waited = 0.0
+	for i in range(user.next_halt, halts.size()):
+		var distance = halts[i].at-user.at-nose
+		if !is_halt_open(user, halts[i], distance, delta if i == user.next_halt and distance <= 2.0 else 0.0):
+			return max(0.0, distance-0.2)
+	return find_halt_behind_turn(user, nose)
+
+func is_halt_open(user, halt, distance: float, delta: float) -> bool:
+	if halt.kind == "traffic_signals":
+		var light = light_at(halt.phase)
+		var is_open = light == 2 or (light == 1 and user.kind != Lanes.PEDESTRIAN and user.speed*user.speed > 2.0*HARD_BRAKING*0.6*distance)
+		if !is_open:
+			# Waiting at a red light is fine
+			user.stuck = 0.0
+		return is_open
+	if halt.kind == "stop":
+		if user.speed < 0.3 and distance < 2.0:
+			user.waited += delta
+		return user.waited > STOP_SECONDS
+	if halt.kind == "railway":
+		var is_closed = trains != null and distance > -1.0 and can_stop(user, distance) and (trains.is_closed(halt.tracks) or is_exit_blocked(user, halt, distance))
+		if is_closed:
+			user.stuck = 0.0
+		return !is_closed
+	if halt.kind == "crossing":
+		user.waited += delta
+		return user.waited > 10.0 or !is_car_coming(user)
+	return true
+
+static func can_stop(user, distance: float) -> bool:
+	return user.speed*user.speed <= 2.0*HARD_BRAKING*max(distance, 0.0)+2.5
+
+# Catches those who come through short lanes too fast for the stop line, as long as they can still stop
+func find_closed_track(user) -> float:
+	var middle = user.middle()
+	var nearest = INF
+	for place in trains.closed_places:
+		var way = place[0]-middle
+		var angle = user.direction.cross(place[1]).y
+		# Streets beside the track stay open
+		if abs(angle) < 0.35 or abs(way.y) > 3.0:
+			continue
+		var along = way.cross(place[1]).y/angle
+		if along <= 0.0 or along > 50.0 or (way-along*user.direction).length() > ROAD_WIDTH:
+			continue
+		var distance = along-0.5*user.length-TRACK_DISTANCE/abs(angle)
+		if distance > -1.8 and can_stop(user, distance):
+			nearest = min(nearest, max(0.0, distance))
+			user.stuck = 0.0
+	return nearest
+
+# Tracks right behind a junction stop those who want to turn towards them
+func find_halt_behind_turn(user, nose: float) -> float:
+	if trains == null or user.next == null or user.kind == Lanes.PEDESTRIAN:
+		return INF
+	for halt in user.next.lane.halts:
+		if halt.kind == "railway" and halt.at < user.length+2.0 and trains.is_closed(halt.tracks):
+			var line = user.lengths[-1]
+			if user.next_halt < user.lane.halts.size():
+				line = user.lane.halts[-1].at
+			var distance = line-user.at-nose
+			if distance > -1.0 and can_stop(user, distance):
+				user.stuck = 0.0
+				return max(0.0, distance-0.2)
 	return INF
+
+# Cars don't stop on tracks when there's no room behind them
+func is_exit_blocked(user, halt, distance: float) -> bool:
+	if user.kind != Lanes.CAR:
+		return false
+	var needed = halt.length+user.length+1.0
+	if user.lane.halts.any(func(next): return next.kind == "traffic_signals" and next.at > halt.at and next.at-halt.at < needed and light_at(next.phase) != 2):
+		return true
+	return users.any(func(other): return other != user and other.lane == user.lane and other.speed < 1.0 and other.at-other.length > user.at and other.at-other.length < user.at+distance+needed)
 
 # Only one car crosses a junction at a time, and others from the same lane may follow it
 func claim_junction(user, rest: float, halt_distance: float) -> float:

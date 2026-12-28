@@ -106,6 +106,8 @@ City streets go down to their tunnels on ramps between two walls, and everything
 
 `railways.gd` finds the crossings, and `traffic_signs.tscn` draws them. Every road that crosses a track gets a crossbuck, and `crossing:light` and `crossing:barrier` on the crossing add lamps and arms. Tracks that run along a street only get signs where OSM has them.
 
+With [traffic](#traffic) on, `trains.gd` lets a freight or passenger train pass every few minutes on main and branch lines, or a light rail train on tracks outside of streets. The lamps start to blink 15 seconds before it arrives, the arms come down, and cars, cyclists and pedestrians wait. Trains brake for the player. Change `pause_min` and `pause_max` in `trains.gd` for more or fewer of them, or turn off `has_trains` on `traffic.tscn`.
+
 ## Traffic
 Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings on) to get a few cars, cyclists and pedestrians. It's on in the demos and off for other projects, and a map without it does no extra work. Browsers on phones and tablets never get traffic, because it slows them down too much. Settings can differ by platform, and `openstreetmap/traffic.web` with a value of false turns traffic off in all browsers.
 
