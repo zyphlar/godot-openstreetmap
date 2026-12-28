@@ -6,7 +6,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Load even faster. A place with finished tiles takes 1.7 to 3.5 seconds on a fast computer, and flat ground 0.5 to 1.1 seconds. Most of it goes into cutting roads and curbs along the bends of the ground.
 - Roads tilt sideways by up to 40 percent beside tile borders that they come close to without crossing. The neighbor would have to know them. Hairpins such as those of Lombard Street in San Francisco tilt as much, because their lanes are closer together than the pixels.
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
-- Places below sea level end up at sea level, because the pictures also contain the floor of the sea.
+- Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 - Distant hills are a single color without woods, roads or buildings.
 
 ## Better flying
