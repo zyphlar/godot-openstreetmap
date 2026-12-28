@@ -15,7 +15,7 @@ Open the project in Godot 4.8 and run it, then choose a place in the menu. Tiles
 - **Driving**: arrow keys to drive, space to brake, and E to get out and in
 - **Walking**: arrow keys to walk, and space to jump, also onto cars and low roofs
 - **Flying**: helipads have a helicopter, and runways also have a biplane. Space and shift climb and descend in both, and the arrow keys steer and change the speed. The biplane needs a few seconds on the runway first
-- **Map**: M, a click or a tap opens the small map in the corner, which shows the parked aircraft too. Drag it to move and use the wheel or two fingers to zoom
+- **Map**: M, a click or a tap opens the small map in the corner, which shows the parked aircraft too. Drag it to move and use the wheel or two fingers to zoom. It has street names and keeps the places that you passed
 
 The top speed of the car is 75 mph, which `MAX_SPEED` in `vehicle.gd` sets.
 

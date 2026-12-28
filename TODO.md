@@ -15,5 +15,4 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Hills have the same limit, and airports on hills aren't tried yet.
 
 ## Better map
-- The large map only shows the loaded tiles, which end about 900 units away. Pictures of places that the player passed could stay on it.
-- Street names would help on the large map.
+- The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.

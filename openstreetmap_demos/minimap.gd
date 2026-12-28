@@ -3,6 +3,9 @@ extends Control
 # Shows the streets around the player in a corner, and a large map after a click, a tap or the M key
 # The picture of the map only gets drawn again when the player left its middle or new tiles arrived, and turning it takes no time
 
+const DrawGround = preload("res://addons/openstreetmap/draw_ground.gd")
+const TrafficSigns = preload("res://addons/openstreetmap/traffic_signs.gd")
+
 # Pixels across the small map, and how many units of the scene it shows
 const SMALL_SIZE = 170.0
 const PHONE_SIZE = 120.0
@@ -22,6 +25,16 @@ const MARGIN = 24.0
 const CIRCLE = 48
 # A press that moves farther than this drags the large map
 const CLICK_DISTANCE = 8.0
+# The large map keeps this many tiles that the player left behind
+const KEPT_TILES = 60
+const KEPT_ON_PHONES = 25
+# Seconds between two new tiles, which take a moment each
+const TILE_INTERVAL = 0.05
+const NAME_SIZE = 13
+const NAME_COLOR = Color(0.2, 0.2, 0.22)
+# Names may be longer than their piece of street by this factor, and equal ones keep this distance in pixels
+const NAME_OVERHANG = 1.5
+const NAME_DISTANCE = 260.0
 const LAND = Color(0.83, 0.81, 0.76)
 const FRAME = Color(0.08, 0.12, 0.15, 0.75)
 const PLAYER = Color(0.12, 0.36, 0.86)
@@ -38,12 +51,36 @@ void fragment() {
 """
 
 class TilePicture extends Node2D:
+	# The data of the tile while it's loaded
 	var data = null
+	var ground : Dictionary
+	# Streets of the ground picture stop where a bridge starts
+	var bridges = { points = PackedVector2Array(), colors = PackedColorArray(), indices = PackedInt32Array() }
+	# Longest straight part of every named street
+	var streets = [ ]
+
+	func read(new_data: Dictionary):
+		data = new_data
+		ground = data.ground
+		var network = data.road_network
+		for piece in network.pieces:
+			var longest = 0.0
+			var street = null
+			for i in range(piece.positions.size()-1):
+				var from = piece.positions[i]
+				var to = piece.positions[i+1]
+				if i < piece.visible.size() and max(piece.heights[i], piece.heights[i+1]) > DrawGround.LOW:
+					DrawGround.add_fan(bridges, PackedVector2Array([ from+piece.bounds[i][0]*piece.offsets[i], from+piece.bounds[i][-1]*piece.offsets[i], to+piece.bounds[i+1][-1]*piece.offsets[i+1], to+piece.bounds[i+1][0]*piece.offsets[i+1] ]), DrawGround.ROAD)
+				if piece.name != "" and from.distance_to(to) > longest:
+					longest = from.distance_to(to)
+					street = [ from, to ]
+			if street != null and longest > 10.0:
+				streets.append({ name = TrafficSigns.abbreviate(piece.name) if network.yellow_center else piece.name, middle = 0.5*(street[0]+street[1]), direction = (street[1]-street[0]).normalized(), length = piece.positions[0].distance_to(piece.positions[-1]), width = piece.bounds[0][-1]-piece.bounds[0][0] })
 
 	func _draw():
-		var picture = data.ground
-		if !picture.indices.is_empty():
-			RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), picture.indices, picture.points, picture.colors)
+		for picture in [ ground, bridges ]:
+			if !picture.indices.is_empty():
+				RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), picture.indices, picture.points, picture.colors)
 
 var is_large = false
 # Middle of the large map in the scene, or null while it follows the player
@@ -53,7 +90,11 @@ var large_range = 1200.0
 var shown_center = Vector2.INF
 var shown_range = 0.0
 var waited = INTERVAL
+# Pictures by the place of their tile, with the oldest first
 var pictures = { }
+var reference = null
+# Street names of the large map, with their place on it
+var names = [ ]
 var viewport : SubViewport
 var world : Node2D
 var colors : ShaderMaterial
@@ -71,6 +112,7 @@ func _ready():
 	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	viewport.size = PICTURE_SIZE*Vector2i.ONE
 	add_child(viewport)
+	clip_contents = true
 	var land = ColorRect.new()
 	land.color = LAND
 	land.set_anchors_preset(PRESET_FULL_RECT)
@@ -131,30 +173,76 @@ func _process(delta):
 		var pixels = viewport.size.x/shown_range
 		world.transform = Transform2D(0.0, pixels*Vector2.ONE, 0.0, 0.5*Vector2(viewport.size)-pixels*center)
 		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		if is_large:
+			place_names()
 	queue_redraw()
 
 # Returns whether the picture needs an update
 func update_tiles() -> bool:
 	var is_changed = false
-	for tile in pictures.keys():
-		if !tile.visible or tile.data.is_empty() or !is_same(tile.data, pictures[tile].data):
-			pictures[tile].queue_free()
-			pictures.erase(tile)
-			is_changed = true
+	# Another city starts over
+	if reference != map.reference_position:
+		reference = map.reference_position
+		for place_of in pictures.keys():
+			remove_picture(place_of)
+		is_changed = true
 	for tile in map.tiles:
-		var at = Vector2(tile.position.x, tile.position.z)
-		if tile.visible and tile.data.has("ground") and !pictures.has(tile):
-			var picture = TilePicture.new()
-			picture.data = tile.data
-			picture.position = at
-			picture.material = colors
-			world.add_child(picture)
-			pictures[tile] = picture
-			is_changed = true
-		elif pictures.has(tile) and pictures[tile].position != at:
-			pictures[tile].position = at
-			is_changed = true
+		if !tile.visible or !tile.data.has("ground"):
+			continue
+		var key = Vector2i(tile.x, tile.y)
+		if pictures.has(key) and is_same(tile.data, pictures[key].data):
+			continue
+		if pictures.has(key):
+			remove_picture(key)
+		var picture = TilePicture.new()
+		picture.read(tile.data)
+		picture.position = osm.TILE_SIZE*(Vector2(key)-reference)
+		picture.material = colors
+		world.add_child(picture)
+		pictures[key] = picture
+		waited = INTERVAL-TILE_INTERVAL
+		is_changed = true
+		break
+	var limit = KEPT_ON_PHONES if OS.has_feature("mobile") or OS.has_feature("web") else KEPT_TILES
+	for key in pictures.keys():
+		if map.is_in_view(key.x, key.y):
+			continue
+		# Only the picture stays, because everything else of the tile takes a lot of memory
+		pictures[key].data = null
+		if pictures.size() > limit+map.tiles.size():
+			remove_picture(key)
 	return is_changed
+
+func remove_picture(key: Vector2i):
+	pictures[key].queue_free()
+	pictures.erase(key)
+
+# Wide and long streets get their name first
+func place_names():
+	names.clear()
+	var pixels = size.x/shown_range
+	var font = get_theme_default_font()
+	var area = Rect2(Vector2.ZERO, size).grow(-20)
+	var found = [ ]
+	for picture in pictures.values():
+		for street in picture.streets:
+			var at = to_screen(picture.position+street.middle)
+			if area.has_point(at) and street.length*pixels > 20.0:
+				found.append({ name = street.name, at = at, direction = street.direction, length = street.length*pixels, order = street.width*pixels*4.0+street.length*pixels })
+	found.sort_custom(func(a, b): return a.order > b.order)
+	for street in found:
+		var width = font.get_string_size(street.name, HORIZONTAL_ALIGNMENT_LEFT, -1, NAME_SIZE).x
+		if width > NAME_OVERHANG*street.length:
+			continue
+		var angle = street.direction.angle()
+		if street.direction.x < 0:
+			angle += PI
+		var along = Vector2.from_angle(angle)
+		# Circles along the text find names that would cross
+		var circles = range(ceili(width/NAME_SIZE)+1).map(func(i): return street.at+(i*NAME_SIZE-0.5*width)*along)
+		if names.any(func(other): return (other.name == street.name and other.at.distance_to(street.at) < NAME_DISTANCE) or (other.at.distance_to(street.at) < 0.5*(width+other.width)+NAME_SIZE and circles.any(func(p): return other.circles.any(func(q): return p.distance_to(q) < 1.3*NAME_SIZE)))):
+			continue
+		names.append({ name = street.name, at = street.at, angle = angle, width = width, circles = circles })
 
 func get_heading() -> float:
 	return deg_to_rad(owner.get_node("HUD").get_heading())
@@ -170,6 +258,12 @@ func _draw():
 		return
 	if is_large:
 		draw_texture_rect(viewport.get_texture(), Rect2(Vector2.ZERO, size), false)
+		for street in names:
+			draw_set_transform(street.at, street.angle)
+			var start = Vector2(-0.5*street.width, 0.36*NAME_SIZE)
+			draw_string_outline(get_theme_default_font(), start, street.name, HORIZONTAL_ALIGNMENT_LEFT, -1, NAME_SIZE, 4, Color(1, 1, 1, 0.8))
+			draw_string(get_theme_default_font(), start, street.name, HORIZONTAL_ALIGNMENT_LEFT, -1, NAME_SIZE, NAME_COLOR)
+		draw_set_transform(Vector2.ZERO)
 		draw_rect(Rect2(Vector2.ZERO, size), FRAME, false, 4.0)
 	else:
 		# The top of the small map is where the camera looks
