@@ -108,7 +108,9 @@ var fingers = { }
 func _ready():
 	viewport = SubViewport.new()
 	viewport.disable_3d = true
-	viewport.msaa_2d = Viewport.MSAA_4X
+	# The renderer for browsers has no smooth edges in 2D
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+		viewport.msaa_2d = Viewport.MSAA_4X
 	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	viewport.size = PICTURE_SIZE*Vector2i.ONE
 	add_child(viewport)

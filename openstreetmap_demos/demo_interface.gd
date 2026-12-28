@@ -49,7 +49,7 @@ func _process(_delta):
 	$FPS.text = "%d FPS" % Performance.get_monitor(Performance.TIME_FPS)
 	$Loading.text = get_loading_text()
 	# Phones get a button for it
-	var offer = driver.get_offer() if driver != null and !$LoadingScreen.visible and !$TouchControls.visible else ""
+	var offer = driver.get_offer() if driver != null and !$LoadingScreen.visible and !$TouchControls.visible and !$Minimap.is_large else ""
 	$Offer.text = "E  "+offer if offer != "" else ""
 	if $LoadingScreen.visible:
 		$LoadingScreen/Progress.value = 100.0*map.get_loading_progress() if map.is_loading else 100.0
