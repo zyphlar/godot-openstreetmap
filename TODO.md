@@ -52,6 +52,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Recognizable buildings
 - Make gas stations look like gas stations, with a roof on posts above the pumps and a convenience store beside it.
 - Make hospitals, airport control towers and train stations easy to tell from other buildings.
+- Assume that churches have a pitched roof and a simple steeple where the map says nothing about their shape.
 
 ## Better map
 - The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.
