@@ -15,7 +15,7 @@ Remove the third person demo and let players get out of the car and walk in the 
 - Walking players can jump onto things such as cars, walls and low roofs. Those need a collider that carries a person.
 - The camera follows a walking person much like it follows the car (`car/follow_camera.gd`).
 - `third_person/player.gd` and `human.tscn` have the person and the animations. `house.tscn` in the plugin and the roof material of the vehicle demo also use files from that folder, so move those before deleting it.
-- A helicopter that players can fly stands on every mapped helipad (`aeroway=helipad`), and a biplane at every airport (`aeroway=aerodrome`), next to a runway or on an apron. Nothing reads `aeroway` yet, and the models need an open license and a line in the credits.
+- A helicopter that players can fly stands on every mapped helipad (`aeroway=helipad`) and at every airport (`aeroway=aerodrome`), also at airports without a mapped helipad. Every airport has a biplane too, next to a runway or on an apron. Nothing reads `aeroway` yet, and the models need an open license and a line in the credits.
 - Flying is faster and higher than driving. Check how far ahead tiles load, how far away they show, and what the 75 mph limit applies to.
 
 ## Minimap in the vehicle demo
