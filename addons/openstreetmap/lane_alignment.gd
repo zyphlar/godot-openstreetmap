@@ -22,9 +22,15 @@ const MIN_CORNER_SHIFT = 0.03
 const MAX_CORNER = 40.0
 const MIN_STEP = 2.4
 const JUNCTION_SPACE = 15.0
+# The halves of a divided road get measured this often, and ease into their mapped line within the second number
+const SPLIT_STEP = 6.0
+const SPLIT_EASE = 1.5
+# The place of a half after this distance tells which of its lanes go on straight
+const SPLIT_LOOK = 25.0
 
 # Joins have both ends of a road that goes on, and the ends of the roads that leave or join it there. Roads get cut where lanes start to open, and the new pieces are added to the list
-static func align(joins: Array, pieces: Array, scale: float, drive_on_left: bool):
+# Splits have the end of a road for both directions, and the ends of the two one-way halves that go on from there
+static func align(joins: Array, splits: Array, pieces: Array, scale: float, drive_on_left: bool):
 	_link_all(joins)
 	var known = { }
 	var filled = [ ]
@@ -65,6 +71,12 @@ static func align(joins: Array, pieces: Array, scale: float, drive_on_left: bool
 	for join in joins:
 		for branch in join.branches:
 			_lead_to_lane(join, branch, scale)
+	var split_ends = { }
+	for split in splits:
+		for half in split.halves:
+			split_ends[[ half.piece.serial, half.at_start ]] = true
+	for split in splits:
+		_divide(split, split_ends, scale, drive_on_left)
 	for join in joins:
 		_open_lanes(join)
 	_unlink_all(joins)
@@ -145,6 +157,7 @@ static func _cut_off(piece, at_start: bool, length: float) -> Dictionary:
 			distances.append(s)
 			half.end_tangent = null
 			half.is_merge[1] = false
+			half.is_split[1] = false
 			half.is_junction[1] = false
 			half.end_cut = 0.0
 		else:
@@ -155,6 +168,7 @@ static func _cut_off(piece, at_start: bool, length: float) -> Dictionary:
 			half.elevation_offset += s
 			half.start_tangent = null
 			half.is_merge[0] = false
+			half.is_split[0] = false
 			half.is_junction[0] = false
 			half.start_cut = 0.0
 		half.distances = distances
@@ -186,7 +200,12 @@ static func curve_at(piece: Dictionary, s: float):
 static func shift_at(piece: Dictionary, s: float) -> float:
 	var result = 0.0
 	for shift in piece.shifts:
-		result += shift.amount*(1.0-smoothstep(0.0, shift.reach, abs(s-shift.from)))
+		if shift.has("amounts"):
+			var t = shift.direction*(s-shift.from)/shift.step
+			var i = clampi(floori(t), 0, shift.amounts.size()-2)
+			result += shift.sign*lerpf(shift.amounts[i], shift.amounts[i+1], clampf(t-i, 0.0, 1.0))
+		else:
+			result += shift.amount*(1.0-smoothstep(0.0, shift.reach, abs(s-shift.from)))
 	return result
 
 static func taper_length(piece: Dictionary, scale: float) -> float:
@@ -197,6 +216,12 @@ static func taper_length(piece: Dictionary, scale: float) -> float:
 static func stations(piece: Dictionary, scale: float) -> Array:
 	var result = [ ]
 	for shift in piece.shifts:
+		if shift.has("amounts"):
+			for i in range(shift.amounts.size()):
+				var s = shift.from+shift.direction*i*shift.step
+				if s > 0 and s < piece.length and shift.amounts[max(i-1, 0)] > 0:
+					result.append(s)
+			continue
 		for step in range(1, 6):
 			for side in [ -1, 1 ]:
 				var s = shift.from+side*shift.reach*step/5
@@ -469,6 +494,134 @@ static func _lead_to_lane(join, branch, scale: float):
 	var amount = target-0.5*(ramp.base_bounds[own[0]]+ramp.base_bounds[own[-1]+1])-shift_at(ramp, 0.0 if branch.at_start else ramp.length)
 	_shift_from(branch, amount, clamp(DRIFT_TIME*ramp.speed, MIN_REACH, MAX_REACH)*scale)
 	branch.lanes_at_join = own.size()
+
+# Both halves of a divided road start in the lanes that they continue, and reach their mapped line where the space between both is wide enough
+static func _divide(split, split_ends: Dictionary, scale: float, drive_on_left: bool):
+	var road = split.road
+	# Everything counts from the left as somebody sees it who comes from the road and drives into the halves
+	var lanes = _turned(_lanes_from(road))
+	var bounds = _mirrored(road.piece.base_bounds) if road.at_start else road.piece.base_bounds
+	var target = bounds.duplicate()
+	var driving = _driving_lanes(lanes)
+	var leaving = driving.filter(func(i): return lanes[i].forward)
+	var arriving = driving.filter(func(i): return !lanes[i].forward)
+	var groups = [ ]
+	for half in split.halves:
+		var is_leaving = _lanes_from(half).any(func(lane): return lane.type in [ Lanes.DRIVING, Lanes.BUS ] and lane.forward)
+		groups.append({ end = half, is_right = is_leaving != drive_on_left, lanes = leaving if is_leaving else arriving })
+	if groups[0].is_right == groups[1].is_right or leaving.is_empty() or arriving.is_empty():
+		return
+	for group in groups:
+		group.inner = bounds[group.lanes[0]] if group.is_right else bounds[group.lanes[-1]+1]
+		group.line = _line_from(group.end, (MAX_REACH+MAX_TAPER)*scale)
+	var middle = 0.5*(groups[0].inner+groups[1].inner)
+	var along = -_outward(road)
+	var across = Vector2(-along.y, along.x)
+	for group in groups:
+		var half = group.end
+		var first = group.lanes[0] if group.is_right else 0
+		var last = lanes.size() if group.is_right else group.lanes[-1]+1
+		var part = lanes.slice(first, last)
+		var part_bounds = bounds.slice(first, last+1)
+		var own = _lanes_from(half)
+		var own_bounds = half.piece.base_bounds if half.at_start else _mirrored(half.piece.base_bounds)
+		var own_driving = _driving_lanes(own)
+		var side = 1.0 if group.is_right else -1.0
+		var is_wider = own.size() > part.size()
+		# Lanes can start or end on the outer or on the inner side
+		var goal = (_along(group.line, SPLIT_LOOK*scale)-group.line[0]).dot(across)
+		var matches
+		for extra_side in [ side, -side ]:
+			var found = match_lanes(own, part, extra_side, drive_on_left) if is_wider else match_lanes(part, own, extra_side, drive_on_left)
+			var amount = -_offset(own, own_bounds, part_bounds, found) if is_wider else _offset(part, part_bounds, own_bounds, found)
+			if matches == null or abs(amount-goal) < abs(group.amount-goal)-0.01*scale:
+				matches = found
+				group.amount = amount
+		# More lanes than before only have the space up to the middle
+		var inner = own_bounds[own_driving[0]] if group.is_right else own_bounds[own_driving[-1]+1]
+		group.amount = side*max(side*group.amount, side*(middle-inner))
+		if is_wider:
+			var opened = _bounds_from(own, own_bounds, matches, part, PackedFloat32Array(Array(part_bounds).map(func(bound): return bound-group.amount)))
+			half.piece["start_bounds" if half.at_start else "end_bounds"] = opened if half.at_start else _mirrored(opened)
+		else:
+			var closed = _bounds_from(part, part_bounds, matches, own, PackedFloat32Array(Array(own_bounds).map(func(bound): return bound+group.amount)))
+			for i in range(closed.size()):
+				target[first+i] = closed[i]
+		# Joins may have moved the road or the half before
+		group.amount -= _shift_outward(road)+_shift_outward(half)
+	road.piece["start_bounds" if road.at_start else "end_bounds"] = _mirrored(target) if road.at_start else target
+	var total = abs(groups[0].amount)+abs(groups[1].amount)
+	for i in range(2):
+		var amount = abs(groups[i].amount)
+		if amount < 0.01*scale:
+			continue
+		var amounts = PackedFloat32Array()
+		var ease = SPLIT_EASE*scale
+		var extra = 0.5*(sqrt(amount*amount+ease*ease)-amount)
+		var reach = MAX_REACH*scale
+		var fade = 0.6*reach
+		# The next split takes over in the middle of a short divided road
+		var length = _length_to_split(groups[i].end, split_ends, reach)
+		if length < 2.0*reach:
+			fade = min(fade, 0.4*length)
+			reach = min(reach, 0.6*length)
+		for step in range(ceili(MAX_REACH/SPLIT_STEP)+1):
+			var s = step*SPLIT_STEP*scale
+			var missing = amount-amount/total*_distance_to(groups[1-i].line, _along(groups[i].line, s))
+			var eased = 0.5*(missing+sqrt(missing*missing+ease*ease))-extra*clamp(missing/amount, 0.0, 1.0)
+			amounts.append(eased*(1.0-smoothstep(fade, reach, s)))
+		_shift_along(groups[i].end, amounts, SPLIT_STEP*scale, signf(groups[i].amount))
+
+# Returns how far the lanes at an end lie to the right of somebody who drives away from it
+static func _shift_outward(end) -> float:
+	return shift_at(end.piece, 0.0 if end.at_start else end.piece.length)*(1.0 if end.at_start else -1.0)
+
+# Returns how long a half runs until the road comes together again, or infinity when that's too far to matter
+static func _length_to_split(end, split_ends: Dictionary, reach: float) -> float:
+	var length = 0.0
+	while end != null and length < 2.0*reach:
+		length += end.piece.length
+		if split_ends.has([ end.piece.serial, !end.at_start ]):
+			return length
+		end = end.piece.links[1 if end.at_start else 0] if end.piece.has("links") else null
+	return INF
+
+# Returns the mapped line of a road and the ones that continue it, from this end up to a distance
+static func _line_from(end, limit: float) -> PackedVector2Array:
+	var result = PackedVector2Array()
+	var length = 0.0
+	while end != null and length < limit:
+		var points = end.piece.points.duplicate()
+		if !end.at_start:
+			points.reverse()
+		result.append_array(points if result.is_empty() else points.slice(1))
+		length += end.piece.length
+		end = end.piece.links[1 if end.at_start else 0] if end.piece.has("links") else null
+	return result
+
+static func _along(line: PackedVector2Array, distance: float) -> Vector2:
+	for i in range(line.size()-1):
+		var length = line[i].distance_to(line[i+1])
+		if distance <= length:
+			return line[i].lerp(line[i+1], distance/max(length, 0.001))
+		distance -= length
+	return line[-1]
+
+static func _distance_to(line: PackedVector2Array, p: Vector2) -> float:
+	var result = INF
+	for i in range(line.size()-1):
+		result = min(result, p.distance_to(Geometry2D.get_closest_point_to_segment(p, line[i], line[i+1])))
+	return result
+
+# Moves the lanes by a list of amounts from this end on. A positive sign means the right side of somebody who drives away from here
+static func _shift_along(end, amounts: PackedFloat32Array, step: float, side: float):
+	var distance = 0.0
+	while end != null and distance < step*(amounts.size()-1):
+		var piece = end.piece
+		var direction = 1.0 if end.at_start else -1.0
+		piece.shifts.append({ from = -distance if end.at_start else piece.length+distance, direction = direction, step = step, amounts = amounts, sign = side*direction })
+		distance += piece.length
+		end = piece.links[1 if end.at_start else 0] if piece.has("links") else null
 
 static func _driving_lanes(lanes: Array) -> Array:
 	return range(lanes.size()).filter(func(i): return lanes[i].type in [ Lanes.DRIVING, Lanes.BUS ])

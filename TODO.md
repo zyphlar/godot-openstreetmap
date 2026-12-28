@@ -24,7 +24,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Better roads
 - Draw cul-de-sacs whole, because they cut themselves off.
-- Keep the width of roads through intersections with turn lanes. Some still narrow like an hourglass in the middle, but lanes almost never get narrower on real roads, because cars have to fit.
 - Leave out lane lines for a stretch where a transition is too complex, because no lines look better than wrong ones.
 - Draw bike lanes and paths the way they're mapped, such as painted, buffered, separated by posts or curbs, or shared with cars or pedestrians.
 

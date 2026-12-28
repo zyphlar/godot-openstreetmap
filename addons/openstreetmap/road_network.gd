@@ -120,9 +120,10 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 				first = i
 	var junctions = { }
 	var joins = [ ]
+	var splits = [ ]
 	for ref in ends:
-		_connect(ref, ends[ref], uses[ref], junctions, joins)
-	LaneAlignment.align(joins, pieces, scale, drive_on_left)
+		_connect(ref, ends[ref], uses[ref], junctions, joins, splits)
+	LaneAlignment.align(joins, splits, pieces, scale, drive_on_left)
 	for ref in ends:
 		if junctions.has(ref):
 			_cut_junction(junctions[ref], scale)
@@ -179,7 +180,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	_order_footways(pieces, scale)
 	for piece in pieces+rails:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "shifts", "curves", "serial", "full_length", "is_merge", "is_side", "start_tangent", "end_tangent", "elevation", "profile", "area", "guide", "box", "extra_stations", "terrain" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "shifts", "curves", "serial", "full_length", "is_merge", "is_split", "is_side", "start_tangent", "end_tangent", "elevation", "profile", "area", "guide", "box", "extra_stations", "terrain" ]:
 				piece.erase(key)
 			if terrain == null:
 				piece.erase("grounds")
@@ -432,7 +433,7 @@ static func _make_piece(road, refs, nodes, offset) -> Dictionary:
 	piece.merge({
 		refs = refs, points = points, distances = distances, length = distances[-1], elevation_offset = offset, base_bounds = road.bounds,
 		roadway = roadway_range(road.lanes), start_bounds = null, end_bounds = null, shifts = [ ], curves = [ ], serial = 0, start_tangent = null, end_tangent = null,
-		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], halts = [ ], nodes = [ ], curb_gaps = [ [ ], [ ] ], covered_curbs = [ [ ], [ ] ], covered_lines = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_merge = [ false, false ], is_side = false, is_inner = false,
+		start_cut = 0.0, end_cut = 0.0, mark_start = 0.0, mark_end = distances[-1], gaps = [ ], crossings = [ ], stops = [ ], halts = [ ], nodes = [ ], curb_gaps = [ [ ], [ ] ], covered_curbs = [ [ ], [ ] ], covered_lines = [ [ ], [ ] ], signs = [ ], is_junction = [ false, false ], is_merge = [ false, false ], is_split = [ false, false ], is_side = false, is_inner = false,
 	}, true)
 	return piece
 
@@ -445,7 +446,7 @@ static func _set_cut(end, cut):
 	var key = "start_cut" if end.at_start else "end_cut"
 	end.piece[key] = max(end.piece[key], cut)
 
-static func _connect(ref, node_ends, users, junctions, joins):
+static func _connect(ref, node_ends, users, junctions, joins, splits):
 	var top = 0
 	var half_width = 0.0
 	for user in users:
@@ -464,7 +465,18 @@ static func _connect(ref, node_ends, users, junctions, joins):
 	if top_ends.size() == 2:
 		_join(joins, top_ends[0], top_ends[1], [ ])
 	elif top_ends.size() > 2:
-		var through = _through_ends(top_ends)
+		var split = _find_split(top_ends)
+		if split != null:
+			splits.append(split)
+			var along = [ split.road ]+split.halves+split.between
+			if top_ends.size() == along.size():
+				_share_tangent(split)
+				for end in along:
+					end.piece.is_merge[0 if end.at_start else 1] = true
+				for end in split.between:
+					end.piece.is_side = true
+				return
+		var through = _through_ends(top_ends) if split == null else [ ]
 		if through.is_empty():
 			junctions[ref] = top_ends
 			return
@@ -473,6 +485,36 @@ static func _connect(ref, node_ends, users, junctions, joins):
 		for end in top_ends:
 			end.piece.is_merge[0 if end.at_start else 1] = true
 			end.piece.is_side = end.piece.is_side or !through.has(end)
+
+# Returns the end of a road for both directions, the ends of the two one-way halves that it splits into and those of turn lanes between them, or null
+static func _find_split(ends):
+	for road in ends:
+		if road.piece.oneway or !_has_lane(road.piece, true) or !_has_lane(road.piece, false):
+			continue
+		var onward = ends.filter(func(end): return end.piece.oneway and _outward(end).dot(_outward(road)) < -cos(MAX_THROUGH_BEND))
+		var halves = [ ]
+		for is_leaving in [ true, false ]:
+			var same = onward.filter(func(end): return _has_lane(end.piece, end.at_start) == is_leaving)
+			if !same.is_empty():
+				halves.append(same.reduce(func(best, end): return end if _half_score(end) > _half_score(best) else best))
+		if halves.size() == 2:
+			return { road = road, halves = halves, between = onward.filter(func(end): return !halves.any(func(half): return is_same(half, end))) }
+	return null
+
+# Halves keep the name of the road, and have more lanes than the turn lanes beside them
+static func _half_score(end) -> int:
+	return end.piece.lanes.size()+(20 if end.piece.name != "" else 0)-(40 if end.piece.is_link else 0)
+
+# The road and both halves meet along one straight line
+static func _share_tangent(split):
+	var along = _outward(split.road)
+	for end in [ split.road ]+split.halves:
+		var out = along if is_same(end, split.road) else -along
+		end.piece.is_split[0 if end.at_start else 1] = true
+		if end.at_start:
+			end.piece.start_tangent = out
+		else:
+			end.piece.end_tangent = -out
 
 # Returns the two ends of a road that goes on straight while all others only join or leave it at a small angle, or an empty list for real junctions
 static func _through_ends(ends) -> Array:
@@ -692,7 +734,9 @@ static func _add_stations(piece, rect, scale):
 		if tangent == Vector2.ZERO:
 			tangent = before
 		var side = before if i > 0 else after
-		offsets.append(_normal(tangent)/clamp(tangent.dot(side), 0.5, 1.0))
+		# The road and its halves need the same width where they meet
+		var is_split = piece.is_split[0 if i == 0 else 1] and (i == 0 or i == count-1)
+		offsets.append(_normal(tangent)/(1.0 if is_split else clamp(tangent.dot(side), 0.5, 1.0)))
 	piece.vertex_offsets = offsets
 	var stations = Array(piece.distances)
 	stations.append(piece.start_cut)
