@@ -8,7 +8,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Roads tilt sideways by up to 40 percent beside tile borders that they come close to without crossing. The neighbor would have to know them. Hairpins such as those of Lombard Street in San Francisco tilt as much, because their lanes are closer together than the pixels.
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea.
-- Hills end visibly at the edge of the loaded tiles. Simple ground from the pictures could continue them into the distance.
+- Distant hills are a single color without woods, roads or buildings.
 
 ## Walking, helicopters and biplanes in the vehicle demo
 Remove the third person demo and let players get out of the car and walk in the vehicle demo.

@@ -70,16 +70,23 @@ static func missing_pictures(x: int, y: int) -> Array:
 	return result.keys()
 
 # Returns the elevation picture as raw bytes, or null where it isn't stored
+static func load_picture(x: int, y: int):
+	var file = picture_file(x, y)
+	var image = Image.new()
+	if !FileAccess.file_exists(file) or image.load_png_from_buffer(FileAccess.get_file_as_bytes(file)) != OK or image.get_size() != PIXELS*Vector2i.ONE:
+		return null
+	image.convert(Image.FORMAT_RGB8)
+	return image.get_data()
+
+# Returns meters above the sea, and the pictures also know its floor
+static func pixel_height(picture: PackedByteArray, x: int, y: int) -> float:
+	var i = 3*(y*PIXELS+x)
+	return picture[i]*256.0+picture[i+1]+picture[i+2]/256.0-32768.0
+
 static func _picture(x: int, y: int):
 	var key = Vector2i(x, y)
 	if !pictures.has(key):
-		var file = picture_file(x, y)
-		var image = Image.new()
-		if !FileAccess.file_exists(file) or image.load_png_from_buffer(FileAccess.get_file_as_bytes(file)) != OK:
-			pictures[key] = null
-		else:
-			image.convert(Image.FORMAT_RGB8)
-			pictures[key] = image.get_data()
+		pictures[key] = load_picture(x, y)
 		if pictures.size() > MAX_PICTURES:
 			pictures.erase(pictures.keys()[0])
 	return pictures[key]
@@ -108,9 +115,7 @@ static func _make_block(tile: Vector2i) -> PackedFloat32Array:
 				missing[Vector2i(floori(float(px)/PIXELS), floori(float(py)/PIXELS))] = true
 				raw.append(0.0)
 				continue
-			var i = 3*(posmod(py, PIXELS)*PIXELS+posmod(px, PIXELS))
-			# The pictures also know the floor of the sea
-			raw.append(max(0.0, picture[i]*256.0+picture[i+1]+picture[i+2]/256.0-32768.0))
+			raw.append(max(0.0, pixel_height(picture, posmod(px, PIXELS), posmod(py, PIXELS))))
 	var rows = PackedFloat32Array()
 	for row in range(width):
 		for column in range(CELLS+1):

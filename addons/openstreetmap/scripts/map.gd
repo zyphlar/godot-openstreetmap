@@ -2,6 +2,7 @@ extends Node3D
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
+const Horizon = preload("res://addons/openstreetmap/horizon.gd")
 const TRAFFIC = "res://addons/openstreetmap/traffic.tscn"
 
 @export var tile_model: String = "res://addons/openstreetmap/tile3d.tscn"
@@ -13,6 +14,8 @@ const TRAFFIC = "res://addons/openstreetmap/traffic.tscn"
 @export var build_ahead : bool = true
 # Hangs a large sign with the loading state above every tile, for debugging
 @export var show_tile_states: bool = false
+# Continues the hills into the distance when openstreetmap/terrain is on
+@export var draw_horizon : bool = true
 
 # Roads may change their height in between, and everything that stands on them has to follow
 # Jumps to another place load all tiles around it at full speed, and games can hide and pause everything until that's done
@@ -44,12 +47,17 @@ const HEADING_DISTANCE = 60.0
 var ahead = Vector2i.ONE
 # Moves the road users when openstreetmap/traffic is on in the project settings
 var traffic = null
+var horizon = null
 
 func _ready():
 	if osm.traffic:
 		traffic = load(TRAFFIC).instantiate()
 		traffic.process_mode = PROCESS_MODE_PAUSABLE
 		add_child(traffic)
+	if osm.terrain and draw_horizon:
+		horizon = Horizon.new()
+		horizon.map = self
+		add_child(horizon)
 	http.downloaded.connect(check_neighbors)
 	for d in [ "user://tiles3d" ]+osm.STORAGE:
 		if !DirAccess.dir_exists_absolute(d):
@@ -264,11 +272,13 @@ var later_downloads = [ ]
 # Counts the maps that came in since the scene started
 var arrived_maps = 0
 
-func check_neighbors(_file = ""):
+func check_neighbors(file = ""):
 	arrived_maps += 1
 	unchecked_tiles = tiles.duplicate()
 	if x != null:
 		plan_hidden_tiles()
+	if horizon != null and http.is_picture_file(file):
+		horizon.update()
 
 # Does one small thing in a frame while no tile is waiting, because file access takes long on phones
 func work_quietly():
@@ -399,6 +409,8 @@ func plan_quiet_downloads():
 					if !maps.has(map) and max(abs(map.x-x), abs(map.y-y)) <= rings:
 						maps[map] = { url = osm.map_url(map.x, map.y), file = osm.map_file(map.x, map.y) }
 	quiet_downloads.append_array(maps.values())
+	if horizon != null:
+		(later_downloads if is_loading else quiet_downloads).append_array(horizon.missing_downloads())
 
 func renew_areas(ids: Array):
 	for id in ids:
@@ -423,6 +435,8 @@ func set_reference_position(p):
 		traffic.clear()
 	for t in tiles:
 		t.update_position()
+	if horizon != null and x != null:
+		horizon.update_position()
 
 # Follows the heading, and picks the closest border while the center moves along it
 func choose_ahead(place: Vector2):
@@ -470,6 +484,8 @@ func set_center(p):
 		for t in tiles:
 			t.visible = is_in_view(t.x, t.y)
 		check_neighbors()
+		if horizon != null:
+			horizon.update()
 		if !is_asking:
 			plan_quiet_downloads()
 		if is_jump:

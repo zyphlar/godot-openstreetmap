@@ -1,5 +1,6 @@
 extends CanvasLayer
 
+const Horizon = preload("res://addons/openstreetmap/horizon.gd")
 const TouchControls = preload("res://openstreetmap_demos/touch_controls.gd")
 
 # Phones get larger buttons
@@ -13,6 +14,18 @@ func _ready():
 	place_buttons()
 	if osm.terrain:
 		add_elevation_credits()
+		show_far_hills.call_deferred()
+
+# Cameras in the demos only see the closest tiles on flat ground
+func show_far_hills():
+	var camera = get_viewport().get_camera_3d()
+	if camera != null:
+		camera.far = max(camera.far, Horizon.VIEW_DISTANCE)
+	var environment = get_viewport().find_world_3d().environment
+	if environment != null and environment.sky != null and environment.sky.sky_material is ProceduralSkyMaterial:
+		var sky = environment.sky.sky_material
+		sky.ground_horizon_color = sky.sky_horizon_color
+		sky.ground_bottom_color = sky.sky_horizon_color
 
 func add_elevation_credits():
 	var link = $Attribution.duplicate()
