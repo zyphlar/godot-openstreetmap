@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthesizes the looping car sounds next to this script. Needs numpy, and only has to run again after a change here."""
+"""Synthesizes the looping car sounds next to this script. Needs numpy, and only has to run again after a change here. Import the files without compression, because it clicks at every loop."""
 import struct
 from pathlib import Path
 
@@ -55,8 +55,9 @@ def road(seconds):
 
 
 def save(name, samples):
+    # Godot jumps back when it reaches the end of the loop, and the first sample comes again there
+    samples = np.append(samples, samples[0])
     data = (samples/np.abs(samples).max()*0.9*32767).astype("<i2").tobytes()
-    # The loop points tell Godot to repeat the sound
     loop = struct.pack("<9I6I", 0, 0, 1000000000//RATE, 60, 0, 0, 0, 1, 0, 0, 0, 0, len(samples)-1, 0, 0)
     chunks = b"fmt "+struct.pack("<IHHIIHH", 16, 1, 1, RATE, 2*RATE, 2, 16)+b"data"+struct.pack("<I", len(data))+data+b"smpl"+struct.pack("<I", len(loop))+loop
     Path(name).write_bytes(b"RIFF"+struct.pack("<I", 4+len(chunks))+b"WAVE"+chunks)
