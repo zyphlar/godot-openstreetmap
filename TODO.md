@@ -28,6 +28,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Add bicycles to ride, which stand at some of the mapped bike racks.
 - Add trains to drive, which are parked on sidings off the main line.
 - Give trains a sound.
+- Run light rail, trams, trolleys and monorails on their tracks, also where the tracks lie in a street. Cars and trains there have to stop for each other.
 - Park a car that people can drive at 10 percent of the parking lots.
 
 ## Better parking
@@ -35,6 +36,10 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Fences and walls
 - Draw mapped fences, walls and other barriers, such as hedges, guard rails, bollards and jersey barriers. Cars and people should bump into them, and gates should leave a gap.
+
+## Recognizable buildings
+- Make gas stations look like gas stations, with a roof on posts above the pumps and a convenience store beside it.
+- Make hospitals, airport control towers and train stations easy to tell from other buildings.
 
 ## Better map
 - The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.
