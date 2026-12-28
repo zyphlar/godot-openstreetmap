@@ -85,12 +85,14 @@ static func place_trees(group: MultiMesh, places: Array):
 
 func update_data(data):
 	clear()
+	for group in near+far:
+		group.custom_aabb = AABB(Vector3(0, data.terrain.lowest(), 0), Vector3(osm.TILE_SIZE, HEIGHT+data.terrain.highest()-data.terrain.lowest(), osm.TILE_SIZE)).grow(10.0)
 	if data.trees.is_empty() or scenes.is_empty():
 		return
 	body = StaticBody3D.new()
 	for p in data.trees:
 		var i = int(p.x+p.y)%scenes.size()
-		var place = Transform3D(Basis(Vector3.UP, (p.x+p.y)*TAU), Vector3(p.x, 0, p.y))
+		var place = Transform3D(Basis(Vector3.UP, (p.x+p.y)*TAU), Vector3(p.x, data.terrain.ground_at(p), p.y))
 		trees[i].append({ position = p, place = place, is_near = false })
 		var id = body.create_shape_owner(body)
 		body.shape_owner_set_transform(id, place*models[scenes[i]].shape_transform)

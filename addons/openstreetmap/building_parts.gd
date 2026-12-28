@@ -20,7 +20,7 @@ const MAX_GAP = 6.0
 const SMOOTH_MATERIALS = [ "metal", "copper", "glass", "concrete", "tar_paper", "plants", "grass", "stone", "marble", "gravel", "plastic", "asphalt" ]
 
 # Literal buildings get one level and a flat roof where OSM has no tags, and the color callable takes tags, either building or roof, and a kind with a seed.
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, pitched_houses: bool, get_color: Callable) -> Array:
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, pitched_houses: bool, get_color: Callable, terrain = null) -> Array:
 	var outlines = [ ]
 	var parts = [ ]
 	_collect(ways, relations, nodes, scale, outlines, parts)
@@ -34,6 +34,7 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 				break
 	var result = [ ]
 	for outline in outlines:
+		var first = result.size()
 		if pitched_houses and outline.parts.is_empty() and outline.holes.is_empty():
 			outline.tags = _with_house_roof(outline.tags, outline.outer)
 		if outline.parts.is_empty():
@@ -43,13 +44,29 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 			_add_remainder(result, outline, tile, scale, literal, get_color)
 		elif tile.has_point(outline.center):
 			_add(result, outline.outer, outline.holes, _tags_below_parts(outline, literal), { }, true, scale, literal, get_color)
+		_set_base(result, first, outline, scale, terrain)
 	for part in parts:
 		# Every tile adds the parts that it holds the center of, even when the building spans several tiles
 		if tile.has_point(part.center):
 			_add(result, part.outer, part.holes, part.tags, part.building.tags if part.building != null else { }, false, scale, literal, get_color)
+			_set_base(result, result.size()-1, part.building if part.building != null else part, scale, terrain)
 			if part.building != null and part.tags.has("building:min_level") and !part.tags.has("min_height"):
 				_close_gap(result[-1], part, scale, literal, get_color)
 	return result
+
+# All parts of a building start at the same height, and a foundation below them reaches the ground on a slope
+static func _set_base(result: Array, first: int, outline, scale: float, terrain):
+	if terrain == null or first >= result.size():
+		return
+	var total = 0.0
+	for p in outline.outer:
+		total += terrain.ground_at(p*scale)
+	for building in result.slice(first):
+		building.base = total/outline.outer.size()
+		building.foundation = 0.0
+		if building.bottom < 0.5*scale:
+			for p in building.points:
+				building.foundation = max(building.foundation, building.base-terrain.ground_at(p)+0.2*scale)
 
 # Adds the tags of a gray pitched roof to houses that have none, and mapped tags always win
 static func _with_house_roof(tags: Dictionary, outer: PackedVector2Array) -> Dictionary:

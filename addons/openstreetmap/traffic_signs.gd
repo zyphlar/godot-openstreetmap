@@ -112,10 +112,10 @@ func build(data) -> Mesh:
 	var dark_text = Letters.new()
 	for traffic_sign in network.signs:
 		if traffic_sign.kind == "street_name":
-			add_name_sign(text, traffic_sign, network.scale, network.yellow_center)
+			add_name_sign(text, traffic_sign, network.scale, network.yellow_center, data.terrain.ground_at(traffic_sign.position))
 			continue
 		var ahead = Vector3(traffic_sign.direction.x, 0, traffic_sign.direction.y)
-		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, traffic_sign.height, traffic_sign.position.y))
+		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, traffic_sign.height+data.terrain.ground_at(traffic_sign.position), traffic_sign.position.y))
 		if traffic_sign.kind == "stop":
 			add_stop_sign()
 		elif traffic_sign.kind == "walk_signal":
@@ -289,8 +289,8 @@ static func abbreviate(street_name: String) -> String:
 	return " ".join(words)
 
 # Every name runs along its own street away from the intersection and can be read from both sides
-func add_name_sign(text: Letters, name_sign, units_per_meter: float, is_american: bool):
-	var origin = Vector3(name_sign.position.x, name_sign.height, name_sign.position.y)
+func add_name_sign(text: Letters, name_sign, units_per_meter: float, is_american: bool, ground: float):
+	var origin = Vector3(name_sign.position.x, name_sign.height+ground, name_sign.position.y)
 	for i in range(name_sign.names.size()):
 		var along = Vector3(name_sign.directions[i].x, 0, name_sign.directions[i].y)
 		frame = Transform3D(Basis(along, Vector3.UP, along.cross(Vector3.UP)).scaled(units_per_meter*Vector3.ONE), origin)

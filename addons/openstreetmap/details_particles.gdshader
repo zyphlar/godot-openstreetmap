@@ -7,6 +7,9 @@ uniform float random = 1.0;
 uniform float tile_size = 1.0;
 // Nothing grows until the splatmap is ready
 uniform sampler2D splatmap : hint_default_black, repeat_disable;
+// Heights of the ground at the corners of its cells, which consist of two triangles like in terrain.gd
+uniform sampler2D hills : filter_nearest, repeat_disable;
+uniform bool has_hills = false;
 uniform vec2 start = vec2(0.0, 0.0);
 uniform vec4 condition = vec4(0.0, 1.0, 0.0, 0.0);
 uniform vec4 condition_mask = vec4(1.0, 1.0, 1.0, 0.0);
@@ -17,6 +20,21 @@ const float STREET_DISTANCE = 1.0;
 bool is_near_street(vec2 place) {
 	vec2 step = vec2(STREET_DISTANCE, 0.0);
 	return max(max(texture(splatmap, (place+step.xy)/tile_size).r, texture(splatmap, (place-step.xy)/tile_size).r), max(texture(splatmap, (place+step.yx)/tile_size).r, texture(splatmap, (place-step.yx)/tile_size).r)) > 0.1;
+}
+
+float ground_at(vec2 place) {
+	float cells = float(textureSize(hills, 0).x-1);
+	vec2 p = clamp(place/tile_size, 0.0, 1.0)*cells;
+	ivec2 cell = min(ivec2(p), ivec2(int(cells)-1));
+	p -= vec2(cell);
+	float a = texelFetch(hills, cell, 0).r;
+	float d = texelFetch(hills, cell+ivec2(1, 1), 0).r;
+	if (p.x >= p.y) {
+		float b = texelFetch(hills, cell+ivec2(1, 0), 0).r;
+		return a+p.x*(b-a)+p.y*(d-b);
+	}
+	float c = texelFetch(hills, cell+ivec2(0, 1), 0).r;
+	return a+p.y*(c-a)+p.x*(d-c);
 }
 
 vec3 rand3(vec2 x) {
@@ -62,6 +80,6 @@ void process() {
 
 	// update our transform to place
 	TRANSFORM[3][0] = pos.x;
-	TRANSFORM[3][1] = pos.y;
+	TRANSFORM[3][1] = pos.y+(has_hills ? ground_at(pos.xz) : 0.0);
 	TRANSFORM[3][2] = pos.z;
 }

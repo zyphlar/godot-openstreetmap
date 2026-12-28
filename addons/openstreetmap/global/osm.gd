@@ -77,6 +77,8 @@ var map_server : String = EnvFile.map_server()
 var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/literal_buildings", true)
 # Turn this off in the project settings to give houses without a mapped roof a flat one
 var pitched_houses : bool = ProjectSettings.get_setting("openstreetmap/pitched_houses", true)
+# Turn this on in the project settings to get hills, which need elevation pictures in user://tiles3d/dem
+var terrain : bool = ProjectSettings.get_setting("openstreetmap/terrain", false)
 # Turn this on in the project settings to get cars, cyclists and pedestrians
 var traffic : bool = ProjectSettings.has_setting("openstreetmap/traffic") and ProjectSettings.get_setting_with_override("openstreetmap/traffic") and !Browser.is_on_phone()
 
@@ -87,6 +89,7 @@ const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
 const EnvFile = preload("res://addons/openstreetmap/scripts/env_file.gd")
 const BuildingKinds = preload("res://addons/openstreetmap/building_kinds.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
+const Terrain = preload("res://addons/openstreetmap/terrain.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
@@ -249,7 +252,7 @@ func finished_format() -> String:
 
 # Tiles that were converted with other settings look different, and this number tells them apart
 func building_settings() -> int:
-	return int(literal_buildings)+2*int(pitched_houses)
+	return int(literal_buildings)+2*int(pitched_houses)+4*int(terrain)
 
 func finished_file(x: int, y: int) -> String:
 	return "user://tiles3d/twm/tile_%d_%d_%d.%s.gz" % [ ZOOM, x, y, finished_format() ]
@@ -508,7 +511,11 @@ func add_bridge_maps(map: Dictionary) -> Dictionary:
 
 # Tiles have the same size everywhere, and that makes a meter grow with latitude
 func units_per_meter(y: int) -> float:
-	return 1.0/cos(deg_to_rad(tile2pos(0, y+0.5).y))
+	return scale_at(y+0.5)
+
+# Rows are tiles from the north, and the scale changes a little across each of them
+func scale_at(row: float) -> float:
+	return 1.0/cos(deg_to_rad(tile2pos(0, row).y))
 
 # Returns the outer and inner rings of a downloaded relation in units from the corner of a tile
 func area_rings(id: String, x: int, y: int) -> Dictionary:
@@ -582,17 +589,21 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	out.store_8(TWM_VERSION)
 	out.store_8(building_settings())
 	out.store_8(neighbors)
-	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color)
+	var hills = null
+	if terrain:
+		hills = Terrain.new(Vector2i(x, y), TILE_SIZE, scale_at)
+		hills.flatten(RoadNetwork.ground_strips(bridge_map.ways, bridge_map.nodes, scale), scale)
+	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color, hills)
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale, map.is_sea)
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
 	var railways = bridge_map.ways.values().filter(func(way): return way.tags.get("railway", "") in Railways.DRAWN)
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)
-	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y))
+	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y), hills)
 	var towers = BridgeStructures.parse_towers(map.towers, func(lon, lat): return pos_in_tile(lon, lat, x, y))
-	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y), towers)
+	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y), towers, hills)
 	var highways = AdvanceSigns.parse(map.highways, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	highways.uses_miles = highways.uses_miles or AdvanceSigns.MILES_AREA.has_point(position)
-	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings, bridges, highways, railways)
+	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings, bridges, highways, railways, hills)
 	for list in [ trees, rocks, post_boxes, fountains ]:
 		for i in range(list.size()-1, -1, -1):
 			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):
@@ -611,8 +622,17 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	store_list(out, rocks)
 	store_list(out, post_boxes)
 	store_list(out, fountains)
-	out.store_var(Artworks.find(map, rect, scale, buildings, part_color))
+	var artworks = Artworks.find(map, rect, scale, buildings, part_color)
+	for artwork in artworks if hills != null else [ ]:
+		var owner = null
+		for building in buildings if artwork.on_wall or artwork.bottom > 0 else [ ]:
+			if Geometry2D.is_point_in_polygon(artwork.position-0.3*scale*artwork.direction*int(artwork.on_wall), building.points):
+				owner = building
+		artwork.base = owner.base if owner != null else hills.ground_at(artwork.position)
+	out.store_var(artworks)
 	out.store_var(Areas.incomplete_relations(map.relations, map.ways))
+	if hills != null:
+		out.store_var(hills.grid)
 	out.close()
 	return is_complete
 

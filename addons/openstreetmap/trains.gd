@@ -279,7 +279,7 @@ func update_equipment(delta):
 		for railway_sign in tile.data.road_network.signs:
 			if railway_sign.kind == "railway" and railway_sign.has_lights:
 				var ahead = Vector3(railway_sign.direction.x, 0, railway_sign.direction.y)
-				var frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(tile.data.road_network.scale*Vector3.ONE), tile.position+Vector3(railway_sign.position.x, railway_sign.height, railway_sign.position.y))
+				var frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(tile.data.road_network.scale*Vector3.ONE), tile.position+Vector3(railway_sign.position.x, railway_sign.height+tile.data.terrain.ground_at(railway_sign.position), railway_sign.position.y))
 				signs.append({ frame = frame, tracks = railway_sign.tracks, reach = railway_sign.reach, side = railway_sign.side, turn = 1.0 })
 		equipment[tile] = { data = tile.data, signs = signs }
 		is_moving = true

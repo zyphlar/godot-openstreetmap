@@ -2,6 +2,7 @@ extends MeshInstance3D
 
 # Draws the decks, walls, railings and piers below raised roads, and the walls and roofs of tunnels and streets below the ground. Also builds their collision faces
 
+const Terrain = preload("res://addons/openstreetmap/terrain.gd")
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
@@ -40,17 +41,29 @@ func build(data) -> Mesh:
 		add_deck(surface, deck, network.scale)
 	for pier in network.piers:
 		add_pier(surface, pier, network.scale)
+	for wall in network.cutting_walls:
+		_add_cutting_wall(surface, wall, network.scale)
+	add_passages(surface, network)
+	var result = ArrayMesh.new()
+	_finish(result, surface, data.terrain)
+	# Structures have true elevations already
+	surface = SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for beam in network.beams:
 		add_beam(surface, beam)
 	for panel in network.panels:
 		add_quad(surface, panel.points[0], panel.points[1], panel.points[2], panel.points[3], DECK_COLOR, panel.normal)
-	for wall in network.cutting_walls:
-		_add_cutting_wall(surface, wall, network.scale)
-	add_passages(surface, network)
-	var result = surface.commit()
-	if result != null and result.get_surface_count() > 0:
-		result.surface_set_material(0, material)
+	_finish(result, surface, null)
 	return result
+
+func _finish(result: ArrayMesh, surface: SurfaceTool, terrain):
+	var arrays = surface.commit_to_arrays()
+	if arrays[Mesh.ARRAY_VERTEX] == null or arrays[Mesh.ARRAY_VERTEX].is_empty():
+		return
+	if terrain != null:
+		arrays[Mesh.ARRAY_VERTEX] = Terrain.raise(arrays[Mesh.ARRAY_VERTEX], terrain.grid, terrain.size)
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	result.surface_set_material(result.get_surface_count()-1, material)
 
 # Junctions become rings around their center, with a wall along every corner
 static func all_decks(network) -> Array:
@@ -251,7 +264,7 @@ static func _add_triangle(surface, a: Vector3, b: Vector3, c: Vector3, color: Co
 		surface.add_vertex(p)
 
 # Returns triangles that vehicles and people drive on and bump into
-static func collision_faces(network) -> PackedVector3Array:
+static func collision_faces(network, terrain) -> PackedVector3Array:
 	var faces = PackedVector3Array()
 	var scale = network.scale
 	for deck in all_decks(network):
@@ -280,10 +293,6 @@ static func collision_faces(network) -> PackedVector3Array:
 		var center = Vector3(pier.position.x, 0, pier.position.y)
 		var up = Vector3(0, pier.height, 0)
 		_add_faces(faces, [ center-across, center+across, center+across+up, center-across+up ])
-	for beam in network.beams:
-		if beam.is_solid:
-			for axis in beam_axes(beam):
-				_add_faces(faces, [ beam.from-axis, beam.from+axis, beam.to+axis, beam.to-axis ])
 	for wall in network.cutting_walls:
 		var from = Vector3(wall.from.x, 0, wall.from.y)
 		var to = Vector3(wall.to.x, 0, wall.to.y)
@@ -294,6 +303,11 @@ static func collision_faces(network) -> PackedVector3Array:
 		var to = Vector3(wall.to.x, 0, wall.to.y)
 		var top = Vector3(0, wall.top, 0)
 		_add_faces(faces, [ from, to, to+top, from+top ])
+	faces = Terrain.raise(faces, terrain.grid, terrain.size)
+	for beam in network.beams:
+		if beam.is_solid:
+			for axis in beam_axes(beam):
+				_add_faces(faces, [ beam.from-axis, beam.from+axis, beam.to+axis, beam.to-axis ])
 	return faces
 
 # Both directions are solid

@@ -72,7 +72,7 @@ const WALL_HEIGHT = 2.4
 const STOP_SIGNS = [ "stop", "US:R1-1", "CA:R1-1", "DE:206" ]
 
 # Units per meter grows with latitude because tiles are drawn at the same size everywhere, and elevations come from elevation.gd
-static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ], bridges: Array = [ ], highways: Dictionary = { }, railways: Array = [ ]) -> Dictionary:
+static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ], bridges: Array = [ ], highways: Dictionary = { }, railways: Array = [ ], terrain = null) -> Dictionary:
 	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ], decks = [ ], piers = [ ], beams = [ ], panels = [ ], tracks = [ ] }
 	var roads = [ ]
 	var crossing_ways = { }
@@ -119,6 +119,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 			_narrow_end(ends[ref][0])
 	var claimed = { }
 	for piece in pieces:
+		piece.terrain = terrain
 		_fit_cuts(piece)
 		if piece.level != PATH:
 			_add_controls(piece, node_tags, crossing_ways, junctions, ends, claimed, scale)
@@ -160,15 +161,17 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
 	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale, highways)
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
-	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale)
+	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale, terrain)
 	Railways.add_crossings(network, pieces, rails, node_tags, scale, drive_on_left)
-	_add_decks(network, pieces+rails, raised+rails.filter(func(piece): return piece.is_raised), creeks, scale, bridges, rect)
+	_add_decks(network, pieces+rails, raised+rails.filter(func(piece): return piece.is_raised), creeks, scale, bridges, rect, terrain)
 	_open_ground(network, pieces, junctions, nodes, raised, rect, scale)
 	_order_footways(pieces, scale)
 	for piece in pieces+rails:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide", "box", "extra_stations" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide", "box", "extra_stations", "terrain" ]:
 				piece.erase(key)
+			if terrain == null:
+				piece.erase("grounds")
 			(network.tracks if piece.level == Railways.LEVEL else network.pieces).append(piece)
 	return network
 
@@ -736,6 +739,8 @@ static func _add_stations(piece, rect, scale):
 	piece.visible = PackedByteArray()
 	piece.heights = PackedFloat32Array()
 	piece.tilts = PackedFloat32Array()
+	# Heights of the ground below the middle, and raised pieces count from there
+	piece.grounds = PackedFloat32Array()
 	var vertex = 0
 	for s in stations:
 		if !piece.s.is_empty() and s-piece.s[-1] < 0.01:
@@ -752,6 +757,8 @@ static func _add_stations(piece, rect, scale):
 		piece.s.append(s)
 		piece.positions.append(position)
 		piece.tilts.append(0.0)
+		if piece.get("terrain") != null:
+			piece.grounds.append(piece.terrain.smooth_at(position))
 		piece.heights.append(Elevation.height_at(piece.elevation, piece.elevation_offset+s)*scale if piece.is_raised else 0.0)
 		piece.offsets.append(offsets[vertex].lerp(offsets[vertex+1], t))
 		var bounds = piece.base_bounds.duplicate()
@@ -848,10 +855,32 @@ static func point_at(piece: Dictionary, s: float, offset: float) -> Vector2:
 # Returns how far above the ground a piece runs at an offset to its right, in tile units
 static func height_at(piece: Dictionary, s: float, offset: float = 0.0) -> float:
 	var i = clampi(piece.s.bsearch(s)-1, 0, piece.s.size()-2)
-	return lerp(piece.heights[i]+offset*piece.tilts[i], piece.heights[i+1]+offset*piece.tilts[i+1], clamp((s-piece.s[i])/(piece.s[i+1]-piece.s[i]), 0.0, 1.0))
+	var t = clamp((s-piece.s[i])/(piece.s[i+1]-piece.s[i]), 0.0, 1.0)
+	return lerp(piece.heights[i]+offset*piece.tilts[i], piece.heights[i+1]+offset*piece.tilts[i+1], t)+slant_at(piece, i, t, point_at(piece, s, offset))
+
+# Raised pieces stay flat across a slope, and this tells how much higher the ground is below their middle than below another point
+static func slant_at(piece: Dictionary, i: int, t: float, point: Vector2) -> float:
+	if !piece.is_raised or piece.get("terrain") == null or is_on_ground(piece, i):
+		return 0.0
+	return lerp(piece.grounds[i], piece.grounds[i+1], t)-piece.terrain.ground_at(point)
+
+# True for the parts of a raised piece before its ramp begins
+static func is_on_ground(piece: Dictionary, i: int) -> bool:
+	return max(piece.heights[i], piece.heights[i+1]) < 0.05 and min(piece.heights[i], piece.heights[i+1]) > -0.001
 
 static func is_visible_at(piece: Dictionary, s: float) -> bool:
 	return piece.visible[clampi(piece.s.bsearch(s)-1, 0, piece.visible.size()-1)] == 1
+
+# Lists the streets that make the ground level across their width, with their points and half of their width
+static func ground_strips(ways: Dictionary, nodes: Dictionary, scale: float) -> Array:
+	var result = [ ]
+	for way in ways.values():
+		var tags = way.tags
+		if !tags.has("highway") or tags.highway in HIDDEN+PATHS or way.refs.size() < 2 or tags.get("area", "no") == "yes" or tags.get("tunnel", "no") != "no" or Elevation.is_bridge(tags):
+			continue
+		var bounds = lane_bounds(Lanes.parse(tags, false), tags, scale, false)
+		result.append({ points = _points(way.refs, nodes), reach = max(-bounds[0], bounds[-1]) })
+	return result
 
 # Signs stand beside the road on the side that traffic drives on
 static func _place_sign(piece, control, scale, drive_on_left) -> Dictionary:
@@ -1256,7 +1285,7 @@ static func _corner_curve(center, a, b, right_extra, left_extra, scale) -> Packe
 	return curve
 
 # Adds the structure that carries raised roads as quads with a wall flag for both sides, and the piers below them
-static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect):
+static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, terrain = null):
 	var grid = _segment_grid(raised, CELL*scale)
 	var links = _links(pieces)
 	var edge = DECK_EDGE*scale
@@ -1274,7 +1303,7 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect):
 		for corner in [ [ 0, "left" ], [ 0, "right" ], [ 1, "right" ], [ 1, "left" ] ]:
 			outline.append(stations[corner[0]].point+stations[corner[0]][corner[1]]*stations[corner[0]].normal)
 		return !_is_above_road(outline, height, below, scale)
-	var structures = Structures.build(bridges, rect, scale, has_room, func(pier): return _blocks_road(pier, pieces, areas, network.junctions, scale))
+	var structures = Structures.build(bridges, rect, scale, has_room, func(pier): return _blocks_road(pier, pieces, areas, network.junctions, scale), terrain)
 	network.beams = structures.beams
 	network.panels = structures.panels
 	network.piers = structures.piers

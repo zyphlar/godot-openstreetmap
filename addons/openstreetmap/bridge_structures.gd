@@ -38,6 +38,8 @@ const LOWEST_TOWER = 5.0
 const TOWER_DISTANCE = 12.0
 const TOWER_SIZE = 25.0
 const DECK = 0.8
+# Valleys count as deep when they reach this far below a bridge, compared to its length
+const DEEP_VALLEY = 0.12
 
 # Reads the towers that the map server lists around a tile, with positions in tile units
 static func parse_towers(text: String, to_position: Callable) -> Array:
@@ -49,7 +51,7 @@ static func parse_towers(text: String, to_position: Callable) -> Array:
 		return { position = to_position.call(tower[1], tower[0]), height = Heights.parse_length(tags.get("height", "")), is_drawn = tags.get("building", "no") != "no" or tags.get("building:part", "no") != "no", color = tags.get("building:colour", tags.get("colour", "")) })
 
 # Returns the bridges around a tile, each with its chains of ways, the one that leads and its mapped towers
-static func plan(ways: Dictionary, nodes: Dictionary, elevations: Dictionary, scale: float, drive_on_left: bool, towers: Array = [ ]) -> Array:
+static func plan(ways: Dictionary, nodes: Dictionary, elevations: Dictionary, scale: float, drive_on_left: bool, towers: Array = [ ], terrain = null) -> Array:
 	var types = _types_of(ways, nodes)
 	if types.is_empty():
 		return [ ]
@@ -58,6 +60,7 @@ static func plan(ways: Dictionary, nodes: Dictionary, elevations: Dictionary, sc
 		var way = ways[id]
 		if elevations.has(id) and (Elevation.is_bridge(way.tags) or Elevation.is_rail_bridge(way.tags)) and way.refs.size() > 1:
 			lines.append(_make_line(id, way, types.get(id, ""), nodes, elevations[id], scale, drive_on_left))
+			lines[-1].terrain = terrain
 	var chains = _make_chains(lines)
 	# Roads lead, then the longest, and every tile has to pick the same one
 	chains.sort_custom(func(a, b):
@@ -241,7 +244,7 @@ static func _beside(chain, point, normal):
 			var line = part.line
 			var s = part.to-place if part.is_reversed else place-part.from
 			var is_flipped = (_direction_at(chain, place).dot(Vector2(normal.y, -normal.x)) < 0) != part.is_reversed
-			return { left = offset-line.right if is_flipped else offset+line.left, right = offset-line.left if is_flipped else offset+line.right, height = line.scale*Elevation.height_at(line.profile, s), lanes = line.lanes, is_path = chain.is_path }
+			return { left = offset-line.right if is_flipped else offset+line.left, right = offset-line.left if is_flipped else offset+line.right, height = line.scale*Elevation.height_at(line.profile, s)+(line.terrain.smooth_at(_point_on(line.points, line.distances, s)) if line.terrain != null else 0.0), lanes = line.lanes, is_path = chain.is_path }
 	return null
 
 static func _belongs_to(chain, bridge, scale) -> bool:
@@ -312,6 +315,8 @@ class Builder:
 	var scale
 	var is_open
 	var blocks_road
+	# Beams and panels have true elevations, and piers count from the ground
+	var terrain = null
 	var beams = [ ]
 	var panels = [ ]
 	var piers = [ ]
@@ -319,6 +324,9 @@ class Builder:
 	var spans = [ ]
 	var color = ""
 	var cable_color = ""
+
+	func ground_at(p: Vector2) -> float:
+		return terrain.smooth_at(p) if terrain != null else 0.0
 
 	func has(station) -> bool:
 		return rect.has_point(station.point)
@@ -336,7 +344,7 @@ class Builder:
 
 	func add_pier(station, from, to):
 		var position = station.point+0.5*(station.left+station.right)*station.normal
-		var pier = { position = position, direction = Vector2(station.normal.y, -station.normal.x), height = station.low-DECK*scale, width = 0.8*(to-from) }
+		var pier = { position = position, direction = Vector2(station.normal.y, -station.normal.x), height = station.low-DECK*scale-ground_at(position), width = 0.8*(to-from) }
 		if rect.has_point(position) and pier.height > Network.WALL_HEIGHT*scale and !blocks_road.call(pier):
 			piers.append(pier)
 
@@ -347,12 +355,13 @@ static func _at(station, side: int, height: float, edge: float, is_outer = false
 	return Vector3(place.x, height, place.y)
 
 # Tells with is_open whether the space between four corners is clear of lower roads down to a height, and with blocks_road whether a pier stands in one
-static func build(bridges: Array, rect: Rect2, scale: float, is_open: Callable, blocks_road: Callable) -> Builder:
+static func build(bridges: Array, rect: Rect2, scale: float, is_open: Callable, blocks_road: Callable, terrain = null) -> Builder:
 	var builder = Builder.new()
 	builder.rect = rect
 	builder.scale = scale
 	builder.is_open = is_open
 	builder.blocks_road = blocks_road
+	builder.terrain = terrain
 	for bridge in bridges:
 		if !Network._box(bridge.leader.points).grow(60.0*scale).intersects(rect):
 			continue
@@ -411,7 +420,7 @@ static func _add_truss(builder, bridge, from, to):
 	if is_stacked:
 		_add_web(builder, stations, func(station, _t): return station.low-0.4*scale, func(station, _t): return station.high-0.4*scale if station.high-station.low > STACKED*scale else null, EDGE*scale, 0.55)
 	elif is_below:
-		_add_web(builder, stations, func(station, t): return max(station.low-DECK*scale-lerpf(MAX_DEPTH, 0.6*MAX_DEPTH, sin(PI*t))*scale, 1.2*scale) if station.low-DECK*scale > (MIN_DEPTH+1.2)*scale else null, func(station, _t): return station.low-DECK*scale, -scale, 0.45, true)
+		_add_web(builder, stations, func(station, t): return max(station.low-DECK*scale-lerpf(MAX_DEPTH, 0.6*MAX_DEPTH, sin(PI*t))*scale, builder.ground_at(station.point)+1.2*scale) if station.low-DECK*scale-builder.ground_at(station.point) > (MIN_DEPTH+1.2)*scale else null, func(station, _t): return station.low-DECK*scale, -scale, 0.45, true)
 	else:
 		_add_through_truss(builder, stations, is_path)
 
@@ -426,7 +435,7 @@ static func _add_web(builder, stations, bottom, top, edge, size, needs_room = fa
 		var heights = [ bottom.call(a, float(i)/count), bottom.call(b, float(i+1)/count), top.call(a, float(i)/count), top.call(b, float(i+1)/count) ]
 		if heights.has(null):
 			continue
-		if needs_room and !builder.is_open.call([ a, b ], min(heights[0], heights[1])):
+		if needs_room and !builder.is_open.call([ a, b ], min(heights[0], heights[1])-builder.ground_at(0.5*(a.point+b.point))):
 			continue
 		for side in range(2):
 			var corners = [ _at(a, side, heights[0], edge), _at(b, side, heights[1], edge), _at(a, side, heights[2], edge), _at(b, side, heights[3], edge) ]
@@ -505,17 +514,20 @@ static func _add_lift_tower(builder, bridge, s, outward, length):
 # Legs reach the ground unless a road is in the way
 static func _add_leg(builder, station, side, top, edge, size, kind = STEEL, is_outer = false):
 	var foot = _at(station, side, 0.0, edge, is_outer)
-	var pier = { position = Vector2(foot.x, foot.z), direction = Vector2(station.normal.y, -station.normal.x), height = max(station.low, builder.scale), width = size*builder.scale }
+	var ground = builder.ground_at(Vector2(foot.x, foot.z))
+	var pier = { position = Vector2(foot.x, foot.z), direction = Vector2(station.normal.y, -station.normal.x), height = max(station.low-ground, builder.scale), width = size*builder.scale }
 	var is_blocked = builder.blocks_road.call(pier)
-	foot.y = max(0.0, station.low-DECK*builder.scale) if is_blocked else 0.0
+	foot.y = max(ground, station.low-DECK*builder.scale) if is_blocked else ground
 	builder.add(foot, Vector3(foot.x, top, foot.z), size, station.normal, kind, !is_blocked)
 
 # Long arches rise above the deck, and short ones carry it from below
 static func _add_arches(builder, bridge):
 	var scale = builder.scale
 	var length = bridge.leader.length
-	var height = _station(bridge, 0.5*length).low-DECK*scale
-	if length < MIN_HIGH_ARCH*scale or bridge.leader.is_path:
+	var middle = _station(bridge, 0.5*length)
+	var height = middle.low-DECK*scale-builder.ground_at(middle.point)
+	# Arches across a deep valley stand below the deck
+	if length < MIN_HIGH_ARCH*scale or bridge.leader.is_path or builder.terrain != null and height > DEEP_VALLEY*length:
 		if height > 2.2*scale:
 			var number = max(1, roundi(length/clamp(6.0*height, 14.0*scale, 60.0*scale)))
 			for i in range(number):
@@ -568,8 +580,9 @@ static func _add_low_arch(builder, bridge, from, to):
 			continue
 		var heights = [ ]
 		for j in [ 0, 1 ]:
-			var under = stations[i+j].low-DECK*scale
-			heights.append(max(0.0, (under-0.5*scale)*sqrt(max(0.0, 1.0-pow(2.0*(i+j)/count-1.0, 2)))))
+			var ground = builder.ground_at(stations[i+j].point)
+			var under = stations[i+j].low-DECK*scale-ground
+			heights.append(ground+max(0.0, (under-0.5*scale)*sqrt(max(0.0, 1.0-pow(2.0*(i+j)/count-1.0, 2)))))
 		var edge = 0.2*scale
 		for side in range(2):
 			var outside = (1 if side == 1 else -1)*a.normal
@@ -589,8 +602,9 @@ static func _place_towers(bridge, scale, usual: Array, steepness) -> Array:
 	var result = [ ]
 	for tower in towers:
 		var station = _station(bridge, tower.s)
-		var has_height = tower.height*scale > station.high+LOWEST_TOWER*scale
-		var top = tower.height*scale if has_height else station.high+clamp(steepness*gap, LOWEST_TOWER*scale, MAX_TOWER*scale)
+		var ground = bridge.leader.parts[0].line.terrain.smooth_at(station.point) if bridge.leader.parts[0].line.terrain != null else 0.0
+		var has_height = ground+tower.height*scale > station.high+LOWEST_TOWER*scale
+		var top = ground+tower.height*scale if has_height else station.high+clamp(steepness*gap, LOWEST_TOWER*scale, MAX_TOWER*scale)
 		result.append({ s = tower.s, station = station, top = top, is_drawn = tower.is_drawn and has_height })
 	return result
 

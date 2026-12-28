@@ -22,6 +22,7 @@ func build(data) -> Mesh:
 	var plain_roofs = meshes.Surfaces.new()
 	var tiled_roofs = meshes.Surfaces.new()
 	for b in data.buildings:
+		var starts = [ walls, plain_roofs, tiled_roofs ].map(func(part): return part.vertices.size())
 		# Churches and parking garages draw their own openings
 		var has_bays = b.has_windows or b.kind in [ Kinds.CHURCH, Kinds.PARKING ]
 		var windows = 1.0/BAYS[b.kind] if has_bays else 0.0
@@ -50,6 +51,15 @@ func build(data) -> Mesh:
 		if b.bottom > 0.1:
 			for piece in b.pieces:
 				plain_roofs.add_flat(piece, b.bottom, b.wall_color, Vector3.DOWN)
+		elif b.get("foundation", 0.0) > 0.0:
+			for ring in b.walls:
+				walls.add(ring.points, b.wall_color, 0.0, 0.5, b.foundation/4.0, 0.0, -b.foundation)
+				walls.add_custom(Vector2.ZERO)
+		if b.get("base", 0.0) != 0.0:
+			for i in range(3):
+				var part = [ walls, plain_roofs, tiled_roofs ][i]
+				for j in range(starts[i], part.vertices.size()):
+					part.vertices[j].y += b.base
 	walls.add_to_mesh(generated_mesh, building_wall_material)
 	plain_roofs.add_to_mesh(generated_mesh, building_roof_material)
 	tiled_roofs.add_to_mesh(generated_mesh, house_roof_material)

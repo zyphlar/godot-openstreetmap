@@ -1,0 +1,321 @@
+extends RefCounted
+
+# Knows how high the ground is around one tile. The converter makes one of these for every tile, and stores its grid in the tile
+# Everything else keeps its height above the ground, and drape adds the ground at the end
+
+# Elevation pictures cover this many tiles in each direction, and every pixel becomes one cell of the grid
+const ZOOM = 14
+const TILES = 4
+const CELLS = 64
+const PIXELS = TILES*CELLS
+# Roads flatten the ground to this distance beside them, in meters
+const SHOULDER = 1.5
+const BLEND = 9.0
+# Leaves the ground at the borders alone, because the neighbors know other roads
+const BORDER = 14.0
+
+var place : Vector2i
+var size : float
+# Returns the units per meter at a row of tiles, which may lie between two of them
+var get_scale : Callable
+var grid = PackedFloat32Array()
+var blocks = { }
+
+func _init(new_place: Vector2i, new_size: float, new_scale: Callable):
+	place = new_place
+	size = new_size
+	get_scale = new_scale
+
+static var pictures = { }
+static var smooth_blocks = { }
+static var lock = Mutex.new()
+const MAX_PICTURES = 24
+const MAX_BLOCKS = 100
+
+static func picture_name(x: int, y: int) -> String:
+	return "%d_%d_%d.png" % [ ZOOM, x, y ]
+
+# Returns the elevation picture as raw bytes, or null where it isn't stored
+static func _picture(x: int, y: int):
+	var key = Vector2i(x, y)
+	if !pictures.has(key):
+		var file = "user://tiles3d/dem/"+picture_name(x, y)
+		var image = Image.new()
+		if !FileAccess.file_exists(file) or image.load_png_from_buffer(FileAccess.get_file_as_bytes(file)) != OK:
+			pictures[key] = null
+		else:
+			image.convert(Image.FORMAT_RGB8)
+			pictures[key] = image.get_data()
+		if pictures.size() > MAX_PICTURES:
+			pictures.erase(pictures.keys()[0])
+	return pictures[key]
+
+# Returns the smooth heights of a tile in meters, with one more row and column than it has cells
+static func _smooth_block(tile: Vector2i) -> PackedFloat32Array:
+	lock.lock()
+	if !smooth_blocks.has(tile):
+		smooth_blocks[tile] = _make_block(tile)
+		if smooth_blocks.size() > MAX_BLOCKS:
+			smooth_blocks.erase(smooth_blocks.keys()[0])
+	var result = smooth_blocks[tile]
+	lock.unlock()
+	return result
+
+static func _make_block(tile: Vector2i) -> PackedFloat32Array:
+	# Corners of the cells lie between four pixels, and sixteen of them make a smooth height
+	var width = CELLS+4
+	var raw = PackedFloat32Array()
+	for row in range(width):
+		var py = tile.y*CELLS+row-2
+		for column in range(width):
+			var px = tile.x*CELLS+column-2
+			var picture = _picture(floori(float(px)/PIXELS), floori(float(py)/PIXELS))
+			if picture == null:
+				raw.append(0.0)
+				continue
+			var i = 3*(posmod(py, PIXELS)*PIXELS+posmod(px, PIXELS))
+			# The pictures also know the floor of the sea
+			raw.append(max(0.0, picture[i]*256.0+picture[i+1]+picture[i+2]/256.0-32768.0))
+	var rows = PackedFloat32Array()
+	for row in range(width):
+		for column in range(CELLS+1):
+			var i = row*width+column
+			rows.append(0.125*(raw[i]+raw[i+3])+0.375*(raw[i+1]+raw[i+2]))
+	var result = PackedFloat32Array()
+	var wide = CELLS+1
+	for row in range(wide):
+		for column in range(wide):
+			var i = row*wide+column
+			result.append(0.125*(rows[i]+rows[i+3*wide])+0.375*(rows[i+wide]+rows[i+2*wide]))
+	return result
+
+# Returns the smooth heights of a tile in units. The scale changes with every row, and neighbors agree at their border
+func _block(offset: Vector2i) -> PackedFloat32Array:
+	if !blocks.has(offset):
+		var heights = _smooth_block(place+offset).duplicate()
+		var i = 0
+		for row in range(CELLS+1):
+			var scale = get_scale.call(place.y+offset.y+float(row)/CELLS)
+			for column in range(CELLS+1):
+				heights[i] *= scale
+				i += 1
+		blocks[offset] = heights
+	return blocks[offset]
+
+# Returns the height of the ground before roads change it, for any place in units from the corner of this tile
+func smooth_at(p: Vector2) -> float:
+	var offset = Vector2i((p/size).floor())
+	return sample(_block(offset), p-size*Vector2(offset), size)
+
+func lowest() -> float:
+	return 0.0 if grid.is_empty() else Array(grid).min()
+
+func highest() -> float:
+	return 0.0 if grid.is_empty() else Array(grid).max()
+
+func ground_at(p: Vector2) -> float:
+	return sample(grid, p, size)
+
+# Makes the grid of this tile, and flattens it across roads. Roads are dictionaries with points and half of their width
+func flatten(roads: Array, scale: float):
+	var smooth = _block(Vector2i.ZERO)
+	var cell = size/CELLS
+	var wide = CELLS+1
+	var best = PackedFloat32Array()
+	var totals = PackedFloat32Array()
+	var sums = PackedFloat32Array()
+	for list in [ best, totals, sums ]:
+		list.resize(wide*wide)
+	for road in roads:
+		# The next corner of the grid also has to be level, or the ground would cut into the edge of the road
+		var inner = road.reach+SHOULDER*scale+0.5*cell
+		var outer = inner+BLEND*scale
+		for i in range(road.points.size()-1):
+			var a = road.points[i]
+			var b = road.points[i+1]
+			var from = ((a.min(b)-outer*Vector2.ONE)/cell).ceil().max(Vector2.ZERO)
+			var to = ((a.max(b)+outer*Vector2.ONE)/cell).floor().min(CELLS*Vector2.ONE)
+			var along = b-a
+			var length = max(along.length_squared(), 0.0001)
+			for row in range(int(from.y), int(to.y)+1):
+				for column in range(int(from.x), int(to.x)+1):
+					var p = cell*Vector2(column, row)
+					var closest = a+clamp((p-a).dot(along)/length, 0.0, 1.0)*along
+					var distance = p.distance_to(closest)
+					if distance >= outer:
+						continue
+					var weight = 1.0-smoothstep(inner, outer, distance)
+					var index = row*wide+column
+					var share = weight*weight/(1.0+distance)
+					best[index] = max(best[index], weight)
+					totals[index] += share
+					sums[index] += share*smooth_at(closest)
+	grid = smooth.duplicate()
+	for row in range(1, CELLS):
+		for column in range(1, CELLS):
+			var i = row*wide+column
+			if best[i] > 0:
+				var border = cell*min(row, column, CELLS-row, CELLS-column)
+				grid[i] = lerpf(smooth[i], sums[i]/max(totals[i], 0.000001), best[i]*smoothstep(0.0, BORDER*scale, border))
+
+# Returns the height of a grid at a place in its tile. Every cell consists of two triangles, and the ground has the same ones
+static func sample(heights: PackedFloat32Array, p: Vector2, tile_size: float) -> float:
+	if heights.is_empty():
+		return 0.0
+	var x = clampf(p.x*CELLS/tile_size, 0.0, CELLS)
+	var y = clampf(p.y*CELLS/tile_size, 0.0, CELLS)
+	var column = mini(int(x), CELLS-1)
+	var row = mini(int(y), CELLS-1)
+	x -= column
+	y -= row
+	var i = row*(CELLS+1)+column
+	var a = heights[i]
+	var d = heights[i+CELLS+2]
+	if x >= y:
+		var b = heights[i+1]
+		return a+x*(b-a)+y*(d-b)
+	var c = heights[i+CELLS+1]
+	return a+y*(c-a)+x*(d-c)
+
+static func normal_at(heights: PackedFloat32Array, p: Vector2, tile_size: float) -> Vector3:
+	if heights.is_empty():
+		return Vector3.UP
+	var reach = 0.75*tile_size/CELLS
+	var across = Vector2(reach, 0.0)
+	var down = Vector2(0.0, reach)
+	return Vector3(sample(heights, p-across, tile_size)-sample(heights, p+across, tile_size), 2.0*reach, sample(heights, p-down, tile_size)-sample(heights, p+down, tile_size)).normalized()
+
+# Returns the ground of a tile as triangles, with a height for every corner
+static func ground_faces(heights: PackedFloat32Array, tile_size: float) -> PackedVector3Array:
+	var result = PackedVector3Array()
+	result.resize(6*CELLS*CELLS)
+	var cell = tile_size/CELLS
+	var next = 0
+	for row in range(CELLS):
+		for column in range(CELLS):
+			var i = row*(CELLS+1)+column
+			var a = Vector3(cell*column, heights[i], cell*row)
+			var b = Vector3(cell*(column+1), heights[i+1], cell*row)
+			var c = Vector3(cell*column, heights[i+CELLS+1], cell*(row+1))
+			var d = Vector3(cell*(column+1), heights[i+CELLS+2], cell*(row+1))
+			for p in [ a, b, d, a, d, c ]:
+				result[next] = p
+				next += 1
+	return result
+
+# Adds the ground below every corner
+static func raise(points: PackedVector3Array, heights: PackedFloat32Array, tile_size: float) -> PackedVector3Array:
+	if heights.is_empty():
+		return points
+	for i in range(points.size()):
+		var p = points[i]
+		p.y += sample(heights, Vector2(p.x, p.z), tile_size)
+		points[i] = p
+	return points
+
+# Lays the triangles of a surface on the ground and cuts them wherever the ground bends. Triangles marked in is_stiff only move up
+static func drape(arrays: Array, heights: PackedFloat32Array, tile_size: float, is_stiff = PackedByteArray()) -> Array:
+	var points : PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	if heights.is_empty() or points.is_empty():
+		return arrays
+	var kinds = [ Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2 ].filter(func(kind): return arrays[kind] != null and !arrays[kind].is_empty())
+	var result = arrays.duplicate()
+	for kind in [ Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL ]+kinds:
+		result[kind] = arrays[kind].slice(0, 0)
+	var out : PackedVector3Array = result[Mesh.ARRAY_VERTEX]
+	var normals : PackedVector3Array = result[Mesh.ARRAY_NORMAL]
+	var old_normals : PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	# Lists the triangle and the weights of its corners for every new corner
+	var sources = PackedInt32Array()
+	var weights = PackedVector3Array()
+	var factor = CELLS/tile_size
+	for i in range(0, points.size(), 3):
+		var a = points[i]
+		var b = points[i+1]
+		var c = points[i+2]
+		var pa = factor*Vector2(a.x, a.z)
+		var pb = factor*Vector2(b.x, b.z)
+		var pc = factor*Vector2(c.x, c.z)
+		var low = pa.min(pb).min(pc)
+		var high = pa.max(pb).max(pc)
+		var cell = (low+0.001*Vector2.ONE).floor()
+		var is_whole = (is_stiff.size() > i/3 and is_stiff[i/3] == 1) or high.x <= 0 or high.y <= 0 or low.x >= CELLS or low.y >= CELLS
+		if !is_whole and high.x < cell.x+1.001 and high.y < cell.y+1.001:
+			var sides = [ (pa.x-cell.x)-(pa.y-cell.y), (pb.x-cell.x)-(pb.y-cell.y), (pc.x-cell.x)-(pc.y-cell.y) ]
+			is_whole = min(sides[0], sides[1], sides[2]) > -0.001 or max(sides[0], sides[1], sides[2]) < 0.001
+		if is_whole:
+			for corner in [ [ a, Vector3(1, 0, 0) ], [ b, Vector3(0, 1, 0) ], [ c, Vector3(0, 0, 1) ] ]:
+				out.append(corner[0])
+				sources.append(i)
+				weights.append(corner[1])
+			continue
+		for piece in _cut([ [ pa, Vector3(1, 0, 0) ], [ pb, Vector3(0, 1, 0) ], [ pc, Vector3(0, 0, 1) ] ], low, high):
+			for j in range(2, piece.size()):
+				for corner in [ piece[0], piece[j-1], piece[j] ]:
+					var weight = corner[1]
+					out.append(weight.x*a+weight.y*b+weight.z*c)
+					sources.append(i)
+					weights.append(weight)
+	for i in range(out.size()):
+		var p = out[i]
+		var source = sources[i]
+		var normal = old_normals[source]
+		normals.append(normal_at(heights, Vector2(p.x, p.z), tile_size) if normal.y > 0.99 and !(is_stiff.size() > source/3 and is_stiff[source/3] == 1) else normal)
+		p.y += sample(heights, Vector2(p.x, p.z), tile_size)
+		out[i] = p
+	result[Mesh.ARRAY_VERTEX] = out
+	result[Mesh.ARRAY_NORMAL] = normals
+	for kind in kinds:
+		var old = arrays[kind]
+		var new = result[kind]
+		for i in range(sources.size()):
+			var source = sources[i]
+			var weight = weights[i]
+			new.append(weight.x*old[source]+weight.y*old[source+1]+weight.z*old[source+2])
+		result[kind] = new
+	return result
+
+# Cuts a polygon along the lines of the grid. Its corners are in cells, each with its weights
+static func _cut(polygon: Array, low: Vector2, high: Vector2) -> Array:
+	var result = [ ]
+	var rest = polygon
+	for column in range(maxi(floori(low.x)+1, 1), mini(ceili(high.x), CELLS)+1):
+		var is_last = column >= mini(ceili(high.x), CELLS)
+		var halves = [ rest, [ ] ] if is_last else _split(rest, Vector2.RIGHT, column)
+		rest = halves[1]
+		var strip = halves[0]
+		if strip.size() > 2:
+			for row in range(maxi(floori(low.y)+1, 1), mini(ceili(high.y), CELLS)+1):
+				var is_end = row >= mini(ceili(high.y), CELLS)
+				var parts = [ strip, [ ] ] if is_end else _split(strip, Vector2.DOWN, row)
+				strip = parts[1]
+				if parts[0].size() > 2:
+					for piece in _split(parts[0], Vector2(1, -1), column-row):
+						if piece.size() > 2:
+							result.append(piece)
+				if strip.size() < 3:
+					break
+		if rest.size() < 3:
+			break
+	return result
+
+# Returns the parts of a polygon before and behind a line
+static func _split(polygon: Array, axis: Vector2, distance: float) -> Array:
+	var before = [ ]
+	var behind = [ ]
+	var last = polygon[-1]
+	var last_side = last[0].dot(axis)-distance
+	for corner in polygon:
+		var side = corner[0].dot(axis)-distance
+		if (side > 0.0001 and last_side < -0.0001) or (side < -0.0001 and last_side > 0.0001):
+			var t = last_side/(last_side-side)
+			var middle = [ last[0].lerp(corner[0], t), last[1].lerp(corner[1], t) ]
+			before.append(middle)
+			behind.append(middle)
+		if side <= 0.0001:
+			before.append(corner)
+		if side >= -0.0001:
+			behind.append(corner)
+		last = corner
+		last_side = side
+	return [ before, behind ]

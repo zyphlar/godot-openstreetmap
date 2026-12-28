@@ -1,5 +1,7 @@
 extends GPUParticles3D
 
+const Terrain = preload("res://addons/openstreetmap/terrain.gd")
+
 @export var mesh : Mesh
 @export var spacing : float = 1.0
 @export_range(0.0,1.0) var random: float = 1.0
@@ -25,6 +27,16 @@ func _ready():
 
 func set_ground_texture(t):
 	process_material.set_shader_parameter("splatmap", t)
+
+# Tells the plants how high the ground is
+func set_terrain(terrain):
+	var has_hills = !terrain.grid.is_empty()
+	process_material.set_shader_parameter("has_hills", has_hills)
+	if has_hills:
+		var wide = Terrain.CELLS+1
+		var picture = Image.create_from_data(wide, wide, false, Image.FORMAT_RF, terrain.grid.to_byte_array())
+		process_material.set_shader_parameter("hills", ImageTexture.create_from_image(picture))
+	visibility_aabb = AABB(Vector3(0, terrain.lowest(), 0), Vector3(osm.TILE_SIZE, 2.0+terrain.highest()-terrain.lowest(), osm.TILE_SIZE))
 
 func set_center(p):
 	var x1 = p.x-distance

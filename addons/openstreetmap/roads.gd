@@ -2,6 +2,7 @@ extends MeshInstance3D
 
 # Draws the road network of a tile with its lanes, markings, curbs, sidewalks and crossings
 
+const Terrain = preload("res://addons/openstreetmap/terrain.gd")
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
@@ -66,6 +67,9 @@ var height = 0.0
 # The shader sorts surfaces by their height above this, so set it for everything that has a height of its own
 var ground = 0.0
 var sort_layers
+# Triangles of bridges and ramps stay straight, and all others follow the bends of the ground
+var is_stiff = PackedByteArray()
+var is_bridge = false
 # Set this to a raised piece, and everything that gets added follows its slope
 var slope_piece = null
 var slope_index = 0
@@ -84,6 +88,8 @@ func build(data) -> Mesh:
 	colors = PackedColorArray()
 	uvs = PackedVector2Array()
 	sort_layers = PackedVector2Array()
+	is_stiff = PackedByteArray()
+	is_bridge = false
 	ground = base_height
 	for lot in network.lots:
 		height = base_height+PARKING_LAYER
@@ -109,6 +115,7 @@ func build(data) -> Mesh:
 		for i in range(0, indexes.size(), 3):
 			add_triangle(area.points[indexes[i]], area.points[indexes[i+1]], area.points[indexes[i+2]], SURFACES[area.surface])
 	for piece in network.pieces:
+		is_bridge = false
 		slope_piece = piece if piece.is_raised else null
 		slope_index = 0
 		ground = base_height+piece.layer*BRIDGE_LAYER
@@ -122,6 +129,7 @@ func build(data) -> Mesh:
 	slope_piece = null
 	for junction in network.junctions:
 		ground = base_height+junction.layer*BRIDGE_LAYER
+		is_bridge = junction.is_raised
 		add_junction(junction)
 	if vertices.is_empty():
 		return null
@@ -135,6 +143,7 @@ func build(data) -> Mesh:
 	surface_array[Mesh.ARRAY_COLOR] = colors
 	surface_array[Mesh.ARRAY_TEX_UV] = uvs
 	surface_array[Mesh.ARRAY_TEX_UV2] = sort_layers
+	surface_array = Terrain.drape(surface_array, data.terrain.grid, data.terrain.size, is_stiff)
 	var result = ArrayMesh.new()
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
 	result.surface_set_material(0, material)
@@ -176,6 +185,8 @@ func add_access_aisle(points: PackedVector2Array):
 func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vector2.ZERO, uv_b = Vector2.ZERO, uv_c = Vector2.ZERO, raises = Vector3.ZERO):
 	if slope_piece != null and raises == Vector3.ZERO:
 		raises = Vector3(slope_height(a), slope_height(b), slope_height(c))
+		is_bridge = !Network.is_on_ground(slope_piece, slope_index)
+	is_stiff.append(int(is_bridge))
 	vertices.append(Vector3(a.x, height+raises.x, a.y))
 	uvs.append(uv_a)
 	if (b-a).cross(c-a) > 0:
@@ -212,7 +223,7 @@ func slope_height(p: Vector2) -> float:
 	var along = positions[i+1]-a
 	var t = clamp((p-a).dot(along)/along.length_squared(), 0.0, 1.0)
 	var offset = (p-a-t*along).dot(Network._normal(along.normalized()))
-	return lerp(slope_piece.heights[i]+offset*slope_piece.tilts[i], slope_piece.heights[i+1]+offset*slope_piece.tilts[i+1], t)
+	return lerp(slope_piece.heights[i]+offset*slope_piece.tilts[i], slope_piece.heights[i+1]+offset*slope_piece.tilts[i+1], t)+Network.slant_at(slope_piece, i, t, p)
 
 func segment_distance(positions: PackedVector2Array, i: int, p: Vector2) -> float:
 	return p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, positions[i], positions[i+1]))
@@ -252,8 +263,13 @@ func add_strip(piece, from: float, to: float, left: int, left_extra: float, righ
 		var h1 = lerp(piece.heights[i], piece.heights[i+1], t1)
 		var tilt0 = lerp(piece.tilts[i], piece.tilts[i+1], t0)
 		var tilt1 = lerp(piece.tilts[i], piece.tilts[i+1], t1)
-		add_triangle(p0+n0*l0, p0+n0*r0, p1+n1*r1, color, Vector2(u0, 0), Vector2(u0, v), Vector2(u1, v), Vector3(h0+l0*tilt0, h0+r0*tilt0, h1+r1*tilt1))
-		add_triangle(p0+n0*l0, p1+n1*r1, p1+n1*l1, color, Vector2(u0, 0), Vector2(u1, v), Vector2(u1, 0), Vector3(h0+l0*tilt0, h1+r1*tilt1, h1+l1*tilt1))
+		var corners = [ p0+n0*l0, p0+n0*r0, p1+n1*r1, p1+n1*l1 ]
+		var raises = [ h0+l0*tilt0, h0+r0*tilt0, h1+r1*tilt1, h1+l1*tilt1 ]
+		for j in range(4 if piece.is_raised else 0):
+			raises[j] += Network.slant_at(piece, i, t0 if j < 2 else t1, corners[j])
+		is_bridge = piece.is_raised and !Network.is_on_ground(piece, i)
+		add_triangle(corners[0], corners[1], corners[2], color, Vector2(u0, 0), Vector2(u0, v), Vector2(u1, v), Vector3(raises[0], raises[1], raises[2]))
+		add_triangle(corners[0], corners[2], corners[3], color, Vector2(u0, 0), Vector2(u1, v), Vector2(u1, 0), Vector3(raises[0], raises[2], raises[3]))
 
 func add_piece(piece):
 	# Tucks both ends under the junctions so that no ground shows through the seams
@@ -335,6 +351,7 @@ func curb_gaps(gaps: Array, end: float) -> Array:
 # Draws a vertical quad that can be seen from both sides
 func add_face(a: Vector2, b: Vector2, raise_a: float, raise_b: float, top: float):
 	var corners = [ Vector3(a.x, height+raise_a, a.y), Vector3(b.x, height+raise_b, b.y), Vector3(b.x, height+raise_b+top, b.y), Vector3(a.x, height+raise_a+top, a.y) ]
+	is_stiff.append_array([ is_bridge, is_bridge, is_bridge, is_bridge ])
 	for i in [ 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 ]:
 		vertices.append(corners[i])
 		uvs.append(Vector2.ZERO)
@@ -352,6 +369,7 @@ func add_curb_faces(piece, from: float, to: float, edge: int, outer: int, side: 
 		var s1 = min(to, piece.s[i+1])
 		var h0 = Network.height_at(piece, s0, piece.bounds[i][edge])
 		var h1 = Network.height_at(piece, s1, piece.bounds[i+1][edge])
+		is_bridge = piece.is_raised and !Network.is_on_ground(piece, i)
 		add_face(lane_edge(piece, i, edge, s0, 0.0), lane_edge(piece, i, edge, s1, 0.0), h0, h1, top)
 		# The back shows behind the sidewalk, or behind the curb without one
 		var back = behind if edge == outer else 0.0

@@ -15,5 +15,5 @@ func update_data(data):
 	multimesh.instance_count = positions.size()
 	for i in range(positions.size()):
 		var p = positions[i]
-		multimesh.set_instance_transform(i, Transform3D().translated(Vector3(p.x, 0, p.y)))
+		multimesh.set_instance_transform(i, Transform3D().translated(Vector3(p.x, data.terrain.ground_at(p), p.y)))
 

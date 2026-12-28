@@ -72,7 +72,8 @@ func warm_up():
 	var brake_lights = get_node_or_null("Car/BackLights")
 	var overview = Camera3D.new()
 	add_child(overview)
-	overview.look_at_from_position(Vector3(0, 1500, 0), Vector3.ZERO, Vector3.FORWARD)
+	var height = map.ground_at(Vector2.ZERO)
+	overview.look_at_from_position(Vector3(0, 1500+height, 0), Vector3(0, height, 0), Vector3.FORWARD)
 	overview.set_orthogonal(2*(2*map.size+1)*osm.TILE_SIZE, 1.0, 3000.0)
 	get_viewport().disable_3d = false
 	for camera in [ overview, view ]:
@@ -137,8 +138,9 @@ func follow_heights():
 
 # Puts the car or person back on the ground after a fall through it
 func rescue(body):
-	if body.position.y < BOTTOM:
-		body.position.y = 0.5
+	var ground = map.ground_at(Vector2(body.position.x, body.position.z)) if map != null else 0.0
+	if body.position.y < ground+BOTTOM:
+		body.position.y = ground+0.5
 		body.set("linear_velocity", Vector3.ZERO)
 		body.set("velocity", Vector3.ZERO)
 		body.reset_physics_interpolation()

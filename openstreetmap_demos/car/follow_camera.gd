@@ -33,6 +33,10 @@ func _physics_process(dt):
 		delta.y = min_height
 
 	pos = target + delta
+	# Hills must not cover the camera
+	var map = get_tree().current_scene.get_node_or_null("Map") if get_tree().current_scene != null else null
+	if map != null and osm.terrain:
+		pos.y = max(pos.y, map.ground_at(Vector2(pos.x, pos.z))+0.7)
 
 	look_at_from_position(pos,target,up)
 

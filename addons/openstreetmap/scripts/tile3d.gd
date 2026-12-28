@@ -8,6 +8,7 @@ var osm_y
 var data = {}
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+const Terrain = preload("res://addons/openstreetmap/terrain.gd")
 const DrawGround = preload("res://addons/openstreetmap/draw_ground.gd")
 const TrafficLanes = preload("res://addons/openstreetmap/traffic_lanes.gd")
 
@@ -190,6 +191,11 @@ static func read_twm(twm_file_name) -> Dictionary:
 	result.artworks = file.get_var()
 	# Outlines of rivers and lakes that have a file of their own
 	result.areas = file.get_var()
+	result.terrain = Terrain.new(Vector2i.ZERO, osm.TILE_SIZE, Callable())
+	if file.get_position() < file.get_size():
+		result.terrain.grid = file.get_var()
+		for piece in result.road_network.pieces+result.road_network.tracks:
+			piece.terrain = result.terrain
 	return result
 
 # Draws one map object per frame, and starts with those that cars and people stand on. Loading screens get the whole tile at once
@@ -200,6 +206,8 @@ func show_data(new_data, built_objects = { }):
 	objects.sort_custom(func(a, b): return a is CollisionObject3D and !(b is CollisionObject3D))
 	for c in objects:
 		c.show()
+		if c.has_method("set_terrain"):
+			c.set_terrain(data.terrain)
 		if built_objects.has(c.scene_file_path):
 			c.show_built(built_objects[c.scene_file_path])
 		else:

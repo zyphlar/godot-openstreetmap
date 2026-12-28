@@ -485,6 +485,14 @@ func count_missing_tiles() -> int:
 func is_center_missing() -> bool:
 	return tiles.any(func(t): return t.is_visible() and t.x == x and t.y == y and t.data.is_empty())
 
+# Returns the height of the ground at a position in the scene, and zero while its tile still loads
+func ground_at(p: Vector2) -> float:
+	var place = (reference_position+p/osm.TILE_SIZE).floor()
+	for t in tiles:
+		if t.x == int(place.x) and t.y == int(place.y) and t.data.has("terrain"):
+			return t.data.terrain.ground_at(p-Vector2(t.position.x, t.position.z))
+	return 0.0
+
 # Returns the height of the top road at a position in the scene, or null while its tile still loads
 func height_at(p: Vector2):
 	var place = (reference_position+p/osm.TILE_SIZE).floor()
@@ -495,12 +503,18 @@ func height_at(p: Vector2):
 	for t in tiles:
 		if !t.is_visible() or !t.data.has("road_network"):
 			continue
-		is_loaded = is_loaded or (t.x == int(place.x) and t.y == int(place.y))
+		var local = p-Vector2(t.position.x, t.position.z)
+		if t.x == int(place.x) and t.y == int(place.y):
+			is_loaded = true
+			ground = t.data.terrain.ground_at(local)
+	for t in tiles if is_loaded else [ ]:
+		if !t.is_visible() or !t.data.has("road_network"):
+			continue
 		var local = p-Vector2(t.position.x, t.position.z)
 		for deck in t.data.deck_grid.get(Vector2i((local/Bridges.CELL).floor()), [ ]):
-			var corners = Bridges.corners(deck, 0.0)
+			var corners = Bridges.corners(deck, 0.0).map(func(corner): return corner+Vector3(0, t.data.terrain.ground_at(Vector2(corner.x, corner.z)), 0))
 			for triangle in [ [ 0, 1, 3 ], [ 0, 3, 2 ] ]:
-				var hit = Geometry3D.ray_intersects_triangle(Vector3(local.x, 1000, local.y), Vector3.DOWN, corners[triangle[0]], corners[triangle[1]], corners[triangle[2]])
+				var hit = Geometry3D.ray_intersects_triangle(Vector3(local.x, 10000, local.y), Vector3.DOWN, corners[triangle[0]], corners[triangle[1]], corners[triangle[2]])
 				if hit != null and Cuttings.is_cut(deck.heights):
 					ground = ground if deck.get("is_covered", false) else min(ground, hit.y)
 				elif hit != null:

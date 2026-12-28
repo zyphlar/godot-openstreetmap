@@ -17,6 +17,9 @@ const LIFT = 0.03
 const CELL = 6.0
 
 # Returns the lanes, those that begin at every OSM node, those that begin at the tile border, and the total length for each kind of user
+# Points on hills are this many units apart
+const GROUND_STEP = 6.0
+
 static func build(network: Dictionary) -> Dictionary:
 	var result = { lanes = [ ], starts = { }, borders = { }, lengths = { CAR: 0.0, CYCLIST: 0.0, PEDESTRIAN: 0.0 }, scale = network.scale, drive_on_left = network.drive_on_left, rails = [ ], rail_ends = { } }
 	for index in range(network.pieces.size()):
@@ -43,14 +46,18 @@ static func _add_rail(result, track):
 			if is_part:
 				if run.is_empty():
 					run_start = track.s[i]
-					run.append(_rail_point(track, i, result.scale))
-				run.append(_rail_point(track, i+1, result.scale))
+					run.append(_rail_point(track, i, 0.0, result.scale))
+				var steps = 1 if track.get("terrain") == null else ceili((track.s[i+1]-track.s[i])/GROUND_STEP)
+				for step in range(1, steps+1):
+					run.append(_rail_point(track, i, float(step)/steps, result.scale))
 			if !run.is_empty() and (!is_part or i == track.visible.size()-1):
 				_finish_rail(result, track, run, run_start)
 				run = PackedVector3Array()
 
-static func _rail_point(track, i, scale) -> Vector3:
-	return Vector3(track.positions[i].x, track.heights[i]+Railways.RAIL_TOP*scale, track.positions[i].y)
+static func _rail_point(track, i, t, scale) -> Vector3:
+	var p = track.positions[i].lerp(track.positions[i+1], t)
+	var ground = track.terrain.ground_at(p)+Network.slant_at(track, i, t, p) if track.get("terrain") != null else 0.0
+	return Vector3(p.x, ground+lerp(track.heights[i], track.heights[i+1], t)+Railways.RAIL_TOP*scale, p.y)
 
 static func _finish_rail(result, track, run, run_start):
 	var lengths = lengths_of(run)
@@ -120,7 +127,10 @@ static func _add_lane(result, piece, index, first, second, column, side, forward
 			if run.is_empty():
 				run_start = begin
 				run.append(_point(piece, i-1, begin, column, side))
-			run.append(_point(piece, i-1, end, column, side))
+			# Lanes on the ground follow its bends
+			var steps = 1 if piece.get("terrain") == null else ceili((end-begin)/GROUND_STEP)
+			for step in range(1, steps+1):
+				run.append(_point(piece, i-1, lerp(begin, end, float(step)/steps), column, side))
 		if !run.is_empty() and (i == last or piece.visible[i] == 0 or piece.s[i] >= to):
 			_finish_lane(result, piece, index, run, run_start, min(to, piece.s[i]), first, second, forward, users, options)
 			run = PackedVector3Array()
@@ -129,7 +139,8 @@ static func _point(piece, i, s, column, side) -> Vector3:
 	var t = clamp(inverse_lerp(piece.s[i], piece.s[i+1], s), 0.0, 1.0)
 	var offset = lerp(lerp(piece.bounds[i][column], piece.bounds[i][column+1], side), lerp(piece.bounds[i+1][column], piece.bounds[i+1][column+1], side), t)
 	var p = piece.positions[i].lerp(piece.positions[i+1], t)+offset*piece.offsets[i].lerp(piece.offsets[i+1], t)
-	return Vector3(p.x, LIFT+lerp(piece.heights[i]+offset*piece.tilts[i], piece.heights[i+1]+offset*piece.tilts[i+1], t), p.y)
+	var ground = piece.terrain.ground_at(p)+Network.slant_at(piece, i, t, p) if piece.get("terrain") != null else 0.0
+	return Vector3(p.x, ground+LIFT+lerp(piece.heights[i]+offset*piece.tilts[i], piece.heights[i+1]+offset*piece.tilts[i+1], t), p.y)
 
 static func _finish_lane(result, piece, index, run, run_start, run_end, from_node, to_node, forward, users, options):
 	if !forward:

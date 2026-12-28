@@ -26,8 +26,9 @@ static func smooth(raised: Array, scale: float):
 				continue
 			var left = piece.bounds[i][0]
 			var right = piece.bounds[i][-1]
-			var from = _blend(piece.positions[i]+left*piece.offsets[i], piece.heights[i], near, scale)
-			var to = _blend(piece.positions[i]+right*piece.offsets[i], piece.heights[i], near, scale)
+			var ground = piece.grounds[i] if i < piece.grounds.size() else 0.0
+			var from = _blend(piece.positions[i]+left*piece.offsets[i], piece.heights[i]+ground, near, scale)-ground
+			var to = _blend(piece.positions[i]+right*piece.offsets[i], piece.heights[i]+ground, near, scale)-ground
 			tilts[i] = (to-from)/max(right-left, 0.1)
 			heights[i] = from-left*tilts[i]
 		results.append([ heights, tilts ])
@@ -48,7 +49,10 @@ static func neighbors(piece, raised: Array) -> Array:
 # Returns the height at any point of a junction between the given pieces
 static func height_at(p: Vector2, ends: Array, raised: Array, scale: float) -> float:
 	var box = Rect2(p, Vector2.ZERO)
-	return _junction_height(p, _parts_near(ends, box, scale, true), _parts_near(raised.filter(func(piece): return piece.level > 0 and piece.area.has_point(p)), box, scale), scale)
+	return _junction_height(p, _parts_near(ends, box, scale, true), _parts_near(raised.filter(func(piece): return piece.level > 0 and piece.area.has_point(p)), box, scale), scale)-_ground_at(ends, p)
+
+static func _ground_at(ends: Array, p: Vector2) -> float:
+	return ends[0].terrain.ground_at(p) if ends[0].get("terrain") != null else 0.0
 
 static func _junction_height(p: Vector2, ends: Array, near: Array, scale: float) -> float:
 	var nearest = INF
@@ -97,7 +101,8 @@ static func ring_heights(center: Vector2, points: PackedVector2Array, rings: int
 	for ring in range(rings+1):
 		var heights = PackedFloat32Array()
 		for p in points:
-			heights.append(_junction_height(center.lerp(p, float(ring)/rings), own, near, scale))
+			var place = center.lerp(p, float(ring)/rings)
+			heights.append(_junction_height(place, own, near, scale)-_ground_at(ends, place))
 		result.append(heights)
 	return result
 
@@ -137,4 +142,4 @@ static func _locate(p: Vector2, part) -> Vector3:
 	var across = offset.dot(Vector2(-direction.y, direction.x))
 	var left = lerp(piece.bounds[closest][0], piece.bounds[closest+1][0], closest_t)
 	var right = lerp(piece.bounds[closest][-1], piece.bounds[closest+1][-1], closest_t)
-	return Vector3(max(0.0, left-across, across-right), abs(offset.dot(direction)), lerp(piece.heights[closest], piece.heights[closest+1], closest_t))
+	return Vector3(max(0.0, left-across, across-right), abs(offset.dot(direction)), lerp(piece.heights[closest], piece.heights[closest+1], closest_t)+(0.0 if piece.grounds.is_empty() else lerp(piece.grounds[closest], piece.grounds[closest+1], closest_t)))

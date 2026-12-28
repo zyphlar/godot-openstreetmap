@@ -203,7 +203,7 @@ func build(data) -> Mesh:
 # The shader reads how metallic and how rough a shape is from the UV, and draws a picture where the alpha of the color is zero
 static func add_artwork(shapes, artwork, scale: float):
 	var back = -Vector3(artwork.direction.x, 0, artwork.direction.y)
-	var place = Transform3D(Basis(Vector3.UP.cross(back), Vector3.UP, back), Vector3(artwork.position.x, artwork.bottom, artwork.position.y))
+	var place = Transform3D(Basis(Vector3.UP.cross(back), Vector3.UP, back), Vector3(artwork.position.x, artwork.bottom+artwork.get("base", 0.0), artwork.position.y))
 	shapes.frame = place.scaled_local(scale*Vector3.ONE)
 	shapes.color = artwork.color
 	shapes.uv = Vector2(0.4, 0.42) if artwork.is_metal else Vector2(0.0, 0.8)
@@ -430,7 +430,7 @@ static func add_block(shapes, artwork, scale: float):
 	for p in points:
 		depth = max(depth, 2.0*abs((p-artwork.position).dot(normal)))
 	var back = -Vector3(normal.x, 0, normal.y)
-	shapes.frame = Transform3D(Basis(Vector3.UP.cross(back), Vector3.UP, back), Vector3(artwork.position.x, artwork.bottom, artwork.position.y)).scaled_local(scale*Vector3.ONE)
+	shapes.frame = Transform3D(Basis(Vector3.UP.cross(back), Vector3.UP, back), Vector3(artwork.position.x, artwork.bottom+artwork.get("base", 0.0), artwork.position.y)).scaled_local(scale*Vector3.ONE)
 	var width = from.distance_to(to)/scale
 	depth = clamp(depth/scale, 0.5, 0.5*width)
 	var height = artwork.height/scale

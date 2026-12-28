@@ -36,5 +36,5 @@ func update_data(data):
 		var object = objects[object_index][object_count[object_index]]
 		object_count[object_index] += 1
 		# Set the whole transform because pooled objects keep the one from their previous tile
-		object.transform = Transform3D(Basis(Vector3.UP, (p.x+p.y)*6.28), Vector3(p.x, 0, p.y))
+		object.transform = Transform3D(Basis(Vector3.UP, (p.x+p.y)*6.28), Vector3(p.x, data.terrain.ground_at(p), p.y))
 		add_child(object)

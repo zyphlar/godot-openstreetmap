@@ -32,7 +32,7 @@ const MIN_ANGLE = 0.25
 const MAX_ARM = 11.0
 
 # Returns a piece for every track, with embedded set for the segments that lie on a road
-static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, road_pieces: Array, rect: Rect2, scale: float) -> Array:
+static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, road_pieces: Array, rect: Rect2, scale: float, terrain = null) -> Array:
 	var pieces = [ ]
 	var uses = { }
 	var grid = Network._segment_grid(road_pieces, Network.CELL*scale) if !ways.is_empty() else { }
@@ -57,6 +57,7 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 			is_main = way.tags.get("usage", "") in MAIN_USES and !way.tags.has("service") and way.tags.railway in [ "rail", "light_rail" ],
 		}
 		var piece = Network._make_piece(road, refs, nodes, 0.0)
+		piece.terrain = terrain
 		piece.extra_stations = _road_borders(piece, grid, scale)
 		Network._add_stations(piece, rect, scale)
 		if piece.visible.has(1) or piece.is_raised:

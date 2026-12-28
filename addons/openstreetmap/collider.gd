@@ -5,6 +5,7 @@ extends StaticBody3D
 @export var bridges : bool = true
 
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
+const Terrain = preload("res://addons/openstreetmap/terrain.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 
 # Tiles overlap a little to leave no seams between them
@@ -26,12 +27,20 @@ func update_data(data):
 
 # Tiles call this outside the main thread, so it only returns the faces
 func build(data) -> Dictionary:
-	return { ground = ground_faces(data.road_network.ground), bridges = Bridges.collision_faces(data.road_network) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data) if walls else PackedVector3Array() }
+	return { ground = ground_faces(data.road_network.ground, data.terrain), bridges = Bridges.collision_faces(data.road_network, data.terrain) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data) if walls else PackedVector3Array() }
 
-static func ground_faces(triangles: PackedVector2Array) -> PackedVector3Array:
+static func ground_faces(triangles: PackedVector2Array, terrain) -> PackedVector3Array:
 	var faces = PackedVector3Array()
+	if triangles.is_empty() and !terrain.grid.is_empty():
+		return Terrain.ground_faces(terrain.grid, terrain.size)
 	for p in triangles:
 		faces.append(Vector3(p.x, 0, p.y))
+	if !faces.is_empty() and !terrain.grid.is_empty():
+		var arrays = [ ]
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = faces
+		arrays[Mesh.ARRAY_NORMAL] = faces.duplicate()
+		return Terrain.drape(arrays, terrain.grid, terrain.size)[Mesh.ARRAY_VERTEX]
 	return faces
 
 # Streets below the ground need openings, and everywhere else a solid block is safer
@@ -76,7 +85,7 @@ static func artwork_faces(data) -> PackedVector3Array:
 			var from = artwork.position+half*Vector2(1, 1).rotated(0.5*PI*i)
 			var to = artwork.position+half*Vector2(1, 1).rotated(0.5*PI*(i+1))
 			for corner in [ [ from, 0 ], [ from, 3 ], [ to, 0 ], [ from, 3 ], [ to, 3 ], [ to, 0 ] ]:
-				faces.append(Vector3(corner[0].x, corner[1], corner[0].y))
+				faces.append(Vector3(corner[0].x, corner[1]+artwork.get("base", 0.0), corner[0].y))
 	return faces
 
 # Walls end at the eave because roads on bridges may pass above low buildings
@@ -94,6 +103,6 @@ static func wall_faces(buildings: Array) -> PackedVector3Array:
 					var to = wall[1]
 					var corners = [ Vector3(from.x, wall[2], from.y), Vector3(from.x, wall[3], from.y), Vector3(to.x, wall[2], to.y), Vector3(to.x, wall[3], to.y) ]
 					for i in [ 0, 1, 2, 1, 3, 2 ]:
-						faces.append(corners[i])
+						faces.append(corners[i]+Vector3(0, b.get("base", 0.0)-(b.get("foundation", 0.0) if wall[2] <= 0.0 and i in [ 0, 2 ] else 0.0), 0))
 				p1 = p2
 	return faces
