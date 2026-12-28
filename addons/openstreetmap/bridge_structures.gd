@@ -42,7 +42,7 @@ static func plan(ways: Dictionary, nodes: Dictionary, elevations: Dictionary, sc
 	var lines = [ ]
 	for id in ways:
 		var way = ways[id]
-		if elevations.has(id) and Elevation.is_bridge(way.tags) and way.refs.size() > 1 and (way.tags.has("highway") or way.tags.get("railway", "") in Elevation.RAILWAYS):
+		if elevations.has(id) and (Elevation.is_bridge(way.tags) or Elevation.is_rail_bridge(way.tags)) and way.refs.size() > 1:
 			lines.append(_make_line(id, way, types.get(id, ""), nodes, elevations[id], scale, drive_on_left))
 	var chains = _make_chains(lines)
 	# Roads lead, then the longest, and every tile has to pick the same one
@@ -84,7 +84,7 @@ static func _types_of(ways, nodes) -> Dictionary:
 		var inside = [ ]
 		for other in ways:
 			var way = ways[other]
-			if (way.tags.has("highway") or way.tags.has("railway")) and Elevation.is_bridge(way.tags) and way.refs.size() > 1:
+			if (Elevation.is_bridge(way.tags) or Elevation.is_rail_bridge(way.tags)) and way.refs.size() > 1:
 				var points = Network._points(way.refs, nodes)
 				var distances = Network._distances(points)
 				if [ 0.2, 0.5, 0.8 ].all(func(t):
@@ -235,7 +235,7 @@ static func _station(bridge, s) -> Dictionary:
 	s = clamp(s, 0.0, bridge.leader.length)
 	var point = _point_on(bridge.leader.points, bridge.leader.distances, s)
 	var normal = Network._normal(_direction_at(bridge.leader, s))
-	var station = { s = s, point = point, normal = normal, left = INF, right = -INF, outer_left = INF, outer_right = -INF, low = INF, high = -INF, lanes = 0 }
+	var station = { s = s, point = point, normal = normal, left = INF, right = -INF, outer_left = INF, outer_right = -INF, low = INF, high = -INF, lanes = 0, decks = [ ] }
 	for chain in bridge.chains:
 		var beside = _beside(chain, point, normal)
 		if beside == null:
@@ -249,7 +249,12 @@ static func _station(bridge, s) -> Dictionary:
 		station.low = min(station.low, beside.height)
 		station.high = max(station.high, beside.height)
 		station.lanes += beside.lanes
+		station.decks.append(beside)
 	return station
+
+# Decks beside each other can differ in height too, but only stacked ones cover each other
+static func _is_stacked(station, scale) -> bool:
+	return station.decks.any(func(a): return station.decks.any(func(b): return a.height-b.height > STACKED*scale and min(a.right, b.right)-max(a.left, b.left) > 0.5*(b.right-b.left)))
 
 # Lists stations that share their edges, which keeps a span straight even where the lanes change
 static func _span(bridge, from, to, count) -> Array:
@@ -355,7 +360,7 @@ static func _add_truss(builder, bridge, from, to):
 	if !Rect2(builder.rect).grow(60.0*scale).intersects(Rect2(stations[0].point, Vector2.ZERO).expand(stations[-1].point).grow(1.0)):
 		return
 	var middle = stations[count/2]
-	var is_stacked = middle.high-middle.low > STACKED*scale
+	var is_stacked = _is_stacked(middle, scale)
 	var is_below = !is_stacked and stations.map(func(station): return station.lanes).max() > MAX_THROUGH_LANES
 	builder.keep_open(stations)
 	builder.add_pier(stations[0], stations[0].left, stations[0].right)

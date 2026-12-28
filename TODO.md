@@ -1,10 +1,8 @@
 # TODO
 
-## Train crossings and trains
-Railways aren't drawn yet. Draw the tracks first, then crossings, and then a train every now and then.
+## Trains
+Tracks and crossings are drawn, but no train ever comes. Let one pass every now and then.
 
-- `railway=level_crossing` (roads) and `railway=crossing` (paths) nodes mark the crossings. `crossing:barrier`, `crossing:light` and `crossing:bell` tell what they have.
-- Some streets have tracks in the road.
 - Trains belong behind the traffic setting. Barriers have to close early enough, and cars from `traffic.gd` have to stop.
 
 ## Proof of concept for elevation

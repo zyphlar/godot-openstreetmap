@@ -27,6 +27,9 @@ const PLATE_SIZE = Vector2(1.3, 0.46)
 const NO_ENTRY_SIZE = 0.9
 const MAST_HEIGHT = 6.3
 const WALK_SIGNAL_HEIGHT = 2.55
+const CROSS_HEIGHT = 3.3
+const LAMP_HEIGHT = 2.3
+const ARM_HEIGHT = 1.05
 const WALK_SIGNAL_SIZE = 0.44
 const WALK_WHITE = Color(0.95, 0.97, 1.0)
 const WALK_ORANGE = Color(1.0, 0.36, 0.05)
@@ -121,6 +124,8 @@ func build(data) -> Mesh:
 			add_disabled_parking_sign()
 		elif traffic_sign.kind == "guide":
 			add_guide_sign(text, dark_text, traffic_sign, network.yellow_center)
+		elif traffic_sign.kind == "railway":
+			add_railway_sign(traffic_sign, network.yellow_center)
 		elif traffic_sign.kind == "exit":
 			add_exit_sign(text, traffic_sign, network.yellow_center)
 		elif traffic_sign.kind == "one_way":
@@ -420,6 +425,26 @@ func add_exit_only(dark_text: Letters, panel):
 	for side in [ -1, 1 ]:
 		add_guide_text(dark_text, Text.get_text("EXIT" if side < 0 else "ONLY"), center+Vector3(side*0.27*panel.size.x, 0, 0))
 	add_arrow(center+Vector3(0, 0, 0.09), panel.arrows[0], SIGN_BLACK)
+
+# The arms point up, because no train is near
+func add_railway_sign(railway_sign, is_american: bool):
+	add_box(Vector3(0, 0.5*CROSS_HEIGHT+0.2, 0), Vector3(0.12, CROSS_HEIGHT+0.4, 0.12), POLE)
+	if !railway_sign.is_far:
+		for turn in [ -1, 1 ]:
+			var along = Vector3(0.6, turn*(0.6 if is_american else 0.42), 0)
+			add_stroke(Vector3(0, CROSS_HEIGHT, 0.09+0.012*turn)-along, Vector3(0, CROSS_HEIGHT, 0.09+0.012*turn)+along, 0.13, SIGN_WHITE)
+			if !is_american:
+				for end in [ -1, 1 ]:
+					add_stroke(Vector3(0, CROSS_HEIGHT, 0.1+0.012*turn)+0.62*end*along, Vector3(0, CROSS_HEIGHT, 0.1+0.012*turn)+end*along, 0.13, SIGN_RED)
+	if railway_sign.has_lights:
+		add_box(Vector3(0, LAMP_HEIGHT, 0.02), Vector3(0.9, 0.08, 0.08), POLE)
+		for x in [ -0.42, 0.42 ]:
+			add_disc(Vector3(x, LAMP_HEIGHT, 0.06), 0.3, 12, HOUSING)
+			add_disc(Vector3(x, LAMP_HEIGHT, 0.08), 0.15, 10, Color(0.25, 0.03, 0.03))
+	if railway_sign.reach > 0:
+		add_box(Vector3(0, ARM_HEIGHT, -0.12), Vector3(0.34, 0.5, 0.3), POLE)
+		for i in range(ceili(railway_sign.reach)):
+			add_box(Vector3(0.05*i*railway_sign.side, ARM_HEIGHT+i+0.5, -0.12), Vector3(0.12, 1.0, 0.05), SIGN_RED if i%2 == 0 else SIGN_WHITE)
 
 # Stands in the corner between a highway and its exit
 func add_exit_sign(text: Letters, exit_sign, is_american: bool):

@@ -14,6 +14,7 @@
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/roads.tscn" id="13"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/traffic_signs.tscn" id="20"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/bridges.tscn" id="22"]
+[ext_resource type="PackedScene" path="res://addons/openstreetmap/tracks.tscn" id="24"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/artworks.tscn" id="23"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_material"]
@@ -45,7 +46,7 @@ script = ExtResource("1")
 environment = SubResource("2")
 
 [node name="Map" parent="." instance=ExtResource("2")]
-map_objects = [ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("9"), ExtResource("13"), ExtResource("20"), ExtResource("22"), ExtResource("23")]
+map_objects = [ExtResource("3"), ExtResource("4"), ExtResource("5"), ExtResource("6"), ExtResource("7"), ExtResource("8"), ExtResource("9"), ExtResource("13"), ExtResource("20"), ExtResource("22"), ExtResource("24"), ExtResource("23")]
 
 [node name="DirectionalLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.325859, 0.945418, 0, -0.945418, 0.325859, 0, 39.6899, 0.910561)

@@ -67,6 +67,9 @@ const RAILWAYS = [ "rail", "light_rail", "tram", "narrow_gauge", "subway", "mono
 static func is_bridge(tags: Dictionary) -> bool:
 	return tags.get("highway", "") != "" and !(tags.highway in RoadNetwork.HIDDEN) and !(tags.get("bridge", "no") in [ "no", "" ]) and tags.get("tunnel", "no") != "yes" and tags.get("indoor", "no") != "yes" and tags.get("area", "no") != "yes"
 
+static func is_rail_bridge(tags: Dictionary) -> bool:
+	return tags.get("railway", "") in RAILWAYS and !tags.has("highway") and !(tags.get("bridge", "no") in [ "no", "" ]) and tags.get("tunnel", "no") != "yes"
+
 static func is_road_tunnel(tags: Dictionary) -> bool:
 	return tags.get("highway", "") != "" and !(tags.highway in RoadNetwork.HIDDEN+RoadNetwork.PATHS+[ "service" ]) and tags.get("tunnel", "no") == "yes" and tags.get("indoor", "no") != "yes" and tags.get("area", "no") != "yes"
 
@@ -116,7 +119,7 @@ static func _layer(tags) -> int:
 	var layer = int(tags.get("layer", "0"))
 	if is_road_tunnel(tags):
 		return min(layer, -1)
-	return clampi(max(layer, 1), 1, 5) if is_bridge(tags) else layer
+	return clampi(max(layer, 1), 1, 5) if is_bridge(tags) or is_rail_bridge(tags) else layer
 
 static func _is_path(way) -> bool:
 	return way.tags.get("highway", "") in RoadNetwork.PATHS
@@ -130,7 +133,7 @@ static func _is_upstairs(tags) -> bool:
 static func bridge_areas(ways: Dictionary, nodes: Dictionary, scale: float) -> Array:
 	var areas = [ ]
 	for way in ways.values():
-		if is_bridge(way.tags) or is_road_tunnel(way.tags):
+		if is_bridge(way.tags) or is_rail_bridge(way.tags) or is_road_tunnel(way.tags):
 			areas.append(_box(way, nodes).grow(APPROACH*scale))
 	return areas
 
@@ -234,12 +237,13 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 	ways = sorted
 	var bridges = ways.values().filter(func(way): return is_bridge(way.tags) and way.refs.size() > 1 and _box(way, nodes).grow(APPROACH*scale).intersects(rect))
 	var tunnels = order.filter(func(id): return tunnel_ids.has(id)).map(func(id): return ways[id]).filter(func(way): return _box(way, nodes).grow(APPROACH*scale).intersects(rect))
-	if bridges.is_empty() and tunnels.is_empty():
+	var rail_bridges = ways.values().filter(func(way): return is_rail_bridge(way.tags) and way.refs.size() > 1 and _box(way, nodes).grow(APPROACH*scale).intersects(rect))
+	if bridges.is_empty() and tunnels.is_empty() and rail_bridges.is_empty():
 		return { }
 	var boxes = { }
 	var uses = { }
 	for way in ways.values():
-		if (way.tags.has("highway") or way.tags.get("railway", "") in RAILWAYS) and way.refs.size() > 1 and !(way.tags.get("highway", "") in RoadNetwork.HIDDEN) and (way.tags.get("tunnel", "no") in [ "no", "" ] or is_bridge(way.tags) or tunnel_ids.has(way.id)) and way.tags.get("indoor", "no") != "yes":
+		if (way.tags.has("highway") or way.tags.get("railway", "") in RAILWAYS) and way.refs.size() > 1 and !(way.tags.get("highway", "") in RoadNetwork.HIDDEN) and (way.tags.get("tunnel", "no") in [ "no", "" ] or is_bridge(way.tags) or is_rail_bridge(way.tags) or tunnel_ids.has(way.id)) and way.tags.get("indoor", "no") != "yes":
 			boxes[way.id] = _box(way, nodes)
 			for ref in way.refs:
 				uses[ref] = uses.get(ref, 0)+1
@@ -275,6 +279,18 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 	for index in streets:
 		_level_street(paths, index, _half_width(streets[index], scale), fixed)
 	var path_heights = _solve(paths, crossings, roads, road_heights, fixed)
+	# Tracks come last, and roads keep their height where they cross them
+	var rails = _make_graph(ways, boxes, uses, nodes, scale, rail_bridges, false, true)
+	var rail_heights = PackedFloat32Array()
+	if !rails.samples.is_empty():
+		var fixed_rails = { }
+		for ref in rails.ids:
+			for graph in [ [ roads, road_heights ], [ paths, path_heights ] ]:
+				if graph[0].ids.has(ref):
+					fixed_rails[rails.ids[ref]] = graph[1][graph[0].ids[ref]]
+			if !fixed_rails.has(rails.ids[ref]) and street_refs.has(ref):
+				fixed_rails[rails.ids[ref]] = 0.0
+		rail_heights = _solve(rails, _find_crossings(rail_bridges, ways, boxes, creeks, nodes), roads, road_heights, fixed_rails)
 	# Paths that touch a street on its way down go along, and all others stay on top
 	var road_depths = _find_depths(roads, _tunnel_depths(roads, tunnel_ids))
 	var path_targets = { }
@@ -283,9 +299,10 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 			path_targets[paths.ids[ref]] = road_depths[roads.ids[ref]]
 	var path_depths = _find_depths(paths, path_targets)
 	var result = { }
-	for graph in [ roads, paths ]:
-		var all = road_heights if is_same(graph, roads) else path_heights
-		var depths = road_depths if is_same(graph, roads) else path_depths
+	for solution in [ [ roads, road_heights, road_depths ], [ paths, path_heights, path_depths ], [ rails, rail_heights, PackedFloat32Array() ] ]:
+		var graph = solution[0]
+		var all = solution[1]
+		var depths = solution[2]
 		for id in graph.samples:
 			var samples = graph.samples[id]
 			var heights = PackedFloat32Array()
@@ -353,13 +370,13 @@ static func _ease(height: float) -> float:
 	return height*height/(2.0*FOOT) if height < FOOT else height-0.5*FOOT
 
 # Nodes lie where ways meet and at even distances between them, and bends in between don't count
-static func _make_graph(ways, boxes, uses, nodes, scale, bridges, for_paths) -> Dictionary:
+static func _make_graph(ways, boxes, uses, nodes, scale, bridges, for_paths, for_rails = false) -> Dictionary:
 	var step = PATH_STEP if for_paths else STEP
 	var graph = { points = PackedVector2Array(), to = [ ], cost = [ ], ids = { }, samples = { }, on_bridge = PackedByteArray(), step = step, for_paths = for_paths }
 	var areas = bridges.map(func(way): return boxes[way.id].grow(APPROACH*scale)) if !bridges.is_empty() else [ ]
 	for id in boxes:
 		var way = ways[id]
-		if !way.tags.has("highway") or way.tags.get("area", "no") == "yes" or _is_path(way) != for_paths:
+		if way.tags.has("highway") == for_rails or way.tags.get("area", "no") == "yes" or _is_path(way) != for_paths:
 			continue
 		if areas.any(func(area): return area.intersects(boxes[id], true)):
 			_add_to_graph(graph, way, nodes, uses, scale)
@@ -379,7 +396,7 @@ static func _connect(graph, a, b, cost):
 	graph.cost[b].append(cost)
 
 static func _add_to_graph(graph, way, nodes, uses, scale):
-	var is_up = is_bridge(way.tags)
+	var is_up = is_bridge(way.tags) or is_rail_bridge(way.tags)
 	var samples = { indexes = PackedInt32Array(), distances = PackedFloat32Array(), is_bridge = is_up, is_level = is_up or _is_upstairs(way.tags), ends = [ way.refs[0], way.refs[-1] ] }
 	var factor = STAIRS if way.tags.get("highway", "") == "steps" or way.tags.get("level", "").contains(";") else 1.0
 	var distance = 0.0
@@ -499,6 +516,9 @@ static func _find_crossings(bridges, ways, roads, creeks, nodes) -> Array:
 			var mapped = _mapped_clearance(other.tags)
 			if mapped > 0:
 				clearance = mapped
+			if is_bridge(bridge.tags) and is_rail_bridge(other.tags):
+				# The tracks below get their height after the roads
+				clearance += BASE_HEIGHT
 			var distance = 0.0
 			for i in range(bridge.refs.size()-1):
 				var a = nodes[bridge.refs[i]]

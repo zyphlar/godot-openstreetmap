@@ -89,6 +89,7 @@ const BuildingKinds = preload("res://addons/openstreetmap/building_kinds.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
+const Railways = preload("res://addons/openstreetmap/railways.gd")
 const AdvanceSigns = preload("res://addons/openstreetmap/advance_signs.gd")
 const BridgeStructures = preload("res://addons/openstreetmap/bridge_structures.gd")
 
@@ -580,12 +581,13 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color)
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale)
 	var roads = bridge_map.ways.values().filter(func(way): return way.tags.has("highway"))
+	var railways = bridge_map.ways.values().filter(func(way): return way.tags.get("railway", "") in Railways.DRAWN)
 	var tunnels = Elevation.short_tunnels(bridge_map.ways, bridge_map.nodes, scale)
 	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y))
 	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y))
 	var highways = AdvanceSigns.parse(map.highways, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	highways.uses_miles = highways.uses_miles or AdvanceSigns.MILES_AREA.has_point(position)
-	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings, bridges, highways)
+	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings, bridges, highways, railways)
 	for list in [ trees, rocks, post_boxes, fountains ]:
 		for i in range(list.size()-1, -1, -1):
 			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):

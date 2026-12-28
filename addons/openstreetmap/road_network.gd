@@ -11,6 +11,7 @@ const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 const Structures = preload("res://addons/openstreetmap/bridge_structures.gd")
+const Railways = preload("res://addons/openstreetmap/railways.gd")
 
 enum { PATH, SERVICE, ROAD }
 
@@ -71,8 +72,8 @@ const WALL_HEIGHT = 2.4
 const STOP_SIGNS = [ "stop", "US:R1-1", "CA:R1-1", "DE:206" ]
 
 # Units per meter grows with latitude because tiles are drawn at the same size everywhere, and elevations come from elevation.gd
-static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ], bridges: Array = [ ], highways: Dictionary = { }) -> Dictionary:
-	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ], decks = [ ], piers = [ ], beams = [ ], panels = [ ] }
+static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ], bridges: Array = [ ], highways: Dictionary = { }, railways: Array = [ ]) -> Dictionary:
+	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ], decks = [ ], piers = [ ], beams = [ ], panels = [ ], tracks = [ ] }
 	var roads = [ ]
 	var crossing_ways = { }
 	for way in ways:
@@ -159,14 +160,16 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
 	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale, highways)
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
-	_add_decks(network, pieces, raised, creeks, scale, bridges, rect)
+	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale)
+	Railways.add_crossings(network, pieces, rails, node_tags, scale, drive_on_left)
+	_add_decks(network, pieces+rails, raised+rails.filter(func(piece): return piece.is_raised), creeks, scale, bridges, rect)
 	_open_ground(network, pieces, junctions, nodes, raised, rect, scale)
 	_order_footways(pieces, scale)
-	for piece in pieces:
+	for piece in pieces+rails:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide", "box" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "start_tangent", "end_tangent", "elevation", "area", "guide", "box", "extra_stations" ]:
 				piece.erase(key)
-			network.pieces.append(piece)
+			(network.tracks if piece.level == Railways.LEVEL else network.pieces).append(piece)
 	return network
 
 # Remembers where a piece meets others, and traffic changes to another road or path there
@@ -724,6 +727,7 @@ static func _add_stations(piece, rect, scale):
 		for distance in piece.elevation.distances:
 			if distance > piece.elevation_offset and distance < piece.elevation_offset+piece.length:
 				stations.append(distance-piece.elevation_offset)
+	stations.append_array(piece.get("extra_stations", [ ]))
 	stations.sort()
 	piece.s = PackedFloat32Array()
 	piece.positions = PackedVector2Array()
