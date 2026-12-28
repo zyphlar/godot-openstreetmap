@@ -4,7 +4,8 @@ extends Control
 
 const BUTTON_RADIUS = 46.0
 const STICK_RADIUS = 70.0
-const DEAD_ZONE = 0.3
+# Walking and flying go straight while the stick leans to the side by less than this
+const STRAIGHT_ZONE = 0.25
 # Raise this to make the whole interface larger on phones
 const INTERFACE_SCALE = 0.86
 # Browser bars can leave a very low window, and the controls need this many units
@@ -120,19 +121,24 @@ func choose_controls():
 	var new_buttons = (AIRCRAFT_BUTTONS if driver.body is RigidBody3D else PLAYER_BUTTONS).duplicate()
 	if car != null:
 		new_buttons = CAR_BUTTONS.duplicate() if size.y <= size.x else [ ]
+	var had_stick = has_stick
 	has_stick = car == null or new_buttons.is_empty()
 	stick_position = CAR_STICK_POSITION if car != null else STICK_POSITION
+	var is_same_layout = has_stick == had_stick and new_buttons == buttons.filter(func(button): return button.action != USE_BUTTON.action)
 	if offer != "":
 		var button = USE_BUTTON.duplicate()
 		button.icon = offer
 		new_buttons.append(button)
 	if new_buttons != buttons:
 		buttons = new_buttons
-		release_all()
+		# Fingers keep the other controls when only the offer changes
+		if is_same_layout:
+			update_actions()
+		else:
+			release_all()
 
 func _process(_delta):
-	# A finger on another control keeps it, because the buttons change while the car rolls
-	if driver != null and driver.get_offer() != offer and touches.is_empty():
+	if driver != null and driver.get_offer() != offer:
 		choose_controls()
 
 func _physics_process(_delta):
@@ -222,6 +228,17 @@ func get_car_actions(stick: Vector2) -> Dictionary:
 		wanted["ui_up" if stick.y < 0 else "ui_select" if is_rolling else "ui_down"] = drive
 	return wanted
 
+# Turns get stronger slowly, because the camera follows and small mistakes would add up to a circle
+static func get_walk_actions(stick: Vector2) -> Dictionary:
+	var wanted = { }
+	var turn = pow(clampf((absf(stick.x)-STRAIGHT_ZONE)/(1.0-STRAIGHT_ZONE), 0.0, 1.0), 1.5)
+	var drive = get_strength(stick.y)
+	if turn > 0:
+		wanted["ui_left" if stick.x < 0 else "ui_right"] = turn
+	if drive > 0:
+		wanted["ui_up" if stick.y < 0 else "ui_down"] = drive
+	return wanted
+
 func update_actions():
 	var wanted = { }
 	for button in buttons:
@@ -230,12 +247,8 @@ func update_actions():
 	var stick = get_stick()
 	if car != null:
 		wanted.merge(get_car_actions(stick))
-	elif stick.length() > DEAD_ZONE:
-		var direction = stick.normalized()
-		if direction.x < -0.38: wanted["ui_left"] = 1.0
-		if direction.x > 0.38: wanted["ui_right"] = 1.0
-		if direction.y < -0.38: wanted["ui_up"] = 1.0
-		if direction.y > 0.38: wanted["ui_down"] = 1.0
+	else:
+		wanted.merge(get_walk_actions(stick))
 	for action in pressed:
 		if !wanted.has(action):
 			Input.action_release(action)

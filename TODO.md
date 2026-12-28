@@ -33,8 +33,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Draw rivers and other water at least a few inches below the ground around them, and lower the ground beneath. Many rivers are mapped with `layer=-1` and lie in a bed.
 
 ## More to drive
-- Make the joystick more forgiving for walking and the helicopter, because it's easy to end up turning in a spiral.
-- Hide the "Get out" button on touch screens as soon as the car is fast. It stays until the joystick is released.
 - Add bicycles to ride, which stand at some of the mapped bike racks.
 - Add trains to drive, which are parked on sidings off the main line.
 - Give trains a sound.
