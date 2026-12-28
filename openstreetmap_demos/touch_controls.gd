@@ -71,6 +71,9 @@ static func get_screen_scale() -> float:
 	# Windows only tells the resolution, where 96 means no scaling
 	if OS.has_feature("windows"):
 		return max(DisplayServer.screen_get_dpi()/96.0, 1.0)
+	# Android rounds its scale down to a few steps, and browsers on the same phone don't. Its resolution counts from 160
+	if OS.has_feature("android"):
+		return max(DisplayServer.screen_get_dpi()/160.0, 1.0)
 	return max(DisplayServer.screen_get_scale(), 1.0)
 
 # Use this theme for buttons and text boxes that fingers have to hit
