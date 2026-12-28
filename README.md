@@ -25,7 +25,7 @@ Phones get a stick and buttons on the screen. Upright phones drive the car with 
 
 The red end of the compass at the top points north, and the game shows your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both. `openstreetmap_demos/driver.gd` knows what the player controls, and any vehicle in the group `vehicles` can be next. `openstreetmap_demos/aircraft/hangar.gd` parks the aircraft, and `airfields.gd` in the addon finds their places and draws runways, taxiways and helipads.
 
-The menu lists cities from `openstreetmap_demos/cities.json`, where an optional `heading` sets the compass direction that you face at the start. Other places need a latitude and longitude. Enter in one of those boxes starts the game too. `game_state` remembers the place, and `demo.gd` reads it at the start. Central Moscow (55.75, 37.6) has plenty of colored buildings. A flipped car gets back on its wheels after two seconds.
+The menu lists cities from `openstreetmap_demos/cities.json`, where an optional `heading` sets the compass direction that you face at the start. Other places need a latitude and longitude. The car starts on the closest street when a place without a heading is inside a building or in the water. Enter in one of those boxes starts the game too. `game_state` remembers the place, and `demo.gd` reads it at the start. Central Moscow (55.75, 37.6) has plenty of colored buildings. A flipped car gets back on its wheels after two seconds.
 
 Linux builds use Wayland and fall back to X11 without it. Start them with `--display-driver x11` to choose X11 yourself. The interface follows the scale of the system.
 
