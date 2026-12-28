@@ -13,6 +13,7 @@ const SHOULDER = 1.5
 const BLEND = 9.0
 # Roads fade out at borders that they don't cross, because the neighbor doesn't know them
 const BORDER = 14.0
+const HALF_ROOT = 0.70710678
 
 var place : Vector2i
 var size : float
@@ -238,23 +239,52 @@ static func raise(points: PackedVector3Array, heights: PackedFloat32Array, tile_
 		points[i] = p
 	return points
 
-# Lays the triangles of a surface on the ground and cuts them wherever the ground bends. Triangles marked in is_stiff only move up
-static func drape(arrays: Array, heights: PackedFloat32Array, tile_size: float, is_stiff = PackedByteArray()) -> Array:
+# One normal for every corner of the grid
+var normals = PackedVector3Array()
+
+func _update_normals():
+	normals.clear()
+	var wide = CELLS+1
+	var cell = size/CELLS
+	for row in range(wide):
+		for column in range(wide):
+			var i = row*wide+column
+			var left = i-1 if column > 0 else i
+			var right = i+1 if column < CELLS else i
+			var up = i-wide if row > 0 else i
+			var down = i+wide if row < CELLS else i
+			normals.append(Vector3((grid[left]-grid[right])/(right-left), cell, (grid[up]-grid[down])*wide/(down-up)).normalized())
+
+# Returns the normal at the closest corner of the grid
+func normal_near(p: Vector2) -> Vector3:
+	if normals.is_empty():
+		_update_normals()
+	return normals[clampi(roundi(p.y*CELLS/size), 0, CELLS)*(CELLS+1)+clampi(roundi(p.x*CELLS/size), 0, CELLS)]
+
+# How drape treats a triangle. Stiff ones only move up, and a mirrored one is the other side of the triangle two places before it
+enum { BENDS, STIFF, MIRRORED }
+
+# Lays the triangles of a surface on the ground and cuts them wherever the ground bends, and all of them bend without a list of kinds.
+# Every triangle needs a single color and a single UV2, and upright ones also a single UV
+func drape(arrays: Array, kinds = PackedByteArray()) -> Array:
 	var points : PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	if heights.is_empty() or points.is_empty():
+	if grid.is_empty() or points.is_empty():
 		return arrays
-	var kinds = [ Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2 ].filter(func(kind): return arrays[kind] != null and !arrays[kind].is_empty())
-	var result = arrays.duplicate()
-	for kind in [ Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL ]+kinds:
-		result[kind] = arrays[kind].slice(0, 0)
-	var out : PackedVector3Array = result[Mesh.ARRAY_VERTEX]
-	var normals : PackedVector3Array = result[Mesh.ARRAY_NORMAL]
+	if normals.is_empty():
+		_update_normals()
 	var old_normals : PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-	# Lists the triangle and the weights of its corners for every new corner
+	var old_uvs = arrays[Mesh.ARRAY_TEX_UV]
+	var has_uvs = old_uvs != null and !old_uvs.is_empty()
+	var out = PackedVector3Array()
+	var uvs = PackedVector2Array()
+	# Lists the old corner that every new one takes its normal, color and UV2 from
 	var sources = PackedInt32Array()
-	var weights = PackedVector3Array()
-	var factor = CELLS/tile_size
+	var factor = CELLS/size
+	kinds.resize(points.size()/3+2)
 	for i in range(0, points.size(), 3):
+		var kind = kinds[i/3]
+		if kind == MIRRORED:
+			continue
 		var a = points[i]
 		var b = points[i+1]
 		var c = points[i+2]
@@ -263,84 +293,133 @@ static func drape(arrays: Array, heights: PackedFloat32Array, tile_size: float, 
 		var pc = factor*Vector2(c.x, c.z)
 		var low = pa.min(pb).min(pc)
 		var high = pa.max(pb).max(pc)
-		var cell = (low+0.001*Vector2.ONE).floor()
-		var is_whole = (is_stiff.size() > i/3 and is_stiff[i/3] == 1) or high.x <= 0 or high.y <= 0 or low.x >= CELLS or low.y >= CELLS
-		if !is_whole and high.x < cell.x+1.001 and high.y < cell.y+1.001:
-			var sides = [ (pa.x-cell.x)-(pa.y-cell.y), (pb.x-cell.x)-(pb.y-cell.y), (pc.x-cell.x)-(pc.y-cell.y) ]
-			is_whole = min(sides[0], sides[1], sides[2]) > -0.001 or max(sides[0], sides[1], sides[2]) < 0.001
+		var is_mirrored = kinds[i/3+2] == MIRRORED
+		var is_whole = kind == STIFF or high.x <= 0 or high.y <= 0 or low.x >= CELLS or low.y >= CELLS
+		if !is_whole:
+			var cell = (low+0.001*Vector2.ONE).floor()
+			if high.x < cell.x+1.001 and high.y < cell.y+1.001:
+				var shift = cell.x-cell.y
+				var side_a = pa.x-pa.y-shift
+				var side_b = pb.x-pb.y-shift
+				var side_c = pc.x-pc.y-shift
+				is_whole = min(side_a, side_b, side_c) > -0.001 or max(side_a, side_b, side_c) < 0.001
 		if is_whole:
-			for corner in [ [ a, Vector3(1, 0, 0) ], [ b, Vector3(0, 1, 0) ], [ c, Vector3(0, 0, 1) ] ]:
-				out.append(corner[0])
-				sources.append(i)
-				weights.append(corner[1])
+			out.append(a)
+			out.append(b)
+			out.append(c)
+			sources.append(i)
+			sources.append(i+1)
+			sources.append(i+2)
+			if has_uvs:
+				uvs.append(old_uvs[i])
+				uvs.append(old_uvs[i+1])
+				uvs.append(old_uvs[i+2])
+			if is_mirrored:
+				for j in [ i, i+2, i+1 ]:
+					out.append(points[j])
+					sources.append(j)
+					if has_uvs:
+						uvs.append(old_uvs[j])
 			continue
-		for piece in _cut([ [ pa, Vector3(1, 0, 0) ], [ pb, Vector3(0, 1, 0) ], [ pc, Vector3(0, 0, 1) ] ], low, high):
-			for j in range(2, piece.size()):
-				for corner in [ piece[0], piece[j-1], piece[j] ]:
-					var weight = corner[1]
-					out.append(weight.x*a+weight.y*b+weight.z*c)
+		var side_1 = pb-pa
+		var side_2 = pc-pa
+		var area = side_1.cross(side_2)
+		var is_upright = absf(area) < 0.000001
+		for piece in _cut(PackedVector3Array([ Vector3(pa.x, pa.y, a.y), Vector3(pb.x, pb.y, b.y), Vector3(pc.x, pc.y, c.y) ]), low, high):
+			var corners = PackedVector3Array()
+			var corner_uvs = PackedVector2Array()
+			for p in piece:
+				corners.append(Vector3(p.x/factor, p.z, p.y/factor))
+				if has_uvs:
+					var along = Vector2(p.x, p.y)-pa
+					var v = 0.0 if is_upright else along.cross(side_2)/area
+					var w = 0.0 if is_upright else side_1.cross(along)/area
+					corner_uvs.append(old_uvs[i]+v*(old_uvs[i+1]-old_uvs[i])+w*(old_uvs[i+2]-old_uvs[i]))
+			for j in range(2, corners.size()):
+				out.append(corners[0])
+				out.append(corners[j-1])
+				out.append(corners[j])
+				sources.append(i)
+				sources.append(i)
+				sources.append(i)
+				if has_uvs:
+					uvs.append(corner_uvs[0])
+					uvs.append(corner_uvs[j-1])
+					uvs.append(corner_uvs[j])
+				if is_mirrored:
+					out.append(corners[0])
+					out.append(corners[j])
+					out.append(corners[j-1])
 					sources.append(i)
-					weights.append(weight)
+					sources.append(i)
+					sources.append(i)
+					if has_uvs:
+						uvs.append(corner_uvs[0])
+						uvs.append(corner_uvs[j])
+						uvs.append(corner_uvs[j-1])
+	var new_normals = PackedVector3Array()
+	new_normals.resize(out.size())
 	for i in range(out.size()):
 		var p = out[i]
+		var x = clampf(p.x*factor, 0.0, CELLS)
+		var y = clampf(p.z*factor, 0.0, CELLS)
+		var column = mini(int(x), CELLS-1)
+		var row = mini(int(y), CELLS-1)
+		x -= column
+		y -= row
+		var index = row*(CELLS+1)+column
+		var beside = index+1 if x >= y else index+CELLS+1
+		var long = maxf(x, y)
+		var short = minf(x, y)
+		p.y += grid[index]*(1.0-long)+grid[beside]*(long-short)+grid[index+CELLS+2]*short
+		out[i] = p
 		var source = sources[i]
 		var normal = old_normals[source]
-		normals.append(normal_at(heights, Vector2(p.x, p.z), tile_size) if normal.y > 0.99 and !(is_stiff.size() > source/3 and is_stiff[source/3] == 1) else normal)
-		p.y += sample(heights, Vector2(p.x, p.z), tile_size)
-		out[i] = p
+		if normal.y > 0.99 and kinds[source/3] != STIFF:
+			normal = normals[index]*(1.0-long)+normals[beside]*(long-short)+normals[index+CELLS+2]*short
+		new_normals[i] = normal
+	var result = arrays.duplicate()
 	result[Mesh.ARRAY_VERTEX] = out
-	result[Mesh.ARRAY_NORMAL] = normals
-	for kind in kinds:
-		var old = arrays[kind]
-		var new = result[kind]
-		for i in range(sources.size()):
-			var source = sources[i]
-			var weight = weights[i]
-			new.append(weight.x*old[source]+weight.y*old[source+1]+weight.z*old[source+2])
-		result[kind] = new
+	result[Mesh.ARRAY_NORMAL] = new_normals
+	if has_uvs:
+		result[Mesh.ARRAY_TEX_UV] = uvs
+	for channel in [ Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV2 ]:
+		var old = arrays[channel]
+		if old != null and !old.is_empty():
+			var new = old.duplicate()
+			new.resize(sources.size())
+			for i in range(sources.size()):
+				new[i] = old[sources[i]]
+			result[channel] = new
 	return result
 
-# Cuts a polygon along the lines of the grid. Its corners are in cells, each with its weights
-static func _cut(polygon: Array, low: Vector2, high: Vector2) -> Array:
+# Cuts a polygon along the lines of the grid. Its corners have their place in cells as x and y, and their height as z
+static func _cut(polygon: PackedVector3Array, low: Vector2, high: Vector2) -> Array:
 	var result = [ ]
-	var rest = polygon
-	for column in range(maxi(floori(low.x)+1, 1), mini(ceili(high.x), CELLS)+1):
-		var is_last = column >= mini(ceili(high.x), CELLS)
-		var halves = [ rest, [ ] ] if is_last else _split(rest, Vector2.RIGHT, column)
-		rest = halves[1]
-		var strip = halves[0]
-		if strip.size() > 2:
-			for row in range(maxi(floori(low.y)+1, 1), mini(ceili(high.y), CELLS)+1):
-				var is_end = row >= mini(ceili(high.y), CELLS)
-				var parts = [ strip, [ ] ] if is_end else _split(strip, Vector2.DOWN, row)
-				strip = parts[1]
-				if parts[0].size() > 2:
-					for piece in _split(parts[0], Vector2(1, -1), column-row):
-						if piece.size() > 2:
-							result.append(piece)
-				if strip.size() < 3:
-					break
-		if rest.size() < 3:
-			break
+	var last_column = clampi(ceili(high.x-0.001)-1, 0, CELLS-1)
+	for column in range(clampi(floori(low.x+0.001), 0, CELLS-1), last_column+1):
+		var strip = polygon
+		if column < last_column:
+			strip = Geometry3D.clip_polygon(polygon, Plane(1, 0, 0, column+1))
+			polygon = Geometry3D.clip_polygon(polygon, Plane(-1, 0, 0, -column-1))
+		if strip.size() < 3:
+			continue
+		var top = INF
+		var bottom = -INF
+		for p in strip:
+			top = minf(top, p.y)
+			bottom = maxf(bottom, p.y)
+		var last_row = clampi(ceili(bottom-0.001)-1, 0, CELLS-1)
+		for row in range(clampi(floori(top+0.001), 0, CELLS-1), last_row+1):
+			var part = strip
+			if row < last_row:
+				part = Geometry3D.clip_polygon(strip, Plane(0, 1, 0, row+1))
+				strip = Geometry3D.clip_polygon(strip, Plane(0, -1, 0, -row-1))
+			if part.size() < 3:
+				continue
+			var distance = (column-row)*HALF_ROOT
+			for side in [ 1, -1 ]:
+				var piece = Geometry3D.clip_polygon(part, Plane(side*HALF_ROOT, -side*HALF_ROOT, 0, side*distance))
+				if piece.size() > 2:
+					result.append(piece)
 	return result
-
-# Returns the parts of a polygon before and behind a line
-static func _split(polygon: Array, axis: Vector2, distance: float) -> Array:
-	var before = [ ]
-	var behind = [ ]
-	var last = polygon[-1]
-	var last_side = last[0].dot(axis)-distance
-	for corner in polygon:
-		var side = corner[0].dot(axis)-distance
-		if (side > 0.0001 and last_side < -0.0001) or (side < -0.0001 and last_side > 0.0001):
-			var t = last_side/(last_side-side)
-			var middle = [ last[0].lerp(corner[0], t), last[1].lerp(corner[1], t) ]
-			before.append(middle)
-			behind.append(middle)
-		if side <= 0.0001:
-			before.append(corner)
-		if side >= -0.0001:
-			behind.append(corner)
-		last = corner
-		last_side = side
-	return [ before, behind ]

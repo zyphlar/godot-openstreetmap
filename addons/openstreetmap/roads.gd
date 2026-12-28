@@ -68,7 +68,7 @@ var height = 0.0
 var ground = 0.0
 var sort_layers
 # Triangles of bridges and ramps stay straight, and all others follow the bends of the ground
-var is_stiff = PackedByteArray()
+var bend_kinds = PackedByteArray()
 var is_bridge = false
 # Set this to a raised piece, and everything that gets added follows its slope
 var slope_piece = null
@@ -88,7 +88,7 @@ func build(data) -> Mesh:
 	colors = PackedColorArray()
 	uvs = PackedVector2Array()
 	sort_layers = PackedVector2Array()
-	is_stiff = PackedByteArray()
+	bend_kinds = PackedByteArray()
 	is_bridge = false
 	ground = base_height
 	for lot in network.lots:
@@ -143,7 +143,7 @@ func build(data) -> Mesh:
 	surface_array[Mesh.ARRAY_COLOR] = colors
 	surface_array[Mesh.ARRAY_TEX_UV] = uvs
 	surface_array[Mesh.ARRAY_TEX_UV2] = sort_layers
-	surface_array = Terrain.drape(surface_array, data.terrain.grid, data.terrain.size, is_stiff)
+	surface_array = data.terrain.drape(surface_array, bend_kinds)
 	var result = ArrayMesh.new()
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
 	result.surface_set_material(0, material)
@@ -186,7 +186,7 @@ func add_triangle(a: Vector2, b: Vector2, c: Vector2, color: Color, uv_a = Vecto
 	if slope_piece != null and raises == Vector3.ZERO:
 		raises = Vector3(slope_height(a), slope_height(b), slope_height(c))
 		is_bridge = !Network.is_low(slope_piece, slope_index)
-	is_stiff.append(int(is_bridge))
+	bend_kinds.append(Terrain.STIFF if is_bridge else Terrain.BENDS)
 	vertices.append(Vector3(a.x, height+raises.x, a.y))
 	uvs.append(uv_a)
 	if (b-a).cross(c-a) > 0:
@@ -351,7 +351,7 @@ func curb_gaps(gaps: Array, end: float) -> Array:
 # Draws a vertical quad that can be seen from both sides
 func add_face(a: Vector2, b: Vector2, raise_a: float, raise_b: float, top: float):
 	var corners = [ Vector3(a.x, height+raise_a, a.y), Vector3(b.x, height+raise_b, b.y), Vector3(b.x, height+raise_b+top, b.y), Vector3(a.x, height+raise_a+top, a.y) ]
-	is_stiff.append_array([ is_bridge, is_bridge, is_bridge, is_bridge ])
+	bend_kinds.append_array([ Terrain.STIFF, Terrain.STIFF, Terrain.STIFF, Terrain.STIFF ] if is_bridge else [ Terrain.BENDS, Terrain.BENDS, Terrain.MIRRORED, Terrain.MIRRORED ])
 	for i in [ 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 ]:
 		vertices.append(corners[i])
 		uvs.append(Vector2.ZERO)

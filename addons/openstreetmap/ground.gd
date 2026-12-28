@@ -43,7 +43,7 @@ static func build_hills(triangles: PackedVector2Array, terrain, size: float) -> 
 	var uvs = PackedVector2Array()
 	for i in range(points.size()):
 		var p = Vector2(points[i].x, points[i].z)
-		normals.append(Terrain.normal_at(terrain.grid, p, terrain.size))
+		normals.append(terrain.normal_near(p))
 		tangents.append_array([ 1.0, 0.0, 0.0, 1.0 ])
 		uvs.append(p/size)
 		points[i] -= Vector3(0.5*size, 0, 0.5*size)

@@ -4,7 +4,6 @@ extends MeshInstance3D
 
 @export var material : Material
 
-const Terrain = preload("res://addons/openstreetmap/terrain.gd")
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 
 const GRAVEL = Color(0.42, 0.4, 0.38, 0.0)
@@ -38,7 +37,7 @@ func build(data) -> Mesh:
 	var arrays = surface.commit_to_arrays()
 	var result = ArrayMesh.new()
 	if arrays[Mesh.ARRAY_VERTEX] != null and !arrays[Mesh.ARRAY_VERTEX].is_empty():
-		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Terrain.drape(arrays, data.terrain.grid, data.terrain.size, is_stiff))
+		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data.terrain.drape(arrays, is_stiff))
 		result.surface_set_material(0, material)
 	return result
 

@@ -5,7 +5,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 To try it, turn the setting on and put Terrarium pictures of zoom 14 into `user://tiles3d/dem` as `14_x_y.png`. They come from `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/14/x/y.png`, and one of them covers 16 tiles with about 100 kB. San Francisco and the West Hills in Portland are good places to test.
 
-- Load faster. Cutting roads along the bends of the ground turns 143,000 triangles into 775,000 and takes about half a second per tile, so a place loads in 4 to 8 seconds where flat ground needs about one. Cut only where the ground bends, or let the map server do it.
+- Load even faster. A place with finished tiles takes 1.7 to 3.5 seconds on a fast computer, and flat ground 0.5 to 1.1 seconds. Most of it goes into cutting roads and curbs along the bends of the ground.
 - The map server has to download, store and serve the pictures. The converter needs those around a tile too, and tiles without a picture count as sea level at the moment.
 - Add the credits that Terrain Tiles asks for. Each country has its own source, and the list is in `docs/attribution.md` of the tilezen/joerd repository.
 - Raise `TWM_VERSION` before a release turns the setting on.

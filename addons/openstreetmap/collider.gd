@@ -40,7 +40,7 @@ static func ground_faces(triangles: PackedVector2Array, terrain) -> PackedVector
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = faces
 		arrays[Mesh.ARRAY_NORMAL] = faces.duplicate()
-		return Terrain.drape(arrays, terrain.grid, terrain.size)[Mesh.ARRAY_VERTEX]
+		return terrain.drape(arrays)[Mesh.ARRAY_VERTEX]
 	return faces
 
 # Streets below the ground need openings, and everywhere else a solid block is safer
