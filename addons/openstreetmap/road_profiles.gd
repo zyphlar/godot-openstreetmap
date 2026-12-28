@@ -212,9 +212,9 @@ static func add_supports(elevations: Dictionary, ways: Dictionary, nodes: Dictio
 			continue
 		var known = elevations.get(id)
 		var profile = profiles[id]
-		if known != null and (known.is_bridge or Array(known.heights).min() < -MAX_SINK):
+		if known != null and (known.is_bridge or !is_on_ground(way.tags)):
 			continue
-		var result = { distances = PackedFloat32Array(), heights = PackedFloat32Array(), grounds = PackedFloat32Array(), supports = PackedFloat32Array(), is_bridge = false }
+		var result = { distances = PackedFloat32Array(), heights = PackedFloat32Array(), grounds = PackedFloat32Array(), supports = PackedFloat32Array(), is_bridge = false, is_dug = known != null and Array(known.heights).min() < -MAX_SINK }
 		var distance = 0.0
 		for i in range(way.refs.size()):
 			var is_last = i == way.refs.size()-1

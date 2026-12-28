@@ -350,6 +350,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 			elevation = { distances = PackedFloat32Array(Array(elevation.distances).map(func(d): return length-d)), heights = elevation.heights.duplicate(), grounds = elevation.grounds.duplicate(), is_bridge = elevation.is_bridge }
 			if elevations[way.id].has("supports"):
 				elevation.supports = elevations[way.id].supports.duplicate()
+				elevation.is_dug = elevations[way.id].is_dug
 			for list in elevation.values():
 				if list is PackedFloat32Array:
 					list.reverse()
@@ -1407,6 +1408,8 @@ const DROP_REACH = 3.0
 const DROP = 0.9
 # Roads up to this height above the ground stand on earth, in meters
 const FLUSH_HEIGHT = 0.6
+# Junctions that lie lower than this may open the ground, because the roads around them still move a little afterwards
+const NEAR_GROUND = 0.1
 
 # Adds the structure that carries raised roads as quads with a wall flag for both sides, and the piers below them
 static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, terrain = null):
@@ -1441,14 +1444,14 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 		var last_index = -1
 		for i in range(piece.visible.size()):
 			# Roads carry the tracks that lie on them
-			if !piece.visible[i] or (piece.level == Railways.LEVEL and piece.embedded[i] == 1) or (max(piece.heights[i], piece.heights[i+1]) < 0.02*scale and min(piece.heights[i], piece.heights[i+1]) > -Cuttings.DEEP) or piece.s[i+1] <= start or piece.s[i] >= end:
+			if !piece.visible[i] or (piece.level == Railways.LEVEL and piece.embedded[i] == 1) or (!_is_dug(piece) and max(piece.heights[i], piece.heights[i+1]) < 0.02*scale and min(piece.heights[i], piece.heights[i+1]) > -Cuttings.DEEP) or piece.s[i+1] <= start or piece.s[i] >= end:
 				continue
 			var s = [ max(piece.s[i], start), min(piece.s[i+1], end) ]
 			var heights = [ height_at(piece, s[0]), height_at(piece, s[1]) ]
 			var quad = _deck_corners(piece, i, s, edge)
 			var quad_heights = _deck_heights(piece, i, s, edge)
 			# Roads right on the ground need no concrete below them, only sides
-			var is_flush = !piece.is_bridge and piece.supports[i] == 1 and piece.supports[i+1] == 1 and Array(quad_heights).max() < FLUSH_HEIGHT*scale
+			var is_flush = !piece.is_bridge and piece.supports[i] == 1 and piece.supports[i+1] == 1 and Array(quad_heights).max() < FLUSH_HEIGHT*scale and !_opens_ground(piece, i, quad_heights)
 			if is_flush:
 				quad = _deck_corners(piece, i, s, 0.0)
 				quad_heights = _deck_heights(piece, i, s, 0.0)
@@ -1488,7 +1491,7 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 	for junction in network.junctions:
 		if junction.is_raised:
 			junction.is_grounded = !_is_above_road(junction.outline, junction.center_height, below, scale) and (!junction.is_bridge or junction.center_height < WALL_HEIGHT*scale)
-			junction.is_flush = !junction.is_bridge and junction.pieces.all(func(piece): return !piece.supports.is_empty() and piece.supports[0] == 1) and junction.sides.all(func(side): return Array(side.heights[-1]).max() < FLUSH_HEIGHT*scale)
+			junction.is_flush = !junction.is_bridge and junction.pieces.all(func(piece): return !piece.supports.is_empty() and piece.supports[0] == 1) and junction.sides.all(func(side): return Array(side.heights[-1]).max() < FLUSH_HEIGHT*scale) and !(junction.pieces.any(_can_open_ground) and junction.sides.any(func(side): return Array(side.heights[-1]).min() < NEAR_GROUND*scale))
 			var box = _box(junction.outline).grow(MAX_CUT*scale)
 			var near = range(crowns.size()).filter(func(i): return boxes[i].intersects(box)).map(func(i): return crowns[i])
 			for side in junction.sides:
@@ -1525,6 +1528,17 @@ static func _deck_heights(piece, i: int, s: Array, edge: float) -> PackedFloat32
 			result.append(height_at(piece, s[j], offset))
 	return result
 
+# Streets on the way down to a tunnel open the ground wherever one of their edges lies below it
+static func _is_dug(piece) -> bool:
+	return piece.is_raised and piece.get("elevation") != null and piece.elevation.get("is_dug", false)
+
+# Pass the heights at the edges of the piece between a station and the next one
+static func _opens_ground(piece, i: int, edge_heights: PackedFloat32Array) -> bool:
+	return Cuttings.is_cut(edge_heights if _is_dug(piece) else PackedFloat32Array([ piece.heights[i], piece.heights[i+1] ]))
+
+static func _can_open_ground(piece) -> bool:
+	return piece.is_raised and (_is_dug(piece) or Cuttings.is_cut(PackedFloat32Array([ piece.heights[0], piece.heights[-1] ])))
+
 # Every tile opens its own ground, also for the streets and junctions that a neighbor draws
 static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain):
 	var openings = [ ]
@@ -1532,16 +1546,20 @@ static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale,
 	for piece in raised:
 		var limits = _deck_range(piece, scale)
 		for i in range(piece.visible.size()):
-			if Cuttings.is_cut(PackedFloat32Array([ piece.heights[i], piece.heights[i+1] ])) and piece.s[i+1] > limits[0] and piece.s[i] < limits[1]:
+			if piece.s[i+1] > limits[0] and piece.s[i] < limits[1]:
 				var s = [ max(piece.s[i], limits[0]), min(piece.s[i+1], limits[1]) ]
 				var quad = _deck_corners(piece, i, s, DECK_EDGE*scale)
 				var heights = _deck_heights(piece, i, s, DECK_EDGE*scale)
+				if !_opens_ground(piece, i, heights):
+					continue
 				var outline = PackedVector2Array([ quad[0], quad[1], quad[3], quad[2] ])
 				var shape = { points = outline, heights = PackedFloat32Array([ heights[0], heights[1], heights[3], heights[2] ]), edges = [ 0, 1, 2, 3 ] }
 				(tunnels if piece.is_sunken else openings).append({ outline = outline, floors = [ shape ] })
 	for ref in junctions:
-		if rect.grow(MAX_CUT*scale).has_point(nodes[ref]) and junctions[ref].any(func(end): return end.piece.is_raised and end.piece.heights[0 if end.at_start else -1] < -Cuttings.DEEP):
+		if rect.grow(MAX_CUT*scale).has_point(nodes[ref]) and junctions[ref].any(func(end): return _can_open_ground(end.piece)):
 			var shape = _junction_shape(nodes[ref], junctions[ref], raised, scale)
+			if !shape.sides.any(func(side): return Cuttings.is_cut(side.heights[-1])):
+				continue
 			var outline = PackedVector2Array()
 			var heights = PackedFloat32Array()
 			for side in shape.sides:

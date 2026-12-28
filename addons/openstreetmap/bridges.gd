@@ -97,6 +97,7 @@ static func all_decks(network) -> Array:
 					points.append_array([ junction.outline[start+1+k], side.points[k] ])
 					heights.append_array([ junction.heights[-1][start+1+k], side.heights[-1][k] ])
 				decks.append(_junction_deck(junction, points, heights, side.walls[i], [ junction.is_grounded and i == 0, junction.is_grounded and i == side.points.size()-2 ]))
+				decks[-1].is_strip = true
 			start += side.points.size()+1
 		for i in range(count):
 			var next = (i+1)%count
@@ -164,6 +165,7 @@ static func add_deck(surface, deck, scale: float):
 				add_quad(surface, top[side], top[side+2], _at(top[side+2], -FOOT*scale), _at(top[side], -FOOT*scale), EARTH_COLOR, out if side == 0 else -out)
 		return
 	add_quad(surface, top[0], top[1], top[3], top[2], DECK_COLOR, Vector3.UP)
+	_close_sides(surface, deck, top, scale)
 	if Cuttings.is_cut(deck.heights):
 		if deck.get("is_covered", false):
 			var ceiling = top.map(func(corner): return _at(corner, min(-Cuttings.SLAB*scale, corner.y+(Cuttings.ROOM+SINK)*scale if deck.get("is_below_hill", false) else INF)))
@@ -199,6 +201,20 @@ static func add_deck(surface, deck, scale: float):
 			add_quad(surface, from, to, to+up, from+up, RAILING_COLOR, outside)
 			add_quad(surface, from+inside, to+inside, to+inside+up, from+inside+up, RAILING_COLOR, -outside)
 			add_quad(surface, from+up, to+up, to+inside+up, from+inside+up, RAILING_COLOR, Vector3.UP)
+
+# Edges a little above the ground would show the opening below the street
+static func _close_sides(surface, deck, top: Array, scale: float):
+	if !deck.is_grounded or deck.get("is_covered", false):
+		return
+	for side in [ 1 ] if deck.has("is_strip") else [ ] if deck.has("is_junction") else [ 0, 1 ]:
+		var from = top[side]
+		var to = top[side+2]
+		if deck.walls[side] or max(from.y, to.y) <= 0:
+			continue
+		var outside = Vector3(to.z-from.z, 0, from.x-to.x).normalized()
+		if outside.dot(top[side]-top[1-side]) < 0:
+			outside = -outside
+		add_quad(surface, from, to, _at(to, min(to.y, 0.0)-FOOT*scale), _at(from, min(from.y, 0.0)-FOOT*scale), DECK_COLOR, outside)
 
 # Streets below the ground stand between walls, with a parapet along the edge of the ground
 static func _add_cutting_wall(surface, wall, scale: float):
