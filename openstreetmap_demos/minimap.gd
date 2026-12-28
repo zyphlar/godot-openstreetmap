@@ -103,7 +103,7 @@ var is_dragging = false
 var fingers = { }
 
 @onready var map = owner.get_node("../Map")
-@onready var driver = owner.get_node_or_null("../Driver")
+@onready var driver = owner.get_node("../Driver")
 
 func _ready():
 	viewport = SubViewport.new()
@@ -155,7 +155,10 @@ func open(wants_large: bool):
 	place_map()
 
 func get_player() -> Vector2:
-	return Vector2(driver.body.position.x, driver.body.position.z) if driver != null and driver.body != null else map.center
+	return Vector2(driver.body.position.x, driver.body.position.z) if driver.body != null else map.center
+
+func get_center() -> Vector2:
+	return place if is_large and place != null else get_player()
 
 func get_range() -> float:
 	return large_range if is_large else PICTURE_RANGE
@@ -164,7 +167,7 @@ func _process(delta):
 	if !is_visible_in_tree():
 		return
 	waited += delta
-	var center = place if is_large and place != null else get_player()
+	var center = get_center()
 	var has_moved = shown_range != get_range() or center.distance_to(shown_center) > (0.5 if is_large else MOVE_LIMIT*0.5*(PICTURE_RANGE-SMALL_RANGE))
 	if waited > INTERVAL:
 		waited = 0.0
@@ -280,12 +283,12 @@ func _draw():
 	var turn = 0.0 if is_large else get_heading()
 	for vehicle in get_tree().get_nodes_in_group("vehicles"):
 		var at = to_screen(Vector2(vehicle.position.x, vehicle.position.z))
-		if (driver == null or vehicle != driver.body) and (Rect2(Vector2.ZERO, size).grow(-8).has_point(at) if is_large else at.distance_to(0.5*size) < 0.5*size.x-8):
+		if vehicle != driver.body and (Rect2(Vector2.ZERO, size).grow(-8).has_point(at) if is_large else at.distance_to(0.5*size) < 0.5*size.x-8):
 			draw_circle(at, 6.0, Color.WHITE, true, -1.0, true)
 			draw_circle(at, 4.5, VEHICLE, true, -1.0, true)
 			if is_large:
 				draw_string(get_theme_default_font(), at+Vector2(9, 5), get_label(vehicle), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.1, 0.1, 0.1))
-	if driver != null and driver.body != null:
+	if driver.body != null:
 		var direction = Vector2(driver.body.global_basis.z.x, driver.body.global_basis.z.z).normalized().rotated(-turn)
 		var at = to_screen(get_player())
 		if Rect2(Vector2.ZERO, size).has_point(at):
@@ -299,7 +302,7 @@ func zoom(factor: float, at: Vector2):
 	var old_range = large_range
 	large_range = clamp(large_range*factor, MIN_RANGE, MAX_RANGE)
 	# Keeps the place below the mouse or fingers where it is
-	place = shown_center+(at-0.5*size)*(old_range-large_range)/size.x
+	place = get_center()+(at-0.5*size)*(old_range-large_range)/size.x
 
 func _gui_input(event):
 	if event is InputEventScreenTouch:
@@ -326,10 +329,13 @@ func _gui_input(event):
 	elif event is InputEventMouseMotion and press != null and is_large and fingers.size() < 2:
 		is_dragging = is_dragging or event.position.distance_to(press) > CLICK_DISTANCE
 		if is_dragging:
-			place = shown_center-event.relative*shown_range/size.x
+			# Several of these can arrive in one frame
+			place = get_center()-event.relative*shown_range/size.x
 	accept_event()
 
 func _unhandled_input(event):
+	if !is_visible_in_tree():
+		return
 	if event.is_action_pressed("toggle_map") or (is_large and event.is_action_pressed("ui_cancel")):
 		open(!is_large)
 		get_viewport().set_input_as_handled()

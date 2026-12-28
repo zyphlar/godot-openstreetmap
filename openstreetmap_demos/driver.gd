@@ -82,10 +82,8 @@ func control(next):
 		next.is_driven = true
 	var camera = next.get_node("cambase/Camera")
 	if old_camera != null and old_camera != camera:
-		camera.far = max(camera.far, old_camera.far if osm.terrain else 0.0)
 		camera.global_transform = old_camera.global_transform
-		camera.chase = null
-		camera.look = Vector2.ZERO
+		camera.start_over()
 		camera.reset_physics_interpolation()
 	camera.make_current()
 	changed.emit()

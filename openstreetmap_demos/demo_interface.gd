@@ -6,9 +6,8 @@ const TouchControls = preload("res://openstreetmap_demos/touch_controls.gd")
 # Phones get larger buttons
 var is_phone_layout = false
 
-@onready var map = get_node_or_null("../Map")
-# Only the vehicle demo has one
-@onready var driver = get_node_or_null("../Driver")
+@onready var map = get_node("../Map")
+@onready var driver = get_node("../Driver")
 
 const ELEVATION_CREDITS = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
 
@@ -19,6 +18,7 @@ func _ready():
 	# Phones and browsers have no time left for so much on flat ground, where only aircraft see it
 	if osm.terrain or !(OS.has_feature("mobile") or OS.has_feature("web")):
 		show_far_ground.call_deferred()
+		driver.changed.connect(show_far_ground)
 	hide_sky_edge.call_deferred()
 
 # Cameras in the demos only see the closest tiles otherwise
@@ -49,7 +49,7 @@ func _process(_delta):
 	$FPS.text = "%d FPS" % Performance.get_monitor(Performance.TIME_FPS)
 	$Loading.text = get_loading_text()
 	# Phones get a button for it
-	var offer = driver.get_offer() if driver != null and !$LoadingScreen.visible and !$TouchControls.visible and !$Minimap.is_large else ""
+	var offer = driver.get_offer() if !$LoadingScreen.visible and !$TouchControls.visible and !$Minimap.is_large else ""
 	$Offer.text = "E  "+offer if offer != "" else ""
 	if $LoadingScreen.visible:
 		$LoadingScreen/Progress.value = 100.0*map.get_loading_progress() if map.is_loading else 100.0

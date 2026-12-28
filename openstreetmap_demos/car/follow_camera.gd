@@ -1,9 +1,7 @@
 
 extends Camera3D
 
-# member variables here, example:
-# var a=2
-# var b="textvar"
+# Follows its target at some distance, and turns around it with the mouse, a finger or the right stick
 
 var collision_exception=[]
 @export var min_distance=0.5
@@ -27,7 +25,7 @@ const MIN_ELEVATION = -0.05
 const MAX_ELEVATION = 1.3
 const MAX_TILT = 0.9
 
-# Where the camera would be without free look. Set it to null after moving the camera to another place
+# Where the camera would be without free look
 var chase = null
 # Turn and height that the player added by dragging
 var look = Vector2.ZERO
@@ -58,7 +56,10 @@ func _physics_process(dt):
 	var tilt = 0.0
 	if look != Vector2.ZERO:
 		var flat = Vector2(delta.x, delta.z)
-		var elevation = atan2(delta.y, flat.length())+look.y
+		var elevation = atan2(delta.y, flat.length())
+		# Dragging past the end must not add up
+		look.y = clamp(look.y, MIN_ELEVATION-MAX_TILT-elevation, MAX_ELEVATION-elevation)
+		elevation += look.y
 		tilt = clamp(MIN_ELEVATION-elevation, 0.0, MAX_TILT)
 		elevation = clamp(elevation, MIN_ELEVATION, MAX_ELEVATION)
 		var side = flat.normalized().rotated(-look.x)
@@ -94,7 +95,7 @@ func _unhandled_input(event):
 func add_look(change: Vector2):
 	idle_time = 0.0
 	look.x = wrapf(look.x-change.x, -PI, PI)
-	look.y = clamp(look.y+change.y, MIN_ELEVATION-MAX_TILT-MAX_ELEVATION, MAX_ELEVATION)
+	look.y += change.y
 
 func update_look(dt):
 	var stick = Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
@@ -111,6 +112,12 @@ func update_look(dt):
 		if look.length() < 0.01:
 			look = Vector2.ZERO
 
+# Call this after moving the camera to another place
+func start_over():
+	chase = null
+	look = Vector2.ZERO
+	is_dragging = false
+
 func get_speed() -> float:
 	var body = get_parent().get_parent()
 	return body.linear_velocity.length() if body is RigidBody3D else 0.0
@@ -124,9 +131,3 @@ func _ready():
 		else:
 			node = node.get_parent()
 	set_as_top_level(true)
-
-
-
-
-
-
