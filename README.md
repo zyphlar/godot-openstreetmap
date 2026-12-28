@@ -100,7 +100,7 @@ City streets go down to their tunnels on ramps between two walls, and everything
 - `bridges.tscn` draws tunnels and passages, and `collider.tscn` makes them solid together with the bridges.
 
 ## Traffic
-Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings on) to get a few cars, cyclists and pedestrians. It's on in the demos and off for other projects, and a map without it does no extra work. Settings can differ by platform, and the demos turn traffic off in browsers with `openstreetmap/traffic.web`.
+Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings on) to get a few cars, cyclists and pedestrians. It's on in the demos and off for other projects, and a map without it does no extra work. Browsers on phones and tablets never get traffic, because it slows them down too much. Settings can differ by platform, and `openstreetmap/traffic.web` with a value of false turns traffic off in all browsers.
 
 - `traffic_lanes.gd` turns the roads and paths of a tile into lanes in the background. Cars use the lanes of streets, cyclists use bike lanes, cycleways and quiet streets, and pedestrians use sidewalks, footways and crossings.
 - `traffic.gd` moves everyone around the center of the map. Cars keep to `maxspeed`, turn where the lane allows it, wait at red lights and stop signs, and take turns at junctions. Change `cars`, `cyclists`, `pedestrians` and `radius` on `traffic.tscn` for busier streets.

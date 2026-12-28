@@ -84,6 +84,10 @@ static func check_for_update():
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});", true)
 
+# Phones and tablets have a finger as their main pointer, and this also knows tablets that claim to be computers
+static func is_on_phone() -> bool:
+	return OS.has_feature("web") and !JavaScriptBridge.eval("matchMedia('(hover: hover) and (pointer: fine)').matches", true)
+
 static func get_host() -> String:
 	return str(JavaScriptBridge.eval("location.hostname", true))
 

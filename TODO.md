@@ -25,12 +25,6 @@ All bridges have the same deck, railings and piers. Read `bridge:structure` and 
 - Several ways often form one bridge, such as both directions or a path beside the road. They need to share one structure.
 - `bridges.gd` draws the bridges now.
 
-## Traffic in desktop web browsers
-`traffic.web=false` in `project.godot` turns cars, cyclists and pedestrians off in every browser. Desktop browsers can generally handle them.
-
-- Godot has separate feature tags for phones, `web_android` and `web_ios`, that can replace `web` in the setting.
-- Tablets often claim to be desktop computers, and fingerprinting protection can hide the real system. Test both.
-
 ## Pedestrian signals
 Crossings with `crossing=traffic_signals` have no signals for people on foot. Draw small ones on the sidewalk at both ends, and let them change together with the lights for the cars.
 

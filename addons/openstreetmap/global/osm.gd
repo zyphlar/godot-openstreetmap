@@ -78,7 +78,7 @@ var literal_buildings : bool = ProjectSettings.get_setting("openstreetmap/litera
 # Turn this off in the project settings to give houses without a mapped roof a flat one
 var pitched_houses : bool = ProjectSettings.get_setting("openstreetmap/pitched_houses", true)
 # Turn this on in the project settings to get cars, cyclists and pedestrians
-var traffic : bool = ProjectSettings.has_setting("openstreetmap/traffic") and ProjectSettings.get_setting_with_override("openstreetmap/traffic")
+var traffic : bool = ProjectSettings.has_setting("openstreetmap/traffic") and ProjectSettings.get_setting_with_override("openstreetmap/traffic") and !Browser.is_on_phone()
 
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const Artworks = preload("res://addons/openstreetmap/artworks.gd")
