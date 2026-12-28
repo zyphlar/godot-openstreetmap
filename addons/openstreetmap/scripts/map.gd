@@ -3,6 +3,7 @@ extends Node3D
 const Bridges = preload("res://addons/openstreetmap/bridges.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 const Horizon = preload("res://addons/openstreetmap/horizon.gd")
+const FlatHorizon = preload("res://addons/openstreetmap/flat_horizon.gd")
 const TRAFFIC = "res://addons/openstreetmap/traffic.tscn"
 
 @export var tile_model: String = "res://addons/openstreetmap/tile3d.tscn"
@@ -54,8 +55,8 @@ func _ready():
 		traffic = load(TRAFFIC).instantiate()
 		traffic.process_mode = PROCESS_MODE_PAUSABLE
 		add_child(traffic)
-	if osm.terrain and draw_horizon:
-		horizon = Horizon.new()
+	if draw_horizon:
+		horizon = Horizon.new() if osm.terrain else FlatHorizon.new()
 		horizon.map = self
 		add_child(horizon)
 	http.downloaded.connect(check_neighbors)

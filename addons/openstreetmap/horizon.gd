@@ -11,7 +11,7 @@ const RINGS = 1
 const CELLS = 32
 const LAND = Color(0.4, 0.48, 0.28)
 const ROCK = Color(0.45, 0.4, 0.32)
-const WATER = Color(0.1, 0.55, 0.8)
+const WATER = Color(0.15, 0.68, 0.95)
 # The simple ground lies this far below the tiles and reaches this far under their edges, in units
 const SINK = 2.0
 const OVERLAP = 6.0

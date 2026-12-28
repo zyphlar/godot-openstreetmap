@@ -16,13 +16,19 @@ func _ready():
 	place_buttons()
 	if osm.terrain:
 		add_elevation_credits()
-		show_far_hills.call_deferred()
+	# Phones and browsers have no time left for so much on flat ground, where only aircraft see it
+	if osm.terrain or !(OS.has_feature("mobile") or OS.has_feature("web")):
+		show_far_ground.call_deferred()
+	hide_sky_edge.call_deferred()
 
-# Cameras in the demos only see the closest tiles on flat ground
-func show_far_hills():
+# Cameras in the demos only see the closest tiles otherwise
+func show_far_ground():
 	var camera = get_viewport().get_camera_3d()
 	if camera != null:
 		camera.far = max(camera.far, Horizon.VIEW_DISTANCE)
+
+# The sky below the horizon has the color of the haze
+func hide_sky_edge():
 	var environment = get_viewport().find_world_3d().environment
 	if environment != null and environment.sky != null and environment.sky.sky_material is ProceduralSkyMaterial:
 		var sky = environment.sky.sky_material

@@ -10,10 +10,9 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Distant hills are a single color without woods, roads or buildings.
 
 ## Better flying
-- Aircraft make no sound.
-- The ground ends at the edge of the loaded tiles on flat ground, which is easy to see from the air. Hills already have `horizon.gd` for that.
-- Airports whose outline is mapped without any runway get no aircraft, because a tile inside of them doesn't know about it.
-- Runways have no numbers.
+- Large airports whose outline is mapped without any runway get no aircraft, because a tile inside of them doesn't know about it.
+- The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
+- Hills have the same limit, and airports on hills aren't tried yet.
 
 ## Better map
 - The large map only shows the loaded tiles, which end about 900 units away. Pictures of places that the player passed could stay on it.

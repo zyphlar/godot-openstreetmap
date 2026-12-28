@@ -122,7 +122,7 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 - `traffic_models.gd` builds the vehicles and people in code, and `CARS` holds the size of every car.
 
 ## Car sounds
-`car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project.
+`car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project. `aircraft/aircraft_sounds.gd` does the same for the rotor and propeller.
 
 ## Artwork
 `artworks.tscn` draws `tourism=artwork`, memorials, monuments and obelisks. Add it to the `map_objects` of a map. Statues, busts, sculptures, murals, reliefs, stones, obelisks, plaques, totem poles and crosses each have a shape in `artworks.gd`, and `KINDS` there tells which `artwork_type` or `memorial` gets which one.
@@ -143,7 +143,7 @@ Turn on `openstreetmap/terrain` in the project settings (with Advanced Settings 
 - Bridges reach straight from one side of a valley to the other, and tunnels run through a hill.
 - Buildings stand level, and their walls reach down to the lowest ground around them.
 - `ground_at` and `height_at` of the map node return the height of the ground and of the top road at a place.
-- Simple ground from the same pictures continues the hills for a few kilometers around the loaded tiles. `horizon.gd` draws it, and `draw_horizon` of the map node turns it off. Cameras need a far distance of about 6000 to show all of it.
+- Simple ground from the same pictures continues the hills for a few kilometers around the loaded tiles. `horizon.gd` draws it, and `draw_horizon` of the map node turns it off. Cameras need a far distance of about 6000 to show all of it. Without terrain, `flat_horizon.gd` draws flat land and continues rivers and the sea.
 - Tiles convert again when this changes, and places take two to three times as long to load.
 
 ## Known limits
