@@ -1287,7 +1287,8 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect):
 		var last = null
 		var last_index = -1
 		for i in range(piece.visible.size()):
-			if !piece.visible[i] or (max(piece.heights[i], piece.heights[i+1]) < 0.02*scale and min(piece.heights[i], piece.heights[i+1]) > -Cuttings.DEEP) or piece.s[i+1] <= start or piece.s[i] >= end:
+			# Roads carry the tracks that lie on them
+			if !piece.visible[i] or (piece.level == Railways.LEVEL and piece.embedded[i] == 1) or (max(piece.heights[i], piece.heights[i+1]) < 0.02*scale and min(piece.heights[i], piece.heights[i+1]) > -Cuttings.DEEP) or piece.s[i+1] <= start or piece.s[i] >= end:
 				continue
 			var s = [ max(piece.s[i], start), min(piece.s[i+1], end) ]
 			var heights = [ height_at(piece, s[0]), height_at(piece, s[1]) ]
