@@ -584,7 +584,9 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 			rings[id] = area_rings(id, x, y)
 		else:
 			is_complete = false
-	var out = FileAccess.open(out_file,FileAccess.WRITE)
+	# Tiles only get their real name once they're complete, because the app may stop at any time
+	var new_file = out_file+".new"
+	var out = FileAccess.open(new_file, FileAccess.WRITE)
 	out.store_16(TWM_ID)
 	out.store_8(TWM_VERSION)
 	out.store_8(building_settings())
@@ -634,6 +636,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	if hills != null:
 		out.store_var(hills.grid)
 	out.close()
+	DirAccess.rename_absolute(new_file, out_file)
 	return is_complete
 
 func add_item(list, item, min_dist):
