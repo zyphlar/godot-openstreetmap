@@ -32,6 +32,13 @@ const STATION = 7.0
 const MAX_SINK = 0.3
 # Tracks follow the ground or street, unless it falls away below them. They get support between these two heights, in meters
 const RAIL_GAPS = [ 0.3, 0.9 ]
+# Roads below a bridge go down with these slopes where raising the bridge would move more junctions, and never farther than the last number in meters
+const CUT_SLOPE = 0.07
+const LARGE_CUT_SLOPE = 0.04
+const MIN_CUT = 0.8
+const MAX_CUT = 6.5
+# Bridges stay low when at least this many junctions would go up with them
+const MOVED_JUNCTIONS = 3.0
 # Neighboring tiles have to know the heights this far beyond their border
 const MARGIN = 60.0
 
@@ -106,6 +113,9 @@ static func _solve(ways: Dictionary, nodes: Dictionary, scale: float, natural_at
 			roads[id] = graph.samples[id]
 	var all = graph.samples
 	graph.samples = roads
+	var junctions = PackedByteArray()
+	for index in range(count):
+		junctions.append(1 if graph.to[index].size() > 2 else 0)
 	var meetings = Elevation._find_meetings(graph, ways, scale)
 	Elevation._link_merging_roads(graph, meetings, scale)
 	Elevation._level_intersections(graph, meetings, scale, Elevation._find_passing(graph, ways, meetings, scale))
@@ -115,12 +125,56 @@ static func _solve(ways: Dictionary, nodes: Dictionary, scale: float, natural_at
 		heights.append(natural_at.call(graph.points[index])/scale)
 	var unknown = _find_unknown_ends(graph, heights, is_free)
 	heights = _smooth(graph, heights, lengths, 1.0, func(index): return SPAN_WEIGHT if is_free[index] and (graph.to[index].size() > 1 or unknown.has(index)) else END_WEIGHT if is_up[index] else 1.0)
+	_cut_below_bridges(graph, heights, junctions, ways, nodes, roads, scale)
 	_join_paths(graph, heights, ways, scale)
 	heights = _smooth(graph, heights, lengths, SECOND_ROUND, func(_index): return 1.0)
 	var result = { }
 	for id in graph.samples:
 		var samples = graph.samples[id]
 		result[id] = { distances = samples.distances, heights = PackedFloat32Array(Array(samples.indexes).map(func(index): return heights[index])) }
+	return result
+
+# Digs roads into the ground below bridges that have too little room and would raise the streets around them
+static func _cut_below_bridges(graph, heights: PackedFloat32Array, junctions: PackedByteArray, ways: Dictionary, nodes: Dictionary, roads: Dictionary, scale: float):
+	var boxes = { }
+	for id in roads:
+		boxes[id] = Elevation._box(ways[id], nodes)
+	var bridges = roads.keys().filter(func(id): return Elevation.is_bridge(ways[id].tags)).map(func(id): return ways[id])
+	var cuts = { }
+	for crossing in Elevation._find_crossings(bridges, ways, boxes, { }, nodes):
+		if !is_on_ground(ways[crossing.other].tags):
+			continue
+		var above = Elevation._sample_at(roads[crossing.bridge], crossing.distance)
+		var below = Elevation._sample_at(roads[crossing.other], crossing.other_distance)
+		var missing = min(crossing.space+Elevation.FLAT+0.5*Elevation.FOOT-heights[above]+heights[below], MAX_CUT)
+		if missing < MIN_CUT:
+			continue
+		var is_large = ways[crossing.other].tags.highway.trim_suffix("_link") in Elevation.LEVEL_TUNNELS
+		var raised = _changes_around(graph, above, missing, Elevation.SLOPE)
+		var lowered = _changes_around(graph, below, missing, LARGE_CUT_SLOPE if is_large else CUT_SLOPE)
+		var sum = func(changes): return changes.keys().reduce(func(total, index): return total+(changes[index] if junctions[index] == 1 else 0.0), 0.0)
+		# Bridges with ramps of their own keep climbing, and only those between intersections at street level leave it to the road below
+		if lowered.has(above) or sum.call(raised) < MOVED_JUNCTIONS*missing or sum.call(lowered) > 0.5*sum.call(raised):
+			continue
+		for index in lowered:
+			cuts[index] = max(cuts.get(index, 0.0), lowered[index])
+	for index in cuts:
+		heights[index] -= cuts[index]
+
+# Returns how far every place around another one moves along with it, when roads have the given slope from there on
+static func _changes_around(graph, start: int, change: float, slope: float) -> Dictionary:
+	var result = { start: change }
+	var queue = [ start ]
+	while !queue.is_empty():
+		var next = { }
+		for index in queue:
+			for i in range(graph.to[index].size()):
+				var other = graph.to[index][i]
+				var left = result[index]-slope*graph.cost[index][i]
+				if left > result.get(other, 0.0)+0.001:
+					result[other] = left
+					next[other] = true
+		queue = next.keys()
 	return result
 
 # Lists the places where a bridge seems to end far below its other ends. It goes on there on a tile that nobody here knows, and the water below doesn't count
