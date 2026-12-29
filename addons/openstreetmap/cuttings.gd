@@ -6,8 +6,9 @@ const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
 
 # These are in meters, and the slab is what lies between a tunnel and the ground above it
 const SLAB = 0.5
-# Height of a tunnel below a hill
-const ROOM = 7.0
+# Height of a tunnel below a hill, and its walls reach a little into the ceiling
+const ROOM = 5.5
+const WALL_OVERLAP = 0.3
 # Floors beside each other with a larger difference than this get a wall between them, in meters
 const MIN_STEP = 0.3
 # Walls reach this far below the floor, which bends with the ground above, in meters

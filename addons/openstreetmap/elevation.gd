@@ -57,6 +57,8 @@ const LEVEL_TUNNELS = [ "motorway", "trunk" ]
 const MAX_RISE = 1.0
 # Large roads need this much of a hill above them to go through it
 const HILL = 3.0
+# Long tunnels and those that end at a bridge need a hill of this height to go below it
+const HIGH_HILL = 15.0
 const DIP_SLOPE = 0.09
 const DIP_SMOOTH_LENGTH = 10.0
 # Paths belong to the road on a bridge when the gap between their edges is smaller than this for some length, in meters
@@ -103,10 +105,13 @@ static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float, ter
 				waiting.erase(way)
 				chain.append(way)
 		var box = chain.reduce(func(sum, way): return sum.merge(_box(way, nodes)), _box(chain[0], nodes))
-		if box.size.length() < MAX_TUNNEL*scale:
+		var hill = chain.map(func(way): return _hill_above(way, nodes, terrain, scale)).max()
+		# Maps from the server have all parts of a long tunnel, and only those below a hill have a floor that fits
+		if box.size.length() < MAX_TUNNEL*scale or (hill > HIGH_HILL and chain.all(func(way): return way.tags.get("tunnel:complete", "") == "yes")):
 			var is_large = chain.any(func(way): return way.tags.highway.trim_suffix("_link") in LEVEL_TUNNELS)
-			var is_level = is_large and !chain.any(func(way): return _hill_above(way, nodes, terrain, scale) > HILL)
-			var depth = 0.0 if is_level or chain.any(func(way): return way.refs.any(func(ref): return bridge_ends.has(ref))) else _depth_of(chain)
+			var is_level = is_large and hill <= HILL
+			# Every tile has to choose the same depth, but only those at the end of a long tunnel know about a bridge there
+			var depth = 0.0 if is_level or hill <= HIGH_HILL and chain.any(func(way): return way.refs.any(func(ref): return bridge_ends.has(ref))) else _depth_of(chain)
 			for way in chain:
 				result[way.id] = depth
 	return result

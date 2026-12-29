@@ -1642,7 +1642,8 @@ static func _is_dug(piece) -> bool:
 
 # Pass the heights at the edges of the piece between a station and the next one
 static func _opens_ground(piece, i: int, edge_heights: PackedFloat32Array) -> bool:
-	return Cuttings.is_cut(edge_heights if _is_dug(piece) else PackedFloat32Array([ piece.heights[i], piece.heights[i+1] ]))
+	# Bridges that begin at a tunnel come out of the ground there
+	return Cuttings.is_cut(edge_heights if _is_dug(piece) or (piece.is_bridge and _can_open_ground(piece)) else PackedFloat32Array([ piece.heights[i], piece.heights[i+1] ]))
 
 static func _can_open_ground(piece) -> bool:
 	return piece.is_raised and (_is_dug(piece) or Cuttings.is_cut(PackedFloat32Array([ piece.heights[0], piece.heights[-1] ])))
@@ -1682,7 +1683,7 @@ static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale,
 	for garage in network.garages:
 		if garage.is_level:
 			openings.append({ outline = garage.outline, floors = [ ] })
-	var cuttings = Cuttings.build(openings, tunnels, rect, scale, INF if terrain == null else Cuttings.ROOM*scale)
+	var cuttings = Cuttings.build(openings, tunnels, rect, scale, INF if terrain == null else (Cuttings.ROOM+Cuttings.WALL_OVERLAP)*scale)
 	network.ground = cuttings.ground
 	network.cutting_walls = cuttings.walls
 	network.openings = openings.map(func(area): return area.outline)

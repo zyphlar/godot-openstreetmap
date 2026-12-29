@@ -44,6 +44,9 @@ const OVERLAP = 0.4
 const MAX_OVERLAP_STEP = 1.5
 # Neighboring tiles have to know the heights this far beyond their border
 const MARGIN = 60.0
+# Tunnels with this much of a hill above them run straight from one end to the other, in meters
+const DEEP_TUNNEL = 15.0
+const TUNNEL_WEIGHT = 100.0
 
 static func is_track(tags: Dictionary) -> bool:
 	return tags.get("railway", "") in Elevation.RAILWAYS and !tags.has("highway")
@@ -127,8 +130,9 @@ static func _solve(ways: Dictionary, nodes: Dictionary, scale: float, natural_at
 	var heights = PackedFloat32Array()
 	for index in range(count):
 		heights.append(natural_at.call(graph.points[index])/scale)
-	var unknown = _find_unknown_ends(graph, heights, is_free)
-	heights = _smooth(graph, heights, lengths, 1.0, func(index): return SPAN_WEIGHT if is_free[index] and (graph.to[index].size() > 1 or unknown.has(index)) else END_WEIGHT if is_up[index] else 1.0)
+	var tunnels = _straighten_tunnels(graph, heights, ways)
+	var unknown = _find_unknown_ends(graph, heights, is_free, tunnels.ends)
+	heights = _smooth(graph, heights, lengths, 1.0, func(index): return TUNNEL_WEIGHT if tunnels.ends.has(index) else 1.0 if tunnels.deep.has(index) else SPAN_WEIGHT if is_free[index] and (graph.to[index].size() > 1 or unknown.has(index)) else END_WEIGHT if is_up[index] else 1.0)
 	var pairs = _find_overlaps(graph, roads, ways, scale)
 	_cut_below_bridges(graph, heights, junctions, ways, nodes, roads, scale)
 	_join_paths(graph, heights, ways, scale)
@@ -137,6 +141,34 @@ static func _solve(ways: Dictionary, nodes: Dictionary, scale: float, natural_at
 	for id in graph.samples:
 		var samples = graph.samples[id]
 		result[id] = { distances = samples.distances, heights = PackedFloat32Array(Array(samples.indexes).map(func(index): return heights[index])) }
+	return result
+
+# Tunnels don't follow the hill above them. Returns the places deep below one, and the ends of tunnels without a known road behind them
+static func _straighten_tunnels(graph, heights: PackedFloat32Array, ways: Dictionary) -> Dictionary:
+	var is_below = PackedByteArray()
+	is_below.resize(heights.size())
+	for id in graph.samples:
+		if ways[id].tags.get("tunnel", "no") == "yes":
+			for index in graph.samples[id].indexes:
+				is_below[index] = 1
+	var result = { deep = { }, ends = { } }
+	if !is_below.has(1):
+		return result
+	# Tiles in the middle of a long tunnel don't know the roads at its ends
+	var ends = { }
+	for index in range(heights.size()):
+		if is_below[index] == 1 and graph.to[index].size() == 1:
+			ends[index] = heights[index]
+	graph.grounds = heights
+	var lines = Elevation._straight_lines(graph, is_below, ends)
+	graph.erase("grounds")
+	for index in lines:
+		if heights[index]-lines[index] > DEEP_TUNNEL:
+			heights[index] = lines[index]
+			result.deep[index] = true
+	# Shallow tunnels keep the smooth line of the streets around them
+	if !result.deep.is_empty():
+		result.ends = ends
 	return result
 
 # Digs roads into the ground below bridges that have too little room and would raise the streets around them
@@ -216,7 +248,7 @@ static func _changes_around(graph, start: int, change: float, slope: float) -> D
 	return result
 
 # Lists the places where a bridge seems to end far below its other ends. It goes on there on a tile that nobody here knows, and the water below doesn't count
-static func _find_unknown_ends(graph, heights: PackedFloat32Array, is_free: PackedByteArray) -> Dictionary:
+static func _find_unknown_ends(graph, heights: PackedFloat32Array, is_free: PackedByteArray, tunnel_ends: Dictionary) -> Dictionary:
 	var result = { }
 	var seen = { }
 	for start in range(heights.size()):
@@ -238,7 +270,7 @@ static func _find_unknown_ends(graph, heights: PackedFloat32Array, is_free: Pack
 					seen[other] = true
 					queue.append(other)
 		for index in ends:
-			if is_free[index] and heights[index] < highest-LOW_END:
+			if is_free[index] and !tunnel_ends.has(index) and heights[index] < highest-LOW_END:
 				result[index] = true
 	return result
 
