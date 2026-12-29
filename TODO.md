@@ -13,11 +13,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Better flying
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
 
-## Fix the Golden Gate Bridge
-- Clear the road at the north end. The buildings mapped for the tower and its base stand in the way, and nobody can drive through.
-- Make the cables fit the towers and the deck.
-- Put the toll booths at the south end on top of the road, because they sink into it.
-
 ## Better roads
 - Leave out lane lines for a stretch where a transition is too complex, because no lines look better than wrong ones.
 - Draw bike lanes and paths the way they're mapped, such as painted, buffered, separated by posts or curbs, or shared with cars or pedestrians.
