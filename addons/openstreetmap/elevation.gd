@@ -53,6 +53,8 @@ const TUNNEL_SLOPE = 0.1
 const CROSSWALK_SLOPE = 0.075
 # Large roads run through a hill or below a lid and stay on the ground, and all other streets dip below it
 const LEVEL_TUNNELS = [ "motorway", "trunk" ]
+# Tunnels keep their straight line where it runs above the ground by up to this much
+const MAX_RISE = 1.0
 # Large roads need this much of a hill above them to go through it
 const HILL = 3.0
 const DIP_SLOPE = 0.09
@@ -887,7 +889,7 @@ static func _find_sinks(graph, tunnel_ids: Dictionary, terrain, scale: float) ->
 		if tunnel_ids[id] > 0 and graph.samples.has(id):
 			for index in graph.samples[id].indexes.slice(1, -1):
 				graph.grounds[index] = terrain.smooth_at(graph.points[index])/scale
-				result[index] = max(0.0, graph.grounds[index]-graph.lines.get(index, graph.grounds[index]))
+				result[index] = max(-MAX_RISE, graph.grounds[index]-graph.lines.get(index, graph.grounds[index]))
 	return result
 
 # Returns the heights of straight lines through all chosen nodes, from the ground at one end to the ground at the other
