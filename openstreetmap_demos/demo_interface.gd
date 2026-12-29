@@ -12,12 +12,9 @@ var is_phone_layout = false
 const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
 # Phones draw the scene with at most this many pixels, and buttons and text stay sharp
 const PHONE_PIXELS = 1000000.0
-const ELEVATION_CREDITS = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
 
 func _ready():
 	place_buttons()
-	if osm.terrain:
-		add_elevation_credits()
 	# Phones and browsers have no time left for so much on flat ground, where only aircraft see it
 	if osm.terrain or !(OS.has_feature("mobile") or OS.has_feature("web")):
 		show_far_ground.call_deferred()
@@ -44,16 +41,6 @@ func hide_sky_edge():
 		var sky = environment.sky.sky_material
 		sky.ground_horizon_color = sky.sky_horizon_color
 		sky.ground_bottom_color = sky.sky_horizon_color
-
-func add_elevation_credits():
-	var link = $Attribution.duplicate()
-	link.text = "Elevation: Terrain Tiles"
-	link.uri = ELEVATION_CREDITS
-	link.offset_top -= 22
-	link.offset_bottom -= 22
-	add_child(link)
-	# Loading covers the game but not its credits
-	move_child(link, $Attribution.get_index())
 
 func _process(_delta):
 	$FPS.text = "%d FPS" % Performance.get_monitor(Performance.TIME_FPS)

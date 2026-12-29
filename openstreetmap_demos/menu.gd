@@ -40,6 +40,7 @@ func _ready():
 	box.get_node("Protection").visible = Browser.hides_graphics()
 	box.get_node("Sound").visible = !Browser.has_sound()
 	box.get_node("Version").text = "Version "+ProjectSettings.get_setting("application/config/version")
+	box.get_node("Credits/Elevation").visible = osm.terrain
 	show_storage()
 	resized.connect(fit_notice)
 	fit_notice()

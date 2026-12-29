@@ -177,7 +177,7 @@ This project is under the [MIT License](LICENSE), copyright 2017 Rodolphe Suescu
 Anything you publish with this addon has to show "© OpenStreetMap contributors". The source of the other textures, such as the numbered ones in `car/materials`, isn't recorded in this repository.
 
 ### Elevation
-Hills come from [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md), which Mapzen made and Amazon hosts. Anything you publish with hills has to show these credits or a link to them:
+Hills come from [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md), which Mapzen made and Amazon hosts. Anything you publish with hills has to show these credits or a link to them, and games may do that in their menu like the demos:
 
 - ArcticDEM terrain data DEM(s) were created from DigitalGlobe, Inc., imagery and funded under National Science Foundation awards 1043681, 1559691, and 1542736
 - Australia terrain data © Commonwealth of Australia (Geoscience Australia) 2017
