@@ -9,7 +9,7 @@ const SHIFT_UP_EXTRA = 500.0
 const SHIFT_DOWN_RPM = 1000.0
 # Engine turns per minute for every meter per second, one number per gear
 const GEARS = [ 280.0, 165.0, 110.0, 78.0, 58.0 ]
-# These match the engine speeds that make_sounds.py uses
+# These match the engine speeds that asset_scripts/make_car_sounds.py uses
 const LOW_RPM = 1000.0
 const HIGH_RPM = 2200.0
 # Tires and wind are at full volume from this speed on, in meters per second

@@ -3,8 +3,8 @@
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/ground.tscn" id="1"]
 [ext_resource type="Shader" path="res://addons/openstreetmap/materials/ground.gdshader" id="2"]
 [ext_resource type="Texture2D" path="res://addons/openstreetmap/textures/MarekGrassDehydrated0001.jpg" id="3"]
-[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/231.jpg" id="4"]
-[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/water1.jpg" id="7"]
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/lawn.jpg" id="4"]
+[ext_resource type="Texture2D" path="res://openstreetmap_demos/car/materials/water.jpg" id="7"]
 
 [sub_resource type="ShaderMaterial" id="1"]
 shader = ExtResource("2")
