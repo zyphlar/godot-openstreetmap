@@ -291,6 +291,11 @@ func has_twm(x: int, y: int) -> bool:
 	var file = FileAccess.open(twm_file(x, y), FileAccess.READ) if FileAccess.file_exists(twm_file(x, y)) else null
 	return file != null and is_finished_tile(file.get_buffer(6))
 
+# Returns the converted tile that this device has for a place, or nothing
+func stored_tile(x: int, y: int) -> String:
+	var file = finished_file(x, y)
+	return file if FileAccess.file_exists(file) else twm_file(x, y) if has_twm(x, y) else ""
+
 # Tiles become outdated when a neighbor arrives, because their roads line up with the roads beyond the border
 func is_twm_current(twm_file: String, x: int, y: int) -> bool:
 	var file = FileAccess.open(twm_file, FileAccess.READ)

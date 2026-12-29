@@ -5,6 +5,7 @@ extends Control
 
 const DrawGround = preload("res://addons/openstreetmap/draw_ground.gd")
 const SignNames = preload("res://addons/openstreetmap/sign_names.gd")
+const Tile3D = preload("res://addons/openstreetmap/scripts/tile3d.gd")
 
 # Pixels across the small map, and how many units of the scene it shows
 const SMALL_SIZE = 170.0
@@ -27,9 +28,9 @@ const WHEEL_ZOOM = 0.85
 const CIRCLE = 48
 # A press that moves farther than this drags the large map
 const CLICK_DISTANCE = 8.0
-# The large map keeps this many tiles that the player left behind
-const KEPT_TILES = 60
-const KEPT_ON_PHONES = 25
+# The large map keeps this many tiles beyond the loaded ones, and reads those that the device stored
+const KEPT_TILES = 150
+const KEPT_ON_PHONES = 50
 # Seconds between two new tiles, which take a moment each
 const TILE_INTERVAL = 0.05
 const NAME_SIZE = 13
@@ -61,9 +62,10 @@ class TilePicture extends Node2D:
 	# Longest straight part of every named street
 	var streets = [ ]
 
+	# Works outside the main thread before the picture enters the scene
 	func read(new_data: Dictionary):
 		data = new_data
-		ground = data.ground
+		ground = data.ground if data.has("ground") else DrawGround.build(data)
 		var network = data.road_network
 		for piece in network.pieces:
 			var longest = 0.0
@@ -95,6 +97,10 @@ var waited = INTERVAL
 # Pictures by the place of their tile, with the oldest first
 var pictures = { }
 var reference = null
+# The stored tile that a job reads at the moment
+var job = null
+# Places whose stored tile can't be read
+var damaged = { }
 # Street names of the large map, with their place on it
 var names = [ ]
 var viewport : SubViewport
@@ -172,11 +178,15 @@ func _process(delta):
 	if !is_visible_in_tree():
 		return
 	waited += delta
+	if job != null and !osm.is_running(job.task):
+		add_stored_picture()
 	var center = get_center()
 	var has_moved = shown_range != get_range() or center.distance_to(shown_center) > (0.5 if is_large else MOVE_LIMIT*0.5*(PICTURE_RANGE-SMALL_RANGE))
 	if waited > INTERVAL:
 		waited = 0.0
 		has_moved = update_tiles() or has_moved
+		if is_large and job == null:
+			read_stored_tile()
 	if has_moved:
 		shown_center = center
 		shown_range = get_range()
@@ -206,22 +216,76 @@ func update_tiles() -> bool:
 			remove_picture(key)
 		var picture = TilePicture.new()
 		picture.read(tile.data)
-		picture.position = osm.TILE_SIZE*(Vector2(key)-reference)
-		picture.material = colors
-		world.add_child(picture)
-		pictures[key] = picture
+		add_picture(key, picture)
 		waited = INTERVAL-TILE_INTERVAL
 		is_changed = true
 		break
 	var limit = KEPT_ON_PHONES if OS.has_feature("mobile") or OS.has_feature("web") else KEPT_TILES
-	for key in pictures.keys():
-		if map.is_in_view(key.x, key.y):
-			continue
+	var others = pictures.keys().filter(func(key): return !map.is_in_view(key.x, key.y))
+	for key in others:
 		# Only the picture stays, because everything else of the tile takes a lot of memory
 		pictures[key].data = null
-		if pictures.size() > limit+map.tiles.size():
+	if others.size() > limit:
+		others.sort_custom(func(a, b): return get_distance(a) < get_distance(b))
+		for key in others.slice(limit):
 			remove_picture(key)
 	return is_changed
+
+func get_distance(key: Vector2i) -> float:
+	return (osm.TILE_SIZE*(Vector2(key)+0.5*Vector2.ONE-reference)).distance_to(get_center())
+
+func add_picture(key: Vector2i, picture: TilePicture):
+	picture.position = osm.TILE_SIZE*(Vector2(key)-reference)
+	picture.material = colors
+	world.add_child(picture)
+	pictures[key] = picture
+
+# Starts with the closest place in the large map that has a stored tile but no picture
+func read_stored_tile():
+	var reach = 0.5*Vector2(large_range, large_range*size.y/size.x)
+	var from = Vector2i(((get_center()-reach)/osm.TILE_SIZE+reference).floor())
+	var to = Vector2i(((get_center()+reach)/osm.TILE_SIZE+reference).floor())
+	var best = null
+	for x in range(from.x, to.x+1):
+		for y in range(from.y, to.y+1):
+			var key = Vector2i(x, y)
+			if pictures.has(key) or map.is_in_view(x, y) or (best != null and get_distance(best) < get_distance(key)) or damaged.has(key):
+				continue
+			if osm.stored_tile(x, y) != "":
+				best = key
+	if best == null:
+		return
+	job = { key = best, reference = reference, picture = TilePicture.new(), file = osm.stored_tile(best.x, best.y) }
+	var target = job
+	var read = func():
+		var data = Tile3D.read_twm(target.file)
+		if data.get("road_network") is Dictionary:
+			target.picture.read(data)
+			target.picture.data = null
+			target.is_ready = true
+	if OS.has_feature("nothreads"):
+		read.call()
+		job.task = -1
+	else:
+		job.task = osm.start_job(read)
+
+func add_stored_picture():
+	if job.has("is_ready") and job.reference == reference and !pictures.has(job.key):
+		add_picture(job.key, job.picture)
+		shown_range = 0.0
+	else:
+		if !job.has("is_ready"):
+			damaged[job.key] = true
+		job.picture.free()
+	job = null
+	waited = INTERVAL-TILE_INTERVAL
+
+func _exit_tree():
+	if job != null:
+		while osm.is_running(job.task):
+			OS.delay_msec(5)
+		job.picture.free()
+		job = null
 
 func remove_picture(key: Vector2i):
 	pictures[key].queue_free()

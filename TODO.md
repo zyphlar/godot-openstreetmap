@@ -19,6 +19,3 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Better parking
 - Open garages on slopes. `garages.gd` leaves them closed where the ground below falls more than `MAX_DROP`, and they need a level ground floor cut into the hill.
 - Open underground garages that have a tunnel of their own from the street, because only those beside a street tunnel have a room now.
-
-## Better map
-- The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.
