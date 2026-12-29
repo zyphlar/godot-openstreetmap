@@ -2,13 +2,20 @@ extends Node3D
 
 # Lets a train pass every now and then, and closes the crossings in time. traffic.gd adds this and asks is_closed for its cars
 
-const Lanes = preload("res://addons/openstreetmap/traffic_lanes.gd")
+const Route = preload("res://addons/openstreetmap/train_route.gd")
 const Models = preload("res://addons/openstreetmap/train_models.gd")
+const Sounds = preload("res://addons/openstreetmap/train_sounds.gd")
+const Railways = preload("res://addons/openstreetmap/railways.gd")
+
+# Trains that players drive are in this group. They need get_closing, which lists the nodes they come to and where those are
+const DRIVEN = "driven_trains"
 
 # Seconds between two trains, and the first one comes sooner
 @export var pause_min : float = 60.0
 @export var pause_max : float = 150.0
 @export var first_pause : float = 20.0
+# Light rail, trams and subways come this much more often
+@export var passenger_factor : float = 0.4
 var material : Material
 
 # These are in scene units
@@ -16,7 +23,6 @@ const MIN_ROUTE = 450.0
 const MAX_ROUTE = 4000.0
 # Trains come from and go to places that are farther away than this
 const HIDDEN_DISTANCE = 170.0
-const JOIN_DISTANCE = 1.2
 # Seconds from the first blink until the train arrives, and until the arms start to move and are down
 const WARNING = 15.0
 const ARM_DELAY = 3.0
@@ -29,43 +35,21 @@ const OPEN_ANGLE = 1.5
 const MAX_ARM_PARTS = 900
 const MAX_LAMPS = 240
 const MAX_CARS = 24
+# Road users closer than this to the middle of the track are in the way
+const USER_DISTANCE = 2.9
+# After this many seconds a train ignores the road users in its way for a while
+const PATIENCE = 14.0
+const HURRY_SECONDS = 5.0
+# Cars see a train in their street as places this far apart
+const PLACE_STEP = 3.0
+const HEARING_DISTANCE = 260.0
+# Locomotives blow their horn this many seconds before a crossing
+const HORN_SECONDS = 6.0
 const RED = 4.0
 const WHITE = 0.0
 
-# The way of the train with every node on it, in the space of the map
-class Route:
-	var points = PackedVector3Array()
-	var lengths = PackedFloat32Array()
-	# Distances and OSM nodes
-	var nodes = [ ]
-	var visited = { }
-
-	func add(rail, origin: Vector3, forward: bool):
-		var from = 0.0 if lengths.is_empty() else lengths[-1]
-		if !points.is_empty():
-			from += points[-1].distance_to((rail.points[0] if forward else rail.points[-1])+origin)
-		var count = rail.points.size()
-		for i in range(count):
-			var p = rail.points[i if forward else count-1-i]+origin
-			if points.is_empty() or p.distance_to(points[-1]) > 0.01:
-				lengths.append(0.0 if points.is_empty() else lengths[-1]+p.distance_to(points[-1]))
-				points.append(p)
-		for node in rail.nodes if forward else reversed(rail.nodes):
-			nodes.append([ from+(node[0] if forward else rail.lengths[-1]-node[0]), node[1] ])
-		visited[rail.id] = true
-
-	static func reversed(list: Array) -> Array:
-		var result = list.duplicate()
-		result.reverse()
-		return result
-
-	func reverse():
-		var length = lengths[-1]
-		points.reverse()
-		lengths = Lanes.lengths_of(points)
-		nodes = reversed(nodes.map(func(node): return [ length-node[0], node[1] ]))
-
 var route : Route = null
+var kind = ""
 # Models from the front to the back, with their distance behind the nose and their colors
 var cars = [ ]
 var bodies = [ ]
@@ -79,10 +63,17 @@ var unseen = 0.0
 var closed = { }
 # Where those nodes are, each with the direction of the track
 var closed_places = [ ]
+# Cars in the same street brake for these places along the train
+var street_places = [ ]
+# Seconds since something blocked the track
+var waited = 0.0
+# Seconds that the train still ignores road users
+var hurry = 0.0
 # Lamps and arms of the crossings by tile
 var equipment = { }
 var is_moving = true
 var meshes = { }
+var sounds = null
 var time = 0.0
 var random = RandomNumberGenerator.new()
 @onready var map = get_parent().get_parent()
@@ -94,6 +85,9 @@ func _ready():
 		meshes[model] = add_mesh(Models.make(model, material), MAX_CARS)
 	meshes.arm = add_mesh(Models.arm(material), MAX_ARM_PARTS)
 	meshes.lamp = add_mesh(Models.lamp(material), MAX_LAMPS)
+	sounds = Sounds.new()
+	sounds.reach = HEARING_DISTANCE
+	add_child(sounds)
 
 func add_mesh(mesh: Mesh, count: int) -> MultiMesh:
 	var instance = MultiMeshInstance3D.new()
@@ -133,26 +127,34 @@ func _process(delta):
 	else:
 		move_train(delta)
 	draw_train()
+	update_sounds()
+	update_crossings(delta)
 	update_equipment(delta)
 
 func start_train():
-	var tiles = get_parent().loaded_tiles().filter(func(tile): return !tile.data.traffic.rails.is_empty())
+	var tiles = get_parent().loaded_tiles().filter(func(tile): return tile.data.railways.rails.any(is_used))
 	if tiles.is_empty():
 		return
 	var center = Vector3(map.center.x, 0, map.center.y)
 	for attempt in range(6):
 		var tile = tiles[random.randi()%tiles.size()]
-		var rail = tile.data.traffic.rails[random.randi()%tile.data.traffic.rails.size()]
+		var rails = tile.data.railways.rails.filter(is_used)
+		var rail = rails[random.randi()%rails.size()]
 		var option = Route.new()
 		option.add(rail, tile.position, random.randf() < 0.5)
 		for end in range(2):
-			extend_route(option)
+			extend_route(option, MAX_ROUTE)
 			option.reverse()
 		var ends = [ option.points[0], option.points[-1] ]
-		if option.lengths[-1] > MIN_ROUTE and ends.all(func(p): return Vector2(p.x-center.x, p.z-center.z).length() > HIDDEN_DISTANCE):
+		if option.length() > MIN_ROUTE and ends.all(func(p): return Vector2(p.x-center.x, p.z-center.z).length() > HIDDEN_DISTANCE):
 			route = option
+			kind = rail.kind
 			make_train(rail)
 			return
+
+# Freight yards and sidings are for the players
+static func is_used(rail: Dictionary) -> bool:
+	return rail.is_main
 
 func make_train(rail):
 	var scale_factor = osm.units_per_meter(int(map.y))
@@ -172,75 +174,95 @@ func make_train(rail):
 
 func remove_train():
 	route = null
-	closed.clear()
-	closed_places.clear()
+	street_places.clear()
 	for body in bodies:
 		body.queue_free()
 	bodies.clear()
 	cars = [ ]
-	pause = random.randf_range(pause_min, pause_max)
+	pause = random.randf_range(pause_min, pause_max)*(1.0 if kind == "rail" else passenger_factor)
 
-# Follows the straightest track until the loaded map ends
-func extend_route(option: Route):
-	var tiles = get_parent().loaded_tiles()
-	while option.lengths[-1] < MAX_ROUTE or option == route:
-		var end = option.points[-1]
-		var ahead = (end-option.points[-2]).normalized()
-		var best = null
-		var straightest = 0.9
-		for tile in tiles:
-			var local = end-tile.position
-			if local.x < -5 or local.z < -5 or local.x > osm.TILE_SIZE+5 or local.z > osm.TILE_SIZE+5:
-				continue
-			var cell = Lanes.cell_of(local)
-			for x in range(-1, 2):
-				for y in range(-1, 2):
-					for entry in tile.data.traffic.rail_ends.get(cell+Vector2i(x, y), [ ]):
-						var rail = entry[0]
-						var from = 0 if entry[1] else rail.points.size()-1
-						if option.visited.has(rail.id) or rail.points[from].distance_to(local) > JOIN_DISTANCE:
-							continue
-						var along = (rail.points[from+(1 if entry[1] else -1)]-rail.points[from]).normalized().dot(ahead)
-						if along > straightest:
-							straightest = along
-							best = [ rail, tile.position, entry[1] ]
-		if best == null:
-			return
-		option.add(best[0], best[1], best[2])
+# Goes on over tracks that the route doesn't have yet
+func extend_route(option: Route, wanted_length: float):
+	option.extend(get_parent().loaded_tiles(), wanted_length, func(rail): return is_used(rail) and !option.visited.has(rail.id))
 
 func move_train(delta):
 	# Tiles that load meanwhile make the route longer
-	if head > route.lengths[-1]-300.0 and Engine.get_process_frames()%30 == 0:
-		extend_route(route)
-	var limit = cruising_speed
-	var obstacles = get_parent().find_obstacles()
-	for ahead in range(0, 90, 3) if head > 0.0 and !obstacles.is_empty() else [ ]:
-		if head+ahead > route.lengths[-1]:
-			break
-		var place = place_at(head+ahead)
-		if obstacles.any(func(obstacle): return abs(obstacle.place.y-place.y) < 4.0 and Vector2(obstacle.place.x-place.x, obstacle.place.z-place.z).length() < 4.2):
-			limit = min(limit, sqrt(2.0*BRAKING*max(0.0, ahead-7.0)))
-			break
+	if head > route.length()-300.0 and Engine.get_process_frames()%30 == 0:
+		extend_route(route, route.length()+osm.TILE_SIZE)
+	var limit = min(cruising_speed, find_gap())
+	waited = waited+delta if limit < 0.5 else 0.0
+	hurry = HURRY_SECONDS if waited > PATIENCE else hurry-delta
 	speed = move_toward(speed, limit, (1.4*BRAKING if limit < speed else ACCELERATION)*delta)
 	head += speed*delta
+	unseen = 0.0 if head < 0.0 or cars.any(func(car): return car.get("is_visible", true)) else unseen+delta
+	if head-length > route.length() or unseen > 10.0:
+		remove_train()
+
+# Returns the speed that still allows a stop before players, and before the cars and people on tracks in a street
+func find_gap() -> float:
+	if head < 0.0:
+		return INF
+	var nose = place_at(head)
+	var reach = 0.5*speed*speed/BRAKING+20.0
+	var obstacles = get_parent().find_obstacles().map(func(obstacle): return [ obstacle.place, 4.2 ])
+	# Someone who can't get away must not stop the train forever
+	for user in get_parent().users if hurry <= 0.0 else [ ]:
+		obstacles.append([ user.middle(), USER_DISTANCE ])
+	obstacles = obstacles.filter(func(obstacle): return obstacle[0].distance_to(nose) < reach)
+	for ahead in range(0, ceili(reach), 3) if !obstacles.is_empty() else [ ]:
+		if head+ahead > route.length():
+			break
+		var place = place_at(head+ahead)
+		if obstacles.any(func(obstacle): return abs(obstacle[0].y-place.y) < 4.0 and Vector2(obstacle[0].x-place.x, obstacle[0].z-place.z).length() < obstacle[1]):
+			return sqrt(2.0*BRAKING*max(0.0, ahead-7.0))
+	return INF
+
+# The sound comes from the part of the train closest to the camera
+func update_sounds():
+	var camera = get_viewport().get_camera_3d()
+	if route == null or head < 0.0 or camera == null:
+		sounds.play_train(0.0, 0.0, false, false)
+		return
+	var ear = to_local(camera.global_position)
+	var nearest = place_at(head)
+	for car in cars:
+		var place = place_at(head-car.at-0.5*car.size)
+		if place.distance_to(ear) < nearest.distance_to(ear):
+			nearest = place
+	sounds.move_to(nearest)
+	var is_diesel = kind == "rail"
+	var has_horn = is_diesel and route.nodes.any(func(node): return node[0] > head and node[0] < head+HORN_SECONDS*speed)
+	sounds.play_train(speed/osm.units_per_meter(int(map.y)), 0.5, is_diesel, has_horn)
+
+# Finds the crossings that any train is close to
+func update_crossings(delta):
+	var coming = [ ]
+	if route != null:
+		coming.append_array(find_closing(route, head-length-4.0, head+WARNING*cruising_speed))
+	for train in get_tree().get_nodes_in_group(DRIVEN):
+		coming.append_array(train.get_closing())
 	var warned = { }
 	closed_places.clear()
-	for node in route.nodes:
-		if node[0] > head-length-4.0 and node[0] < head+WARNING*cruising_speed:
-			warned[node[1]] = closed.get(node[1], 0.0)+delta
-			closed_places.append([ place_at(node[0]), (place_at(node[0]+1.0)-place_at(node[0]-1.0)).normalized() ])
+	for entry in coming:
+		warned[entry[0]] = closed.get(entry[0], 0.0)+delta
+		closed_places.append([ entry[1], entry[2] ])
 	if warned.size() != closed.size() or !warned.has_all(closed.keys()):
 		is_moving = true
 	closed = warned
-	unseen = 0.0 if head < 0.0 or cars.any(func(car): return car.get("is_visible", true)) else unseen+delta
-	if head-length > route.lengths[-1] or unseen > 10.0:
-		remove_train()
+
+# Lists the crossings between two places of a route with their position and the direction of the track
+static func find_closing(way: Route, from: float, to: float) -> Array:
+	return way.nodes.filter(func(node): return node[0] > from and node[0] < to).map(func(node): return [ node[1], way.place_at(node[0]), way.direction_at(node[0]) ])
+
+func get_direction() -> Vector3:
+	return route.direction_at(head) if route != null else Vector3.ZERO
 
 func place_at(distance: float) -> Vector3:
-	return Lanes.place_at(route.points, route.lengths, clamp(distance, 0.0, route.lengths[-1]))
+	return route.place_at(distance)
 
 func draw_train():
 	var counts = { }
+	street_places.clear()
 	var tiles = get_parent().loaded_tiles() if route != null else [ ]
 	var scale_factor = osm.units_per_meter(int(map.y))
 	for car in cars:
@@ -249,7 +271,7 @@ func draw_train():
 		var front = head-car.at-inset
 		var back = head-car.at-car.size+inset
 		car.is_visible = false
-		if back < 0.0 or front > route.lengths[-1]:
+		if back < 0.0 or front > route.length():
 			continue
 		var places = [ place_at(front), place_at(back) ]
 		var middle = 0.5*(places[0]+places[1])
@@ -262,6 +284,9 @@ func draw_train():
 		counts[car.model] = index+1
 		meshes[car.model].set_instance_transform(index, car.place)
 		meshes[car.model].set_instance_custom_data(index, car.custom)
+		if kind in Railways.PASSENGER_KINDS:
+			for step in range(ceili(car.size/PLACE_STEP)+1):
+				street_places.append(middle+(step*PLACE_STEP-0.5*car.size)*direction)
 	for model in Models.CARS:
 		meshes[model].visible_instance_count = counts.get(model, 0)
 

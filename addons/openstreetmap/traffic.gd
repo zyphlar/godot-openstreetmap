@@ -41,6 +41,8 @@ const STOP_SECONDS = 1.2
 const GAP = 1.8
 # Trains need this much room beside the middle of the track, in scene units
 const TRACK_DISTANCE = 4.5
+# Trams in the street need this much room beside their middle
+const TRAM_ROOM = 2.1
 # Lanes can be this far from the middle of a crossing
 const ROAD_WIDTH = 14.0
 # Bodies exist for cars that are closer than this to an obstacle
@@ -565,6 +567,11 @@ func find_gap(user, obstacles: Array) -> float:
 		var along = way.dot(ahead)
 		if along > 0 and along < 60 and abs(way.y) < 3.0 and abs(way.cross(ahead).y) < 0.5*(user.width+obstacle.size.x)+0.3:
 			limit = min(limit, speed_before(along-0.5*(user.length+obstacle.size.y)-GAP))
+	for place in trains.street_places if trains != null else [ ]:
+		var way = place-middle
+		var along = way.dot(ahead)
+		if along > 0 and along < 60 and abs(way.y) < 3.0 and abs(way.cross(ahead).y) < 0.5*user.width+TRAM_ROOM:
+			limit = min(limit, speed_before(along-0.5*user.length-TRAM_ROOM-GAP, trains.speed*max(0.0, ahead.dot(trains.get_direction()))))
 	if user.kind == Lanes.PEDESTRIAN:
 		return limit
 	# Whoever leaves an ending lane lets the others go first

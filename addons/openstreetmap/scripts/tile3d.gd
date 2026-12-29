@@ -140,6 +140,7 @@ static func run_job(job):
 		DirAccess.remove_absolute(job.twm_file_name)
 	if osm.traffic:
 		job.data.traffic = TrafficLanes.build(job.data.road_network)
+	job.data.railways = TrafficLanes.build_rails(job.data.road_network)
 	job.data.ground = DrawGround.build(job.data)
 	job.built = { }
 	for builder in job.builders:

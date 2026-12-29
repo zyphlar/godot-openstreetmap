@@ -31,7 +31,7 @@ const ARM_HEIGHT = 1.05
 
 # Returns the models of a random train from the front to the back
 static func compose(kind: String, random: RandomNumberGenerator) -> Array:
-	if kind == "light_rail":
+	if kind != "rail":
 		return [ "tram", "tram" ]
 	if random.randf() < 0.35:
 		return [ "locomotive" ]+range(random.randi_range(4, 6)).map(func(_i): return "coach")

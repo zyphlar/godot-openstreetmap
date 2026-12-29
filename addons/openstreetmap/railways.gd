@@ -5,7 +5,9 @@ extends RefCounted
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 
-const DRAWN = [ "rail", "light_rail", "tram", "narrow_gauge", "subway" ]
+const DRAWN = [ "rail", "light_rail", "tram", "narrow_gauge", "subway", "monorail" ]
+# Traffic lets trains of these kinds pass
+const PASSENGER_KINDS = [ "light_rail", "tram", "subway", "monorail" ]
 # Below paths in the order of levels in road_network.gd
 const LEVEL = -1
 # Trains only use these, and others are for freight yards and sidings
@@ -25,6 +27,7 @@ const GROUP = 30.0
 const SIGN_DISTANCE = 0.9
 # Wheels touch the rails at this height
 const RAIL_TOP = 0.16
+const STREET_RAIL_TOP = 0.05
 # Tracks that stay on roads for longer than this run along them
 const STREET_LENGTH = 40.0
 # Roads at a smaller angle than this (as a sine) only touch a track
@@ -54,7 +57,8 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 		var road = {
 			is_foreign = way.get("is_foreign", false), tiles = tiles, level = LEVEL, crossing = "", elevation = elevation, is_raised = elevation != null, is_bridge = elevation != null and (elevation.is_bridge or Network.Elevation.is_rail_bridge(way.tags)), is_sunken = false,
 			lanes = [ { type = "track", forward = true, width = WIDTH, turns = [ ] } ], bounds = PackedFloat32Array([ -half, half ]), kind = way.tags.railway, layer = 0, speed = _speed_of(way.tags),
-			is_main = way.tags.get("usage", "") in MAIN_USES and !way.tags.has("service") and way.tags.railway in [ "rail", "light_rail" ],
+			is_main = way.tags.get("usage", "") in MAIN_USES and !way.tags.has("service") and (way.tags.railway == "rail" or way.tags.railway in PASSENGER_KINDS),
+			service = way.tags.get("service", ""), way = way.get("id", ""),
 		}
 		var piece = Network._make_piece(road, refs, nodes, 0.0)
 		piece.terrain = terrain

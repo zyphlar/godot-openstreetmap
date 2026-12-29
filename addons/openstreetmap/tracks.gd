@@ -9,6 +9,7 @@ const Network = preload("res://addons/openstreetmap/road_network.gd")
 const GRAVEL = Color(0.42, 0.4, 0.38, 0.0)
 const STEEL = Color(0.5, 0.48, 0.46, 1.0)
 const GROOVE = Color(0.09, 0.09, 0.09, 1.0)
+const BEAM = Color(0.62, 0.61, 0.59, 0.0)
 
 # These are in meters
 const GAUGE = 1.435
@@ -16,6 +17,8 @@ const GAUGES = { "narrow_gauge": 1.0 }
 const BED_WIDTH = 3.2
 const RAIL_WIDTH = 0.08
 const RAIL_HEIGHT = 0.15
+# Monorails ride on a single beam
+const BEAM_WIDTH = 0.8
 # These are in scene units, and roads.gd has the layers of the roads
 const BED_LAYER = 0.02
 const STREET_LAYER = 0.056
@@ -48,8 +51,12 @@ static func add_track(surface, track, scale: float, is_stiff: PackedByteArray):
 			continue
 		var is_street = track.embedded[i] == 1
 		var is_bridge = track.is_raised and !Network.is_low(track, i)
-		for triangle in range(8 if is_street else 14):
+		var is_beam = track.kind == "monorail"
+		for triangle in range(6 if is_beam else 8 if is_street else 14):
 			is_stiff.append(int(is_bridge))
+		if is_beam:
+			add_rail(surface, track, i, 0.0, 0.5*BEAM_WIDTH*scale, BED_LAYER+RAIL_HEIGHT*scale, BEAM, scale)
+			continue
 		if !is_street:
 			add_strip(surface, track, i, -0.5*BED_WIDTH*scale, 0.5*BED_WIDTH*scale, BED_LAYER, GRAVEL, scale)
 		for side in [ -1, 1 ]:
@@ -60,11 +67,13 @@ static func add_track(surface, track, scale: float, is_stiff: PackedByteArray):
 				add_strip(surface, track, i, middle-2.2*wide, middle+2.2*wide, STREET_LAYER-0.002, GROOVE, scale)
 				add_strip(surface, track, i, middle-wide, middle+wide, STREET_LAYER, STEEL, scale)
 				continue
-			var top = BED_LAYER+RAIL_HEIGHT*scale
-			add_strip(surface, track, i, middle-wide, middle+wide, top, STEEL, scale)
-			for edge in [ middle-wide, middle+wide ]:
-				var outside = track.offsets[i].normalized()*(1.0 if edge > middle else -1.0)
-				add_quad(surface, [ point(track, i, edge, BED_LAYER, i), point(track, i+1, edge, BED_LAYER, i), point(track, i+1, edge, top, i), point(track, i, edge, top, i) ], [ Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO ], 0.0, STEEL.darkened(0.35), Vector3(outside.x, 0, outside.y))
+			add_rail(surface, track, i, middle, wide, BED_LAYER+RAIL_HEIGHT*scale, STEEL, scale)
+
+static func add_rail(surface, track, i: int, middle: float, wide: float, top: float, color: Color, scale: float):
+	add_strip(surface, track, i, middle-wide, middle+wide, top, color, scale)
+	for edge in [ middle-wide, middle+wide ]:
+		var outside = track.offsets[i].normalized()*(1.0 if edge > middle else -1.0)
+		add_quad(surface, [ point(track, i, edge, BED_LAYER, i), point(track, i+1, edge, BED_LAYER, i), point(track, i+1, edge, top, i), point(track, i, edge, top, i) ], [ Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO ], 0.0, color.darkened(0.35), Vector3(outside.x, 0, outside.y))
 
 static func point(track, i: int, offset: float, layer: float, segment: int) -> Vector3:
 	var place = track.positions[i]+offset*track.offsets[i]

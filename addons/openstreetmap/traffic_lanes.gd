@@ -18,25 +18,35 @@ const LIFT = 0.03
 # Lanes that continue in the next tile are found by the cell of their first point
 const CELL = 6.0
 
-# Returns the lanes, those that begin at every OSM node, those that begin at the tile border, and the total length for each kind of user
 # Points on hills are this many units apart
 const GROUND_STEP = 6.0
 
+# Returns the lanes, those that begin at every OSM node, those that begin at the tile border, and the total length for each kind of user
 static func build(network: Dictionary) -> Dictionary:
-	var result = { lanes = [ ], starts = { }, borders = { }, lengths = { CAR: 0.0, CYCLIST: 0.0, PEDESTRIAN: 0.0 }, scale = network.scale, drive_on_left = network.drive_on_left, rails = [ ], rail_ends = { } }
+	var result = { lanes = [ ], starts = { }, borders = { }, lengths = { CAR: 0.0, CYCLIST: 0.0, PEDESTRIAN: 0.0 }, scale = network.scale, drive_on_left = network.drive_on_left }
 	for index in range(network.pieces.size()):
 		var piece = network.pieces[index]
 		if piece.level == Network.PATH:
 			_add_path(result, piece, index)
 		elif piece.level == Network.ROAD:
 			_add_road(result, piece, index)
-	for track in network.tracks:
-		if track.is_main:
-			_add_rail(result, track)
 	return result
 
-# Adds the parts of a track between two switches that belong to this tile, except where it runs along a street
+# Returns the tracks of a tile for trains, and those that begin or end in every cell
+static func build_rails(network: Dictionary) -> Dictionary:
+	var result = { rails = [ ], ends = { }, scale = network.scale, crossings = { } }
+	for piece in network.pieces if !network.tracks.is_empty() else [ ]:
+		for halt in piece.halts:
+			for ref in halt.get("tracks", [ ]):
+				result.crossings[ref] = true
+	for track in network.tracks:
+		_add_rail(result, track)
+	result.erase("crossings")
+	return result
+
+# Adds the parts of a track between two switches that belong to this tile
 static func _add_rail(result, track):
+	var is_in_street = range(track.embedded.size()).map(func(i): return Railways.is_in_street(track, i, result.scale))
 	for n in range(track.nodes.size()-1):
 		var from = track.nodes[n][0]
 		var to = track.nodes[n+1][0]
@@ -44,38 +54,40 @@ static func _add_rail(result, track):
 		var run_start = 0.0
 		for i in range(track.visible.size()):
 			var is_inside = track.s[i+1] > from+0.01 and track.s[i] < to-0.01
-			var is_part = is_inside and track.visible[i] == 1 and !Railways.is_in_street(track, i, result.scale)
+			var is_part = is_inside and track.visible[i] == 1
 			if is_part:
 				if run.is_empty():
 					run_start = track.s[i]
-					run.append(_rail_point(track, i, 0.0, result.scale))
+					run.append(_rail_point(track, i, 0.0, is_in_street[i], result.scale))
 				var steps = 1 if track.get("terrain") == null else ceili((track.s[i+1]-track.s[i])/GROUND_STEP)
 				for step in range(1, steps+1):
-					run.append(_rail_point(track, i, float(step)/steps, result.scale))
+					run.append(_rail_point(track, i, float(step)/steps, is_in_street[i], result.scale))
 			if !run.is_empty() and (!is_part or i == track.visible.size()-1):
-				_finish_rail(result, track, run, run_start)
+				_finish_rail(result, track, run, run_start, is_in_street)
 				run = PackedVector3Array()
 
-static func _rail_point(track, i, t, scale) -> Vector3:
+static func _rail_point(track, i, t, is_in_street, scale) -> Vector3:
 	var p = track.positions[i].lerp(track.positions[i+1], t)
 	var ground = track.terrain.ground_at(p)+Network.slant_at(track, i, t, p) if track.get("terrain") != null else 0.0
-	return Vector3(p.x, ground+lerp(track.heights[i], track.heights[i+1], t)+Railways.RAIL_TOP*scale, p.y)
+	return Vector3(p.x, ground+lerp(track.heights[i], track.heights[i+1], t)+(Railways.STREET_RAIL_TOP if is_in_street else Railways.RAIL_TOP)*scale, p.y)
 
-static func _finish_rail(result, track, run, run_start):
+static func _finish_rail(result, track, run, run_start, is_in_street):
 	var lengths = lengths_of(run)
 	if lengths[-1] < 0.05:
 		return
 	var nodes = [ ]
 	for node in track.shared_nodes:
-		if node[0] > run_start-0.01 and node[0] < run_start+lengths[-1]+0.01:
+		# Streets only close for a train where they have a crossing
+		if node[0] > run_start-0.01 and node[0] < run_start+lengths[-1]+0.01 and result.crossings.has(node[1]):
 			nodes.append([ node[0]-run_start, node[1] ])
-	var rail = { points = run, lengths = lengths, nodes = nodes, speed = track.speed, kind = track.kind, id = hash([ run[0], run[-1], track.nodes[0][1], track.nodes[-1][1] ]) }
+	var middle = clampi(track.s.bsearch(run_start+0.5*lengths[-1])-1, 0, track.embedded.size()-1)
+	var rail = { points = run, lengths = lengths, nodes = nodes, speed = track.speed, kind = track.kind, is_main = track.is_main, in_street = is_in_street[middle], id = hash([ run[0], run[-1], track.nodes[0][1], track.nodes[-1][1] ]) }
 	result.rails.append(rail)
 	for at_start in [ true, false ]:
 		var cell = cell_of(run[0 if at_start else -1])
-		if !result.rail_ends.has(cell):
-			result.rail_ends[cell] = [ ]
-		result.rail_ends[cell].append([ rail, at_start ])
+		if !result.ends.has(cell):
+			result.ends[cell] = [ ]
+		result.ends[cell].append([ rail, at_start ])
 
 static func _add_road(result, piece, index):
 	var driving = range(piece.lanes.size()).filter(func(i): return piece.lanes[i].type in [ Lanes.DRIVING, Lanes.BUS ])
