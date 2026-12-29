@@ -13,6 +13,8 @@ const SPACE_WIDTH = 2.7
 const SPACE_DEPTHS = [ 5.2, 4.4 ]
 const ACCESS_WIDTH = 1.5
 const SIGN_SPACE = 0.4
+# Cars that turn farther than this from the road into the short side of a space park along the road instead, in radians
+const MAX_ENTRY_ANGLE = 1.1
 # Strokes of a wheelchair from the top left corner, with one as its full width and height
 const SYMBOL = [
 	[ 0.36, 0.03, 0.36, 0.11 ], [ 0.38, 0.2, 0.42, 0.55, 0.72, 0.55, 0.85, 0.88, 0.97, 0.84 ], [ 0.4, 0.35, 0.67, 0.35 ],
@@ -77,9 +79,13 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, node_ta
 				_furnish(result, space, taken, shape, around, scale)
 		if shape.first == Vector2i.ZERO and hash(shape.id)%CAR_SHARE == 0:
 			_park_car(result, shape, (inside if !has_assumed else assumed).filter(func(space): return !space.get("disabled", false)), around if around != null else _surroundings(shape, ways, nodes, scale), rect)
+	var reach = 12.0*scale*Vector2.ONE
+	for space in mapped:
+		var center = _center(space.points)
+		if space.disabled and space.points.size() == 4 and rect.has_point(center) and !shapes.any(func(shape): return Geometry2D.is_point_in_polygon(center, shape.polygon)):
+			space.points = _from_road(space.points, _surroundings({ bounds = Rect2(center-reach, 2.0*reach) }, ways, nodes, scale).obstacles)
 	for point in single_points:
 		if rect.has_point(point):
-			var reach = 12.0*scale*Vector2.ONE
 			_add_points(result, [ point ], [ ], [ ], [ ], null, _surroundings({ bounds = Rect2(point-reach, 2.0*reach) }, ways, nodes, scale), rect, scale)
 	return result
 
@@ -163,24 +169,41 @@ static func _add_lot(lots, shapes, refs, hole_refs, tags, nodes, rect, scale, id
 	if !pieces.is_empty():
 		lots.append({ pieces = pieces, surface = RoadNetwork.surface_of(tags, "") })
 
-# Turns the corners of a space so that the first two are where cars drive in, and finds that side with the closest road
-static func _from_front(points, obstacles) -> PackedVector2Array:
-	var center = _center(points)
+# Returns the way from a point to the closest road for cars
+static func _toward_road(center: Vector2, obstacles: Array) -> Vector2:
 	var toward = Vector2.ZERO
 	var nearest = INF
 	for obstacle in obstacles:
+		if obstacle.is_path:
+			continue
 		var closest = Geometry2D.get_closest_point_to_segment(center, obstacle.from, obstacle.to)
 		if closest.distance_squared_to(center) < nearest:
 			nearest = closest.distance_squared_to(center)
 			toward = closest-center
+	return toward
+
+# Turns the corners of a space so that the first two are where cars drive in, and finds that side with the closest road
+static func _from_front(points, obstacles) -> PackedVector2Array:
+	var center = _center(points)
+	var toward = _toward_road(center, obstacles)
 	var first = 0 if points[0].distance_to(points[1]) < points[1].distance_to(points[2]) else 1
 	if (0.5*(points[first]+points[first+1])-center).dot(toward) < 0:
 		first += 2
 	return PackedVector2Array(range(4).map(func(i): return points[(first+i)%4]))
 
+# Turns the corners of a disabled space so that the symbol is upright from the closest road. That's a long side where cars park along the road
+static func _from_road(points, obstacles) -> PackedVector2Array:
+	var result = _from_front(points, obstacles)
+	var center = _center(points)
+	var toward = _toward_road(center, obstacles)
+	if toward != Vector2.ZERO and abs((0.5*(result[0]+result[1])-center).angle_to(toward)) > MAX_ENTRY_ANGLE:
+		var first = 1 if (0.5*(result[1]+result[2])-center).dot(toward) > 0 else 3
+		return PackedVector2Array(range(4).map(func(i): return result[(first+i)%4]))
+	return result
+
 # Adds what a mapped disabled space needs where there's room, which is a striped aisle beside it and a sign at its end
 static func _furnish(result, space, taken, lot, around, scale):
-	space.points = _from_front(space.points, around.obstacles)
+	space.points = _from_road(space.points, around.obstacles)
 	var p = space.points
 	for side in [ [ p[1], p[2], p[1]-p[0] ], [ p[0], p[3], p[0]-p[1] ] ]:
 		var out = side[2].normalized()*scale
@@ -246,7 +269,7 @@ static func _closest(spaces: Array, point: Vector2, reach: float):
 static func _space_at(point: Vector2, obstacles: Array, scale: float) -> PackedVector2Array:
 	var away = Vector2.UP
 	var nearest = INF
-	for obstacle in obstacles:
+	for obstacle in obstacles.filter(func(road): return !road.is_path):
 		var place = Geometry2D.get_closest_point_to_segment(point, obstacle.from, obstacle.to)
 		if place.distance_to(point) < nearest and place != point:
 			nearest = place.distance_to(point)
@@ -288,7 +311,7 @@ static func _surroundings(lot, ways, nodes, scale) -> Dictionary:
 		var edges = RoadNetwork.lane_bounds(Lanes.parse(way.tags, false), way.tags, scale, false)
 		var half_width = max(-edges[0], edges[-1])
 		for i in range(points.size()-1):
-			obstacles.append({ from = points[i], to = points[i+1], half_width = half_width })
+			obstacles.append({ from = points[i], to = points[i+1], half_width = half_width, is_path = highway in RoadNetwork.PATHS })
 		if highway == "service" and !(way.tags.get("service", "") in BARE_SERVICES) and int(way.tags.get("layer", "0")) == 0:
 			aisles.append({ points = points, half_width = half_width })
 	return { aisles = aisles, obstacles = obstacles, buildings = buildings }

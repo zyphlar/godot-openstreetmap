@@ -24,7 +24,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Draw rivers and other water at least a few inches below the ground around them, and lower the ground beneath. Many rivers are mapped with `layer=-1` and lie in a bed.
 
 ## Better parking
-- Turn the symbols on spaces for disabled people so that they're upright from the closest road or aisle.
 - Make parking garages drivable. Aisles on an upper level (`layer` or `level`) lie on the ground now, and belong on their floor inside the building with ramps between the floors. Check first which garages are only mapped wrong.
 - Open underground garages. The entrance tunnel has to branch into the aisles with `layer=-1` and into the parking area around them, which needs a floor, walls and a ceiling.
 
@@ -38,9 +37,3 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Better map
 - The large map only knows the tiles that were loaded since the last start, and forgets the oldest ones after 60.
-
-## Credits
-- Show the credits for the maps and the elevation in the main menu, and no longer during the game. Check the attribution guidelines of OpenStreetMap and Terrain Tiles first.
-
-## Web version
-- Find out why browsers don't list the web version in their history. The page has an ordinary address and answers with status 200, but its title is still the project name with an old version number. The service worker also loads the page again after an update.
