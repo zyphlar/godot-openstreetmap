@@ -18,13 +18,22 @@ const HOUSE_LEVELS = 4
 const MAX_GAP = 6.0
 # These roof materials don't look right with tiles
 const SMOOTH_MATERIALS = [ "metal", "copper", "glass", "concrete", "tar_paper", "plants", "grass", "stone", "marble", "gravel", "plastic", "asphalt" ]
+# Buildings smaller than this stand on the road below them, in square meters, unless it's a bridge this many meters above the ground
+const ON_ROAD_AREA = 60.0
+const MAX_ON_ROAD = 4.0
+# Supports belong to a road this close to them. Those below it leave room for the deck, and pylons beside it rise this far above it. All are in meters
+const SUPPORT_REACH = 12.0
+const SUPPORT_GAP = 0.9
+const PYLON_HEIGHT = 6.0
 
 # Literal buildings get one level and a flat roof where OSM has no tags, and the color callable takes tags, either building or roof, and a kind with a seed.
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, pitched_houses: bool, get_color: Callable, terrain = null) -> Array:
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, pitched_houses: bool, get_color: Callable, terrain = null, decks = null) -> Array:
 	var outlines = [ ]
 	var parts = [ ]
 	_collect(ways, relations, nodes, scale, outlines, parts)
 	var tile = Rect2(rect.position/scale, rect.size/scale)
+	if decks != null:
+		outlines = outlines.filter(func(outline): return _fit_to_road(outline, decks, terrain, scale))
 	for part in parts:
 		part.building = null
 		for outline in outlines:
@@ -62,11 +71,36 @@ static func _set_base(result: Array, first: int, outline, scale: float, terrain)
 	for p in outline.outer:
 		total += terrain.ground_at(p*scale)
 	for building in result.slice(first):
-		building.base = total/outline.outer.size()
+		building.base = max(total/outline.outer.size(), outline.get("lowest_base", -INF))
 		building.foundation = 0.0
 		if building.bottom < 0.5*scale:
 			for p in building.points:
 				building.foundation = max(building.foundation, building.base-terrain.ground_at(p)+0.2*scale)
+
+# Puts buildings such as toll booths on top of the road below them, and lets bridge supports without a height end at the deck. Returns false when nothing of a support is left
+static func _fit_to_road(outline, decks, terrain, scale: float) -> bool:
+	if outline.area < ON_ROAD_AREA or "toll_booth" in [ outline.tags.get("barrier", ""), outline.tags.get("building", "") ]:
+		var road = decks.near(outline.center*scale, 0.0)
+		if terrain != null and road != null and road.height-terrain.ground_at(outline.center*scale) < MAX_ON_ROAD*scale:
+			outline.lowest_base = road.height
+		return true
+	if !outline.tags.has("bridge:support") or Heights.has_height(outline.tags, { }) or outline.tags.has("building:levels"):
+		return true
+	var tops = [ ]
+	var is_below = false
+	var ground = 0.0
+	for p in outline.outer:
+		ground += terrain.ground_at(p*scale)/outline.outer.size() if terrain != null else 0.0
+	for p in Array(outline.outer)+[ outline.center ]:
+		var road = decks.near(p*scale, SUPPORT_REACH*scale)
+		if road != null:
+			tops.append(road.height)
+			is_below = is_below or road.gap < 0
+	if tops.is_empty():
+		return true
+	var height = (tops.min()-ground)/scale+(-SUPPORT_GAP if is_below else PYLON_HEIGHT)
+	outline.tags = outline.tags.merged({ height = str(height) })
+	return height > 1.0
 
 # Adds the tags of a gray pitched roof to houses that have none, and mapped tags always win
 static func _with_house_roof(tags: Dictionary, outer: PackedVector2Array) -> Dictionary:

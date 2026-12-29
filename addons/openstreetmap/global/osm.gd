@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 52
+const TWM_VERSION = 53
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -93,6 +93,7 @@ const BuildingKinds = preload("res://addons/openstreetmap/building_kinds.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Terrain = preload("res://addons/openstreetmap/terrain.gd")
 const RoadProfiles = preload("res://addons/openstreetmap/road_profiles.gd")
+const RoadDecks = preload("res://addons/openstreetmap/road_decks.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
@@ -564,7 +565,6 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	if terrain:
 		hills = Terrain.new(Vector2i(x, y), TILE_SIZE, scale_at)
 		hills.set_roads(RoadProfiles.build(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, Vector2i(x, y), hills.natural_at), bridge_map.ways, bridge_map.nodes, bridge_map.cells, scale)
-	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color, hills)
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale, map.is_sea, map.around)
 	# Lanes line up with the roads this far beyond the border
 	var near = rect.grow(ROAD_REACH*scale)
@@ -574,6 +574,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y), hills)
 	if hills != null:
 		RoadProfiles.add_supports(elevations, bridge_map.ways, bridge_map.nodes, hills.profiles, TILE_SIZE, scale, hills)
+	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color, hills, RoadDecks.new(bridge_map.ways, bridge_map.nodes, elevations, scale))
 	var towers = BridgeStructures.parse_towers(map.towers, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y), towers, hills)
 	var highways = AdvanceSigns.parse(map.highways, func(lon, lat): return pos_in_tile(lon, lat, x, y))
