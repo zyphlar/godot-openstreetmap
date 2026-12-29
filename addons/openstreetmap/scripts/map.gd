@@ -508,12 +508,19 @@ func is_solid_at(p: Vector2) -> bool:
 	var place = (reference_position+p/osm.TILE_SIZE).floor()
 	return tiles.any(func(t): return t.x == int(place.x) and t.y == int(place.y) and t.is_solid())
 
+# Garages on a slope have a floor in place of the ground
+static func _ground_of(tile, local: Vector2) -> float:
+	for garage in tile.data.road_network.garages if tile.data.has("road_network") else [ ]:
+		if garage.is_level and Geometry2D.is_point_in_polygon(local, garage.outline):
+			return garage.bottom
+	return tile.data.terrain.ground_at(local)
+
 # Returns the height of the ground at a position in the scene, and zero while its tile still loads
 func ground_at(p: Vector2) -> float:
 	var place = (reference_position+p/osm.TILE_SIZE).floor()
 	for t in tiles:
 		if t.x == int(place.x) and t.y == int(place.y) and t.data.has("terrain"):
-			return t.data.terrain.ground_at(p-Vector2(t.position.x, t.position.z))
+			return _ground_of(t, p-Vector2(t.position.x, t.position.z))
 	return 0.0
 
 # Returns the height of the lowest floor at a position in the scene, which may be a tunnel below a hill
@@ -537,7 +544,7 @@ func height_at(p: Vector2, wants_lowest: bool = false):
 		var local = p-Vector2(t.position.x, t.position.z)
 		if t.x == int(place.x) and t.y == int(place.y):
 			is_loaded = true
-			ground = t.data.terrain.ground_at(local)
+			ground = _ground_of(t, local)
 	for t in tiles if is_loaded else [ ]:
 		if !t.is_visible() or !t.data.has("road_network"):
 			continue

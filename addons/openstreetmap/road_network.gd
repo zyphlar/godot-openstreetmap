@@ -173,7 +173,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 		if rect.has_point(nodes[ref]):
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
 	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale, highways)
-	Garages.build(network, pieces, buildings, scale, terrain)
+	Garages.build(network, pieces, buildings, rect, scale, terrain)
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
 	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale, terrain)
 	Railways.add_crossings(network, pieces, rails, node_tags, scale, drive_on_left)
@@ -1590,6 +1590,10 @@ static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale,
 				var next = (i+1)%outline.size()
 				floors.append({ points = PackedVector2Array([ shape.center, outline[i], outline[next] ]), heights = PackedFloat32Array([ shape.center_height, heights[i], heights[next] ]), edges = [ 1 ] })
 			(tunnels if shape.is_covered else openings).append({ outline = outline, floors = floors })
+	# Garages on a slope bring their own walls and floors
+	for garage in network.garages:
+		if garage.is_level:
+			openings.append({ outline = garage.outline, floors = [ ] })
 	var cuttings = Cuttings.build(openings, tunnels, rect, scale, INF if terrain == null else Cuttings.ROOM*scale)
 	network.ground = cuttings.ground
 	network.cutting_walls = cuttings.walls

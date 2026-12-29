@@ -13,5 +13,4 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Draw signs for advised speeds on ramps, services such as hospitals and lodging, and streets that cross above a freeway, where OSM has them.
 
 ## Better parking
-- Open garages on slopes. `garages.gd` leaves them closed where the ground below falls more than `MAX_DROP`, and they need a level ground floor cut into the hill.
 - Open underground garages that have a tunnel of their own from the street, because only those beside a street tunnel have a room now.

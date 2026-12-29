@@ -27,8 +27,16 @@ const REACH = 3.0
 # Driveways to upper floors start to climb this far from the middle of the street
 const STREET = 6.0
 const MIN_AREA = 350.0
-# Garages on steeper ground stay closed
+# Garages on steeper ground get a level floor, and the hill inside their walls goes away
 const MAX_DROP = 1.5
+# Entrances this far above a floor get a short ramp down to it
+const MAX_RISE = 0.6
+# Floors may move apart or together this far when that brings one of them to another entrance
+const FLOOR_RANGE = [ 2.6, 3.7 ]
+# Hills reach this far above the roof of a garage at most
+const MAX_BURIED = 2.0
+# Walls on a slope get pieces of this length
+const WALL_STEP = 3.0
 # Lowest ceiling of an underground room
 const MIN_ROOM = 2.4
 const CELL = 8.0
@@ -158,17 +166,20 @@ static func room_ceiling(height: float, scale: float) -> float:
 	return min(-Cuttings.SLAB*scale, height+Cuttings.ROOM*scale)
 
 # Opens the garages that a driveway leads into, which other nodes find by building.is_open and draw from network.garages
-static func build(network: Dictionary, pieces: Array, buildings: Array, scale: float, terrain):
+static func build(network: Dictionary, pieces: Array, buildings: Array, rect: Rect2, scale: float, terrain):
 	network.garages = [ ]
 	for building in buildings:
 		if building.kind != Kinds.PARKING or !building.holes.is_empty() or building.eave-building.bottom < 0.9*FLOOR_HEIGHT*scale or abs(Geometry.polygon_area(building.points)) < MIN_AREA*scale*scale:
 			continue
-		var garage = _plan(pieces, building, buildings, scale, terrain)
+		var garage = _plan(pieces, building, buildings, rect, scale, terrain)
 		if garage != null:
 			building.is_open = true
+			building.is_level = garage.is_level
 			network.garages.append(garage)
+			if garage.is_level:
+				_end_driveways(network, pieces, garage.outline)
 
-static func _plan(pieces: Array, building: Dictionary, buildings: Array, scale: float, terrain):
+static func _plan(pieces: Array, building: Dictionary, buildings: Array, rect: Rect2, scale: float, terrain):
 	var outline = building.points
 	if Geometry2D.is_polygon_clockwise(outline):
 		outline = outline.duplicate()
@@ -179,24 +190,97 @@ static func _plan(pieces: Array, building: Dictionary, buildings: Array, scale: 
 	if entrances.is_empty():
 		return null
 	var base = building.get("base", 0.0)
+	var levels = max(1, roundi((building.eave-building.bottom)/(FLOOR_HEIGHT*scale)))
+	var height = (building.eave-building.bottom)/levels
+	var is_level = false
 	if first > 0:
 		var entrance = entrances[0]
 		base = entrance.height+ground_at.call(entrance.point)-building.bottom
 	else:
 		var grounds = Array(outline).map(ground_at)
 		if grounds.max()-grounds.min() > MAX_DROP*scale:
-			return null
+			# Every tile only opens its own ground, and streets through a building need it
+			if !Array(outline).all(func(p): return rect.has_point(p)) or _has_street(pieces, outline):
+				return null
+			var fit = _fit_floors(entrances, grounds, levels, height, ground_at, scale)
+			if fit == null:
+				return null
+			is_level = true
+			base = fit.base-building.bottom
+			height = fit.height
+			entrances = fit.entrances
 	var others = buildings.filter(func(other): return !is_same(other, building) and other.eave > building.bottom+scale and _box(other.points).intersects(_box(outline))).map(func(other): return other.points)
 	var blocked = others.filter(func(other): return Geometry2D.intersect_polygons(other, outline).any(func(part): return abs(Geometry.polygon_area(part)) > scale*scale))
 	var ways_in = entrances.map(func(entrance): return _corners_along(entrance.point, entrance.inward, 0.5*entrance.width, 0.0, TURN*scale))
 	var ramp = _place_ramp(outline, blocked+ways_in, scale)
 	if ramp == null and first == 0:
 		return null
-	var levels = max(1, roundi((building.eave-building.bottom)/(FLOOR_HEIGHT*scale))) if ramp != null else 0
+	var has_ground = first == 0 and !is_level
 	return {
-		outline = outline, first = first, floors = levels, height = (building.eave-building.bottom)/max(levels, 1), bottom = base+building.bottom, ramp = ramp, entrances = entrances, color = Color(building.wall_color, 0.0),
-		grounds = Array(outline).map(ground_at) if first == 0 else [ ], ramp_ground = ground_at.call(ramp[0]) if ramp != null and first == 0 else base+building.bottom, lines = _stall_lines(outline, blocked+ways_in+([ _corners_along(ramp[0]-TURN*scale*ramp[1], ramp[1], (0.5*RAMP_WIDTH+0.3)*scale, 0.0, ramp[2]+2.0*TURN*scale) ] if ramp != null else [ ]), scale),
+		outline = outline, is_level = is_level, has_ground = has_ground, floors = levels if ramp != null else 0, height = height, bottom = base+building.bottom, ramp = ramp, entrances = entrances, color = Color(building.wall_color, 0.0),
+		grounds = Array(outline).map(ground_at) if has_ground else [ ], hills = _hills(outline, ground_at, scale) if is_level else [ ], ramp_ground = ground_at.call(ramp[0]) if ramp != null and has_ground else base+building.bottom, lines = _stall_lines(outline, blocked+ways_in+([ _corners_along(ramp[0]-TURN*scale*ramp[1], ramp[1], (0.5*RAMP_WIDTH+0.3)*scale, 0.0, ramp[2]+2.0*TURN*scale) ] if ramp != null else [ ]), scale),
 	}
+
+static func _has_street(pieces: Array, outline: PackedVector2Array) -> bool:
+	return pieces.any(func(piece): return piece.level > 1 and !piece.is_bridge and Array(piece.positions).any(func(p): return Geometry2D.is_point_in_polygon(p, outline)))
+
+# Picks the height of the lowest floor and the distance between floors that lead to most entrances, or returns null where the hill is too high.
+# The entrances that remain know their floor and how far they are above it
+static func _fit_floors(entrances: Array, grounds: Array, levels: int, height: float, ground_at: Callable, scale: float):
+	var doors = entrances.map(func(entrance): return entrance.height+ground_at.call(entrance.point))
+	var best = null
+	for base in doors:
+		var heights = [ height ]
+		for door in doors:
+			for k in range(1, levels+1):
+				if door-base > k*FLOOR_RANGE[0]*scale and door-base < k*FLOOR_RANGE[1]*scale:
+					heights.append((door-base)/k)
+		for distance in heights:
+			if grounds.max() > base+levels*distance+MAX_BURIED*scale:
+				continue
+			var open = [ ]
+			for i in range(doors.size()):
+				var k = clampi(floori((doors[i]-base)/distance+0.02), 0, levels)
+				var rise = doors[i]-base-k*distance
+				if rise > -0.1*scale and rise < MAX_RISE*scale:
+					open.append(entrances[i].merged({ floor = k, rise = max(rise, 0.0) }))
+			if best == null or open.size() > best.entrances.size() or (open.size() == best.entrances.size() and base < best.base-0.01):
+				best = { base = base, height = distance, entrances = open }
+	return best
+
+# Returns the distances and heights of the ground along every wall, for garages on a slope
+static func _hills(outline: PackedVector2Array, ground_at: Callable, scale: float) -> Array:
+	var result = [ ]
+	for i in range(outline.size()):
+		var a = outline[i]
+		var b = outline[(i+1)%outline.size()]
+		var count = max(1, ceili(a.distance_to(b)/(WALL_STEP*scale)))
+		result.append(PackedFloat32Array(range(count+1).map(func(j): return ground_at.call(a.lerp(b, float(j)/count)))))
+	return result
+
+# Lets the driveways and paths of a garage with floors of its own end at its walls
+static func _end_driveways(network: Dictionary, pieces: Array, outline: PackedVector2Array):
+	var box = _box(outline)
+	network.junctions = network.junctions.filter(func(junction): return junction.get("is_bridge", false) or !Geometry2D.is_point_in_polygon(junction.center, outline))
+	for piece in pieces:
+		if piece.is_bridge or piece.is_sunken or !_box(piece.positions).intersects(box):
+			continue
+		var is_inside = Array(piece.positions).map(func(p): return Geometry2D.is_point_in_polygon(p, outline))
+		var ends = [ ]
+		for i in range(piece.visible.size()):
+			if is_inside[i] and is_inside[i+1]:
+				piece.visible[i] = 0
+			elif is_inside[i] != is_inside[i+1]:
+				ends.append([ i+1, i ] if is_inside[i+1] else [ i, i+1 ])
+		for end in ends:
+			var from = piece.positions[end[1]]
+			for i in range(outline.size()):
+				var point = Geometry2D.segment_intersects_segment(from, piece.positions[end[0]], outline[i], outline[(i+1)%outline.size()])
+				if point != null:
+					var t = from.distance_to(point)/max(from.distance_to(piece.positions[end[0]]), 0.001)
+					piece.positions[end[0]] = point
+					piece.s[end[0]] = lerp(piece.s[end[1]], piece.s[end[0]], t)
+					piece.heights[end[0]] = lerp(piece.heights[end[1]], piece.heights[end[0]], t)
 
 # Returns where roads cross the outline or end right before it, with the direction into the garage
 static func _find_entrances(pieces: Array, outline: PackedVector2Array, is_raised: bool, scale: float) -> Array:
@@ -300,7 +384,7 @@ static func shapes(garage: Dictionary, scale: float) -> Array:
 	var hole = _corners_along(ramp[0], ramp[1], 0.5*RAMP_WIDTH*scale, 0.0, ramp[2]) if ramp != null else PackedVector2Array()
 	for k in range(garage.floors+1):
 		var height = garage.bottom+k*garage.height
-		var has_ground = k == 0 and garage.first == 0
+		var has_ground = k == 0 and garage.has_ground
 		var has_hole = k > 0 and ramp != null
 		if !has_ground:
 			for piece in Geometry.polygon_pieces(outline, [ hole ] if has_hole else [ ]):
@@ -309,7 +393,10 @@ static func shapes(garage: Dictionary, scale: float) -> Array:
 					var points = [ piece[indices[i]], piece[indices[i+1]], piece[indices[i+2]] ]
 					_add(result, points.map(func(p): return _up(p, height)), Vector3.UP, FLOOR_COLOR, true)
 					_add(result, points.map(func(p): return _up(p, height-SLAB*scale)), Vector3.DOWN, CEILING_COLOR, false)
-		_add_parapet(result, garage, k, height, has_ground, scale)
+		if garage.is_level:
+			_add_hill_walls(result, garage, k, height, scale)
+		else:
+			_add_parapet(result, garage, k, height, has_ground, scale)
 		if ramp != null and (!has_ground or garage.floors > 0):
 			_add_ramp(result, garage, k, height, scale)
 		for line in garage.lines:
@@ -362,6 +449,65 @@ static func _add_parapet(result: Array, garage: Dictionary, k: int, height: floa
 					_add(result, back, inward, garage.color, false)
 					_add(result, [ quad[3], quad[2], back[2], back[3] ], Vector3.UP, garage.color, false)
 			from = max(from, gap.y)
+
+# Adds the walls of one floor in a garage on a slope. They keep out the hill where it's higher than the floor, and the lowest ones reach down to the ground
+static func _add_hill_walls(result: Array, garage: Dictionary, k: int, height: float, scale: float):
+	var outline = garage.outline
+	var ceiling = height+garage.height-SLAB*scale if k < garage.floors else INF
+	for i in range(outline.size()):
+		var a = outline[i]
+		var b = outline[(i+1)%outline.size()]
+		var length = a.distance_to(b)
+		if length < 0.01:
+			continue
+		var along = (b-a)/length
+		var inward = Vector2(-along.y, along.x)
+		var hills = garage.hills[i]
+		var count = hills.size()-1
+		var is_plain = Array(hills).all(func(ground): return ground < height and (k > 0 or ground > height-SLAB*scale))
+		var cuts = [ 0.0, length ] if is_plain else range(count+1).map(func(j): return length*j/count)
+		var doors = [ ]
+		for entrance in garage.entrances:
+			if entrance.floor == k and Geometry2D.get_closest_point_to_segment(entrance.point, a, b).distance_to(entrance.point) < 0.05*scale:
+				var middle = (entrance.point-a).dot(along)
+				doors.append([ max(middle-0.5*entrance.width, 0.0), min(middle+0.5*entrance.width, length), height+entrance.rise ])
+				cuts.append_array(doors[-1].slice(0, 2))
+				_add_threshold(result, entrance, height, scale)
+		cuts.sort()
+		for j in range(cuts.size()-1):
+			if cuts[j+1]-cuts[j] < 0.01:
+				continue
+			var middle = 0.5*(cuts[j]+cuts[j+1])
+			var door = null
+			for other in doors:
+				if middle > other[0] and middle < other[1]:
+					door = other
+			var tops = [ ]
+			var bottoms = [ ]
+			for at in [ cuts[j], cuts[j+1] ]:
+				var place = clamp(at/length*count, 0.0, count)
+				var ground = lerp(hills[mini(int(place), count)], hills[mini(int(place)+1, count)], place-int(place))
+				bottoms.append(min(height-SLAB*scale, ground-0.3*scale) if k == 0 else height-SLAB*scale)
+				tops.append(door[2] if door != null else min(max(height, ground)+PARAPET*scale, max(ceiling, height+PARAPET*scale)))
+			var p = a+cuts[j]*along
+			var q = a+cuts[j+1]*along
+			var quad = [ _up(p, bottoms[0]), _up(q, bottoms[1]), _up(q, tops[1]), _up(p, tops[0]) ]
+			_add(result, quad, Vector3(-inward.x, 0, -inward.y), garage.color, door == null)
+			if door == null:
+				var back = quad.map(func(corner): return corner+WALL*scale*Vector3(inward.x, 0, inward.y))
+				_add(result, back, Vector3(inward.x, 0, inward.y), garage.color, false)
+				_add(result, [ quad[3], quad[2], back[2], back[3] ], Vector3.UP, garage.color, false)
+
+# Adds a short ramp from a driveway down to a floor
+static func _add_threshold(result: Array, entrance: Dictionary, height: float, scale: float):
+	if entrance.rise < 0.02*scale:
+		return
+	var side = 0.5*entrance.width*Vector2(-entrance.inward.y, entrance.inward.x)
+	var end = entrance.point+TURN*scale*entrance.inward
+	var high = height+entrance.rise
+	_add(result, [ _up(entrance.point-side, high), _up(entrance.point+side, high), _up(end+side, height), _up(end-side, height) ], Vector3.UP, FLOOR_COLOR, true)
+	for j in [ -1, 1 ]:
+		_add(result, [ _up(entrance.point+j*side, height), _up(end+j*side, height), _up(entrance.point+j*side, high) ], j*Vector3(side.x, 0, side.y).normalized(), FLOOR_COLOR, false)
 
 # Adds the ramp that goes up from a floor, and the railings around the opening where the ramp from below arrives
 static func _add_ramp(result: Array, garage: Dictionary, k: int, height: float, scale: float):
@@ -419,9 +565,10 @@ static func _add_columns(result: Array, garage: Dictionary, scale: float):
 			continue
 		for j in range(count):
 			var center = outline[i]+along*(length*j/count+0.5*COLUMN*scale)+0.5*COLUMN*scale*inward
+			# Columns stand on all floors, and one in a doorway of any floor is in the way
 			if garage.entrances.any(func(entrance): return entrance.point.distance_to(center) < 0.5*(entrance.width+COLUMN*scale)):
 				continue
-			var low = (lerp(garage.grounds[i], garage.grounds[next], float(j)/count)-0.3*scale) if garage.first == 0 else garage.bottom
+			var low = (lerp(garage.grounds[i], garage.grounds[next], float(j)/count)-0.3*scale) if garage.has_ground else garage.bottom
 			for face in [ along, inward, -along, -inward ]:
 				var side = 0.5*COLUMN*scale*Vector2(-face.y, face.x)
 				var middle = center+0.5*COLUMN*scale*face

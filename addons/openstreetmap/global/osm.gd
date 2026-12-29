@@ -623,7 +623,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	network.vehicles = airfields.vehicles+cars+VehiclePlaces.build(network, rect, scale)
 	network.vehicles.append_array(AirportPlaces.build(map, neighbor_maps(map), TILE_SIZE, units_per_meter))
 	for building in buildings:
-		if building.get("is_open", false) and building.bottom < scale:
+		if building.get("is_open", false) and !building.is_level and building.bottom < scale:
 			network.lots.append({ pieces = building.pieces, surface = "asphalt" })
 	BuildingParts.furnish(buildings, network, scale, literal_buildings, part_color, hills)
 	Shores.add_to(network, areas.water, buildings, rect, scale)
