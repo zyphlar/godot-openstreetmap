@@ -83,6 +83,7 @@ var terrain : bool = ProjectSettings.get_setting("openstreetmap/terrain", false)
 var traffic : bool = ProjectSettings.has_setting("openstreetmap/traffic") and ProjectSettings.get_setting_with_override("openstreetmap/traffic") and !Browser.is_on_phone()
 
 const Airfields = preload("res://addons/openstreetmap/airfields.gd")
+const AirportPlaces = preload("res://addons/openstreetmap/airport_places.gd")
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const Artworks = preload("res://addons/openstreetmap/artworks.gd")
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
@@ -97,6 +98,7 @@ const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
 const AdvanceSigns = preload("res://addons/openstreetmap/advance_signs.gd")
 const BridgeStructures = preload("res://addons/openstreetmap/bridge_structures.gd")
+const VehiclePlaces = preload("res://addons/openstreetmap/vehicle_places.gd")
 
 # The maps that were read last, because tiles also need the maps of their neighbors
 var recent_maps = [ ]
@@ -471,6 +473,11 @@ func add_bridge_maps(map: Dictionary) -> Dictionary:
 				result.ways[id] = { id = id, refs = neighbor.ways[id].refs, tags = neighbor.ways[id].tags, is_foreign = true }
 	return result
 
+# Returns the maps of the neighbors that are already there
+func neighbor_maps(map: Dictionary) -> Array:
+	var mask = existing_neighbors(map.x, map.y)
+	return range(NEIGHBORS.size()).filter(func(i): return mask & (1 << i) != 0).map(func(i): return read_map(map_file(map.x+NEIGHBORS[i].x, map.y+NEIGHBORS[i].y), map.x+NEIGHBORS[i].x, map.y+NEIGHBORS[i].y))
+
 # Tiles have the same size everywhere, and that makes a meter grow with latitude
 func units_per_meter(y: int) -> float:
 	return scale_at(y+0.5)
@@ -580,11 +587,15 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var parking = Parking.build(map.ways, map.relations, nodes, map.node_tags, rect, scale)
 	network.signs.append_array(parking.parking_signs)
 	parking.erase("parking_signs")
+	var cars = parking.cars
+	parking.erase("cars")
 	network.merge(parking)
 	var airfields = Airfields.build(map.ways, map.relations, nodes, map.node_tags, rect, scale, buildings)
 	network.lots.append_array(airfields.lots)
 	network.field_lines = airfields.field_lines
-	network.aircraft = airfields.aircraft
+	network.pads = airfields.pads
+	network.vehicles = airfields.vehicles+cars+VehiclePlaces.build(network, nodes, map.node_tags, map.ways, rect, scale, buildings)
+	network.vehicles.append_array(AirportPlaces.build(map, neighbor_maps(map), TILE_SIZE, units_per_meter))
 	# Center lines are yellow in the Americas and white almost everywhere else
 	network.yellow_center = position.x < -30
 	out.store_var(buildings)

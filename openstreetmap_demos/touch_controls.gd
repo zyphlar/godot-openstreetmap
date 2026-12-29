@@ -26,6 +26,7 @@ const AIRCRAFT_BUTTONS = [
 	{ action = "climb", at = Vector2(-70, -250), icon = "up" },
 	{ action = "descend", at = Vector2(-70, -150), icon = "down" },
 ]
+const TRAIN_BUTTONS = [ { action = "ui_select", at = Vector2(-70, -150), icon = "Horn" } ]
 const PLAYER_BUTTONS = [ { action = "jump", at = Vector2(-70, -150), icon = "Jump" } ]
 # Gets in and out of vehicles, and only shows up when that's possible
 const USE_BUTTON = { action = "use_vehicle", at = Vector2(-70, -350), icon = "" }
@@ -118,7 +119,7 @@ func start():
 func choose_controls():
 	car = driver.body as VehicleBody3D
 	offer = driver.get_offer()
-	var new_buttons = (AIRCRAFT_BUTTONS if driver.body is RigidBody3D else PLAYER_BUTTONS).duplicate()
+	var new_buttons = (PLAYER_BUTTONS if driver.is_walking() else AIRCRAFT_BUTTONS if driver.body.has_method("get_climb") else TRAIN_BUTTONS if driver.body.has_method("get_closing") else [ ]).duplicate()
 	if car != null:
 		new_buttons = CAR_BUTTONS.duplicate() if size.y <= size.x else [ ]
 	var had_stick = has_stick

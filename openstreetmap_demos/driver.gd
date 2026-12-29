@@ -1,7 +1,7 @@
 extends Node
 
 # Decides what the player controls. The use_vehicle action gets out of a vehicle that stands still, and into the nearest one
-# Every node in the group of vehicles needs is_driven, map, a cambase/Camera, can_leave, and get_doors for the places beside it where people get out
+# Every node in the group of vehicles needs is_driven, map, a cambase/Camera, can_leave, and get_doors for the places beside it where people get out. Long ones also have get_distance
 
 signal changed
 
@@ -30,9 +30,11 @@ func find_vehicle():
 	if !is_walking():
 		return null
 	var best = null
+	var nearest = REACH
 	for vehicle in get_tree().get_nodes_in_group(VEHICLES):
-		var distance = vehicle.global_position.distance_to(body.global_position)
-		if distance < REACH and (best == null or distance < best.global_position.distance_to(body.global_position)):
+		var distance = vehicle.get_distance(body.global_position) if vehicle.has_method("get_distance") else vehicle.global_position.distance_to(body.global_position)
+		if distance < nearest:
+			nearest = distance
 			best = vehicle
 	return best
 
@@ -52,7 +54,19 @@ func _physics_process(_delta):
 			get_out()
 	for vehicle in get_tree().get_nodes_in_group(VEHICLES):
 		if !vehicle.is_driven and !vehicle.freeze and vehicle.linear_velocity.length() < PARKED_SPEED and vehicle.angular_velocity.length() < PARKED_SPEED:
-			vehicle.freeze = true
+			# Rotors and propellers come to a stop first
+			if vehicle.get("spin") == null or vehicle.spin == 0.0:
+				rest(vehicle)
+
+# Parked vehicles stay solid and take no time
+static func rest(vehicle):
+	vehicle.freeze = true
+	vehicle.disable_mode = CollisionObject3D.DISABLE_MODE_KEEP_ACTIVE
+	vehicle.process_mode = Node.PROCESS_MODE_DISABLED
+
+static func wake(vehicle):
+	vehicle.freeze = false
+	vehicle.process_mode = Node.PROCESS_MODE_INHERIT
 
 func get_in(vehicle):
 	var person = body
@@ -78,7 +92,7 @@ func control(next):
 		body.is_driven = false
 	body = next
 	if next.is_in_group(VEHICLES):
-		next.freeze = false
+		wake(next)
 		next.is_driven = true
 	var camera = next.get_node("cambase/Camera")
 	if old_camera != null and old_camera != camera:

@@ -20,10 +20,12 @@ const SYMBOL = [
 ]
 const BARE_SERVICES = [ "driveway", "drive-through", "emergency_access", "alley" ]
 
+# One of this many parking lots has a car that players can use
+const CAR_SHARE = 10
 const OPEN_KINDS = [ "surface", "street_side", "lane", "layby", "on_kerb", "half_on_kerb" ]
 
 static func build(ways: Dictionary, relations: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float) -> Dictionary:
-	var result = { lots = [ ], spaces = [ ], space_lines = PackedVector2Array(), access_aisles = [ ], parking_signs = [ ] }
+	var result = { lots = [ ], spaces = [ ], space_lines = PackedVector2Array(), access_aisles = [ ], parking_signs = [ ], cars = [ ] }
 	var shapes = [ ]
 	var mapped = [ ]
 	for relation in relations:
@@ -33,13 +35,13 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, node_ta
 			var inner = members.filter(func(member): return member.role == "inner").map(func(member): return ways[member.id].refs)
 			var holes = BuildingParts.assemble_rings(inner)
 			for ring in BuildingParts.assemble_rings(outer):
-				_add_lot(result.lots, shapes, ring, holes, relation.tags, nodes, rect, scale)
+				_add_lot(result.lots, shapes, ring, holes, relation.tags, nodes, rect, scale, "relation/%s/%s" % [ relation.id, ring[0] ])
 	for id in ways:
 		var way = ways[id]
 		if way.refs.size() < 4 or way.refs[0] != way.refs[-1]:
 			continue
 		if _is_lot(way.tags):
-			_add_lot(result.lots, shapes, way.refs, [ ], way.tags, nodes, rect, scale)
+			_add_lot(result.lots, shapes, way.refs, [ ], way.tags, nodes, rect, scale, "way/%s" % id)
 		elif way.tags.get("amenity", "") == "parking_space" and _is_outside(way.tags):
 			var points = _ring(way.refs, nodes, scale)
 			if points.size() < 3:
@@ -73,11 +75,22 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, node_ta
 		for space in inside:
 			if space.disabled and space.points.size() == 4 and rect.has_point(_center(space.points)):
 				_furnish(result, space, taken, shape, around, scale)
+		if shape.first == Vector2i.ZERO and hash(shape.id)%CAR_SHARE == 0:
+			_park_car(result, shape, (inside if !has_assumed else assumed).filter(func(space): return !space.get("disabled", false)), around if around != null else _surroundings(shape, ways, nodes, scale), rect)
 	for point in single_points:
 		if rect.has_point(point):
 			var reach = 12.0*scale*Vector2.ONE
 			_add_points(result, [ point ], [ ], [ ], [ ], null, _surroundings({ bounds = Rect2(point-reach, 2.0*reach) }, ways, nodes, scale), rect, scale)
 	return result
+
+# Puts a car on one of the spaces of a lot, and it looks to the aisle
+static func _park_car(result: Dictionary, lot: Dictionary, spaces: Array, around: Dictionary, rect: Rect2):
+	var usual = spaces.filter(func(space): return space.points.size() == 4 and rect.has_point(_center(space.points)) and !around.buildings.any(func(ring): return Geometry2D.is_point_in_polygon(_center(space.points), ring)))
+	usual = usual.filter(func(space): return !result.spaces.any(func(other): return other.disabled and _center(other.points).distance_to(_center(space.points)) < 0.1))
+	if usual.is_empty():
+		return
+	var points = _from_front(usual[hash(lot.id+"/space")%usual.size()].points, around.obstacles)
+	result.cars.append({ kind = "car", position = _center(points), direction = (points[0]-points[3]).normalized(), id = "car/"+lot.id })
 
 static func _is_disabled(tags: Dictionary) -> bool:
 	return tags.get("parking_space", "") == "disabled" or "designated" in [ tags.get("wheelchair", ""), tags.get("disabled", ""), tags.get("access:disabled", "") ] or !(tags.get("capacity:disabled", "no") in [ "no", "0" ])
@@ -121,7 +134,7 @@ static func _center(points) -> Vector2:
 	return sum/points.size()
 
 # Every tile draws its own area, and the tile of the first node also covers tiles that don't know the lot
-static func _add_lot(lots, shapes, refs, hole_refs, tags, nodes, rect, scale):
+static func _add_lot(lots, shapes, refs, hole_refs, tags, nodes, rect, scale, id = ""):
 	var polygon = _ring(refs, nodes, scale)
 	if polygon.size() < 3 or Geometry.polygon_has_problems(polygon) > 0:
 		return
@@ -134,7 +147,7 @@ static func _add_lot(lots, shapes, refs, hole_refs, tags, nodes, rect, scale):
 	var bounds = Rect2(polygon[0], Vector2.ZERO)
 	for p in polygon:
 		bounds = bounds.expand(p)
-	shapes.append({ polygon = polygon, holes = holes, bounds = bounds, known = known, first = first, is_disabled = tags.get("parking_space", "") == "disabled" or tags.get("disabled", "") == "designated" })
+	shapes.append({ id = id, polygon = polygon, holes = holes, bounds = bounds, known = known, first = first, is_disabled = tags.get("parking_space", "") == "disabled" or tags.get("disabled", "") == "designated" })
 	var from = RoadNetwork._tile_of(bounds.position, size)
 	var to = RoadNetwork._tile_of(bounds.end, size)
 	var pieces = [ ]

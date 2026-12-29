@@ -102,8 +102,13 @@ static func pedestrian(material: Material) -> Mesh:
 	shapes.add_ball(Vector3(0, 1.71, 0.02), Vector3(0.09, 0.1, 0.1), 8)
 	return shapes.commit(material)
 
-static func cyclist(material: Material) -> Mesh:
+# An empty bicycle, which looks the same as below a cyclist
+static func bicycle(material: Material) -> Mesh:
 	var shapes = Shapes.new()
+	add_bicycle(shapes)
+	return shapes.commit(material)
+
+static func add_bicycle(shapes):
 	shapes.color = BLACK
 	for z in [ -0.52, 0.5 ]:
 		shapes.add_tube(range(17).map(func(i): return Vector3(0, 0.34+0.32*sin(TAU*i/16), z+0.32*cos(TAU*i/16))), range(17).map(func(_i): return 0.022), 5)
@@ -121,6 +126,10 @@ static func cyclist(material: Material) -> Mesh:
 	shapes.color = BLACK
 	shapes.add_tube([ Vector3(-0.24, 1.0, -0.36), Vector3(0.24, 1.0, -0.36) ], [ 0.016, 0.016 ], 5)
 	shapes.add_box(seat+Vector3(0, 0.04, 0.02), Vector3(0.14, 0.05, 0.26))
+
+static func cyclist(material: Material) -> Mesh:
+	var shapes = Shapes.new()
+	add_bicycle(shapes)
 	# The rider leans ahead, and knees and feet follow the pedals
 	shapes.color = TINT
 	shapes.add_tube([ Vector3(0, 0.94, 0.2), Vector3(0, 1.18, 0.06), Vector3(0, 1.4, -0.12), Vector3(0, 1.48, -0.17) ], [ Vector2(0.15, 0.1), Vector2(0.15, 0.1), Vector2(0.18, 0.11), Vector2(0.08, 0.07) ], 8)

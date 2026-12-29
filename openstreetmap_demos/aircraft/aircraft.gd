@@ -32,9 +32,10 @@ func add_model(mesh: Mesh, at = Vector3.ZERO) -> MeshInstance3D:
 	add_child(node)
 	return node
 
-func add_sound(stream: AudioStream):
+func add_sound(stream: AudioStream, volume_db: float):
 	var player = AudioStreamPlayer.new()
 	player.set_script(Sounds)
+	player.full_volume_db = volume_db
 	player.stream = stream
 	add_child(player)
 
@@ -52,21 +53,7 @@ func _init():
 	add_to_group("traffic_obstacles")
 	physics_material_override = PhysicsMaterial.new()
 	physics_material_override.friction = 0.6
-	var base = Node3D.new()
-	base.name = "cambase"
-	base.position.y = 2.6
-	add_child(base)
-	var camera = Camera3D.new()
-	camera.set_script(FollowCamera)
-	camera.name = "Camera"
-	camera.position = Vector3(0, 2.0, -11.0)
-	camera.fov = 60.0
-	camera.near = 0.5
-	camera.far = 6000.0
-	camera.min_distance = 7.0
-	camera.max_distance = 12.0
-	camera.max_height = 3.5
-	base.add_child(camera)
+	FollowCamera.add_to(self, Vector3(0, 2.6, 0), 11.0, 3.5).near = 0.5
 
 func _process(delta):
 	spin = move_toward(spin, float(is_driven), 0.5*delta)

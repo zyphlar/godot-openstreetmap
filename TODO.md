@@ -11,10 +11,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Distant hills are a single color without woods, roads or buildings.
 
 ## Better flying
-- Large airports whose outline is mapped without any runway get no aircraft, because a tile inside of them doesn't know about it.
-- Park aircraft at a mapped parking position or on the apron near the tower. Airports without either get them on a parking lot, or beside the middle of the runway, and no longer at its end.
-- Draw helipads on top of the roads, taxiways and roofs they lie on.
-- Make the planes quieter.
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
 
 ## Fix the Golden Gate Bridge
@@ -31,13 +27,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Lower rivers
 - Draw rivers and other water at least a few inches below the ground around them, and lower the ground beneath. Many rivers are mapped with `layer=-1` and lie in a bed.
-
-## More to drive
-- Add bicycles to ride, which stand at some of the mapped bike racks.
-- Add trains to drive, which are parked on sidings off the main line.
-- Give trains a sound.
-- Run light rail, trams, trolleys and monorails on their tracks, also where the tracks lie in a street. Cars and trains there have to stop for each other.
-- Park a car that people can drive at 10 percent of the parking lots.
 
 ## Better parking
 - Turn the symbols on spaces for disabled people so that they're upright from the closest road or aisle.

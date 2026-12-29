@@ -37,7 +37,7 @@ func find_body():
 
 # Returns meters per second, because the size of a meter on the map depends on the latitude
 func get_speed(body) -> float:
-	var velocity = body.linear_velocity if body is RigidBody3D else body.velocity
+	var velocity = body.linear_velocity if "linear_velocity" in body else body.velocity
 	var map = get_tree().current_scene.get_node("Map")
 	var tile = map.reference_position+Vector2(body.position.x, body.position.z)/osm.TILE_SIZE
 	return Vector2(velocity.x, velocity.z).length()*cos(deg_to_rad(osm.tile2pos(tile.x, tile.y).y))

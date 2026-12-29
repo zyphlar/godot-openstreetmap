@@ -5,7 +5,7 @@ extends AudioStreamPlayer
 const FULL_SPEED = 70.0
 
 # Turn this down for a quieter aircraft, or to -80 for silence
-@export var full_volume_db : float = -13.0
+@export var full_volume_db : float = -20.0
 
 @onready var aircraft = get_parent()
 

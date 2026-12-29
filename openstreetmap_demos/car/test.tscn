@@ -12,7 +12,7 @@
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/car/car_base.tscn" id="10"]
 [ext_resource type="PackedScene" path="res://openstreetmap_demos/demo_interface.tscn" id="11"]
 [ext_resource type="Script" path="res://openstreetmap_demos/driver.gd" id="30"]
-[ext_resource type="Script" path="res://openstreetmap_demos/aircraft/hangar.gd" id="31"]
+[ext_resource type="Script" path="res://openstreetmap_demos/parked_vehicles.gd" id="31"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/roads.tscn" id="13"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/traffic_signs.tscn" id="20"]
 [ext_resource type="PackedScene" path="res://addons/openstreetmap/bridges.tscn" id="22"]
@@ -60,7 +60,7 @@ engine_force = 0.0
 [node name="Driver" type="Node" parent="."]
 script = ExtResource("30")
 
-[node name="Hangar" type="Node" parent="."]
+[node name="ParkedVehicles" type="Node" parent="."]
 script = ExtResource("31")
 
 [node name="UserInterface" parent="." instance=ExtResource("11")]

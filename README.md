@@ -14,8 +14,11 @@ Open the project in Godot 4.8 and run it, then choose a place in the menu. Tiles
 
 - **Driving**: arrow keys to drive, space to brake, and E to get out and in
 - **Walking**: arrow keys to walk, and space to jump, also onto cars and low roofs
-- **Flying**: helipads have a helicopter, and runways also have a biplane. Space and shift climb and descend in both, and the arrow keys steer and change the speed. The biplane needs a few seconds on the runway first
-- **Map**: M, a click or a tap opens the small map in the corner, which shows the parked aircraft too. Drag it to move and use the wheel or two fingers to zoom. It has street names and keeps the places that you passed
+- **Cycling**: some of the mapped bike racks have a bicycle. The arrow keys pedal, slow down and steer, and space brakes harder
+- **Trains**: some sidings, spurs and yards have a train. Get in at the locomotive, use the up and down keys for the speed, and hold space for the horn. Left and right choose the track at the next switch, and crossings close when the train comes
+- **Flying**: airports have a biplane and a helicopter, and helipads have a helicopter. Space and shift climb and descend in both, and the arrow keys steer and change the speed. The biplane needs a few seconds on the runway first
+- **Other cars**: one of ten parking lots has a car to drive
+- **Map**: M, a click or a tap opens the small map in the corner, which shows the parked vehicles too. Drag it to move and use the wheel or two fingers to zoom. It has street names and keeps the places that you passed
 
 The top speed of the car is 75 mph, which `MAX_SPEED` in `vehicle.gd` sets.
 
@@ -23,7 +26,7 @@ Drag the view with the mouse or a finger to look around, or use the right stick 
 
 Phones get a stick and buttons on the screen. Upright phones drive the car with the stick alone, where pulling back brakes first and then reverses. The Full screen button is there on computers, where F11 does the same, and in browsers where the page may use it. `openstreetmap_demos/touch_controls.gd` presses the same actions as the keyboard, and it also appears on computers after the first touch.
 
-The red end of the compass at the top points north, and the game shows your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both. `openstreetmap_demos/driver.gd` knows what the player controls, and any vehicle in the group `vehicles` can be next. `openstreetmap_demos/aircraft/hangar.gd` parks the aircraft, and `airfields.gd` in the addon finds their places and draws runways, taxiways and helipads.
+The red end of the compass at the top points north, and the game shows your speed at the bottom left in real units. `openstreetmap_demos/hud.gd` draws both. `openstreetmap_demos/driver.gd` knows what the player controls, and any vehicle in the group `vehicles` can be next. `openstreetmap_demos/parked_vehicles.gd` puts vehicles on the places that every tile lists. In the addon, `vehicle_places.gd` finds those for bicycles and trains, `parking.gd` those for cars, and `airport_places.gd` those for aircraft, which are parking positions and aprons first, then parking lots and the grass beside a runway. `airfields.gd` draws runways, taxiways and helipads.
 
 The menu lists cities from `openstreetmap_demos/cities.json`, where an optional `heading` sets the compass direction that you face at the start. Other places need a latitude and longitude. The car starts on the closest street when a place without a heading is inside a building or in the water. Enter in one of those boxes starts the game too. `game_state` remembers the place, and `demo.gd` reads it at the start. Central Moscow (55.75, 37.6) has plenty of colored buildings. A flipped car gets back on its wheels after two seconds.
 
@@ -112,7 +115,7 @@ City streets go down to their tunnels on ramps between two walls, and everything
 
 `railways.gd` finds the crossings, and `traffic_signs.tscn` draws them. Every road that crosses a track gets a crossbuck, and `crossing:light` and `crossing:barrier` on the crossing add lamps and arms. Tracks that run along a street only get signs where OSM has them.
 
-With [traffic](#traffic) on, `trains.gd` lets a freight or passenger train pass every few minutes on main and branch lines, or a light rail train on tracks outside of streets. The lamps start to blink 15 seconds before it arrives, the arms come down, and cars, cyclists and pedestrians wait. Trains brake for the player. Change `pause_min` and `pause_max` in `trains.gd` for more or fewer of them, or turn off `has_trains` on `traffic.tscn`.
+With [traffic](#traffic) on, `trains.gd` lets a freight or passenger train pass every few minutes on main and branch lines, and light rail, trams, subways and monorails more often. They also run on tracks in a street, where trains and cars stop for each other. The lamps start to blink 15 seconds before it arrives, the arms come down, and cars, cyclists and pedestrians wait. Trains brake for the player. Change `pause_min` and `pause_max` in `trains.gd` for more or fewer of them, or turn off `has_trains` on `traffic.tscn`.
 
 ## Traffic
 Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings on) to get a few cars, cyclists and pedestrians. It's on in the demos and off for other projects, and a map without it does no extra work. Browsers on phones and tablets never get traffic, because it slows them down too much. Settings can differ by platform, and `openstreetmap/traffic.web` with a value of false turns traffic off in all browsers.
@@ -123,7 +126,7 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 - `traffic_models.gd` builds the vehicles and people in code, and `CARS` holds the size of every car.
 
 ## Car sounds
-`car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project. Import them without compression, because Godot's compressed sounds click at the end of each loop. `aircraft/aircraft_sounds.gd` does the same for the rotor and propeller.
+`car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project. Import them without compression, because Godot's compressed sounds click at the end of each loop. `aircraft/aircraft_sounds.gd` does the same for the rotor and propeller. `train_sounds.gd` in the addon plays trains, and passing ones get louder as they come closer.
 
 ## Artwork
 `artworks.tscn` draws `tourism=artwork`, memorials, monuments and obelisks. Add it to the `map_objects` of a map. Statues, busts, sculptures, murals, reliefs, stones, obelisks, plaques, totem poles and crosses each have a shape in `artworks.gd`, and `KINDS` there tells which `artwork_type` or `memorial` gets which one.

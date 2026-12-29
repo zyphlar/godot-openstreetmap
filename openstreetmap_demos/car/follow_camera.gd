@@ -38,6 +38,24 @@ var is_dragging = false
 var drag_places = { }
 const MOUSE = -1
 
+# Adds a camera to a vehicle that a script builds. It looks at a point above the vehicle, and size is the distance to it
+static func add_to(vehicle: Node3D, point: Vector3, size: float, height: float) -> Camera3D:
+	var base = Node3D.new()
+	base.name = "cambase"
+	base.position = point
+	vehicle.add_child(base)
+	var camera = Camera3D.new()
+	camera.set_script(load("res://openstreetmap_demos/car/follow_camera.gd"))
+	camera.name = "Camera"
+	camera.position = Vector3(0, 0.6*height, -size)
+	camera.fov = 60.0
+	camera.far = 6000.0
+	camera.min_distance = 0.6*size
+	camera.max_distance = 1.1*size
+	camera.max_height = height
+	base.add_child(camera)
+	return camera
+
 func _physics_process(dt):
 	var target  = get_parent().get_global_transform().origin
 	var is_new = chase == null or target.distance_to(last_target) > JUMP
@@ -147,7 +165,7 @@ func start_over():
 
 func get_speed() -> float:
 	var body = get_parent().get_parent()
-	return body.linear_velocity.length() if body is RigidBody3D else 0.0
+	return body.linear_velocity.length() if "linear_velocity" in body else 0.0
 
 func _ready():
 	var node = self

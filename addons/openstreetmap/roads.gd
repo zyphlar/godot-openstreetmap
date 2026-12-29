@@ -52,6 +52,11 @@ const BIKE_LANE_LAYER = 0.032
 const JUNCTION_LAYERS = { "unpaved": 0.0273, "paving": 0.028, "concrete": 0.0288, "asphalt": 0.034 }
 const MARKING_LAYER = 0.04
 const BRIDGE_LAYER = 0.046
+# Helipads cover the roads and markings they lie on
+const PAD_LAYER = 0.042
+const PAD_MARKING_LAYER = 0.0445
+# Pads on roofs are this many meters higher than the roof
+const ROOF_GAP = 0.08
 
 const LINE_WIDTH = 0.12
 # Markings are never further than this from the middle of their road, in meters
@@ -137,6 +142,8 @@ func build(data) -> Mesh:
 		ground = base_height+junction.layer*BRIDGE_LAYER
 		is_bridge = junction.is_raised
 		add_junction(junction)
+	for pad in network.pads:
+		add_pad(pad, data.terrain)
 	if vertices.is_empty():
 		return null
 	var normals = PackedVector3Array()
@@ -154,6 +161,22 @@ func build(data) -> Mesh:
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface_array)
 	result.surface_set_material(0, material)
 	return result
+
+func add_pad(pad, terrain):
+	is_bridge = pad.roof > 0
+	ground = base_height
+	var first = vertices.size()
+	height = base_height+PAD_LAYER
+	var corners = Geometry2D.triangulate_polygon(pad.circle)
+	for i in range(0, corners.size(), 3):
+		add_triangle(pad.circle[corners[i]], pad.circle[corners[i+1]], pad.circle[corners[i+2]], SURFACES[pad.surface])
+	if draw_markings:
+		height = base_height+PAD_MARKING_LAYER
+		for line in pad.lines:
+			add_line(line.from, line.to, line.width, YELLOW if line.is_yellow else WHITE)
+	# Roofs are level, and everything else follows the ground
+	for i in range(first, vertices.size()) if is_bridge else [ ]:
+		vertices[i].y += pad.roof+ROOF_GAP*scale_factor-terrain.ground_at(Vector2(vertices[i].x, vertices[i].z))
 
 # The first two corners are where cars drive in, and drivers see the symbol upright from there
 func add_wheelchair(points: PackedVector2Array):
