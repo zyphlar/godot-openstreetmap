@@ -23,8 +23,8 @@ const MIN_OVERLAP = 3.0
 static func is_passage(tags: Dictionary) -> bool:
 	return tags.get("tunnel", "no") in PASSAGES or !(tags.get("covered", "no") in [ "no", "" ])
 
-# Adds walls and ceilings to the network, cuts openings into the buildings and returns the footprints of all tunnels
-static func build(network: Dictionary, pieces: Array, junctions: Dictionary, nodes: Dictionary, buildings: Array, scale: float) -> Array:
+# Adds walls and ceilings to the network, cuts openings into the buildings and returns the footprints of all tunnels. Pass a function that returns how high a piece lies above the ground at a station and an offset to its right
+static func build(network: Dictionary, pieces: Array, junctions: Dictionary, nodes: Dictionary, buildings: Array, scale: float, floor_at: Callable) -> Array:
 	network.passage_walls = [ ]
 	network.passage_ceilings = [ ]
 	var tubes = [ ]
@@ -43,7 +43,7 @@ static func build(network: Dictionary, pieces: Array, junctions: Dictionary, nod
 	_raise_attached(buildings, scale)
 	for building in buildings:
 		building.erase("is_raised")
-	_add_tunnels(network, pieces, strips, scale)
+	_add_tunnels(network, pieces, strips, scale, floor_at)
 	if !buildings.is_empty():
 		_cut_buildings(network, pieces, tubes, buildings, scale)
 	return tubes
@@ -149,7 +149,8 @@ static func _areas_beside(piece, pieces: Array, scale: float) -> Array:
 				result.append(strip[i])
 	return result
 
-static func _add_tunnels(network, pieces: Array, strips: Dictionary, scale: float):
+# Tunnels keep their height above the floor, which may be dug into a hill
+static func _add_tunnels(network, pieces: Array, strips: Dictionary, scale: float, floor_at: Callable):
 	for index in strips:
 		var piece = pieces[index]
 		if !piece.visible.has(1):
@@ -159,10 +160,14 @@ static func _add_tunnels(network, pieces: Array, strips: Dictionary, scale: floa
 			if !piece.visible[i]:
 				continue
 			var quad = strips[index][i]
-			for side in [ [ quad[0], quad[3], quad[1]-quad[0] ], [ quad[1], quad[2], quad[0]-quad[1] ] ]:
-				for line in _outside(side[0], side[1], beside):
-					network.passage_walls.append({ from = line[0], to = line[-1], inward = side[2].normalized(), top = CEILING*scale, is_tunnel = true })
-			network.passage_ceilings.append({ points = quad, height = CEILING*scale, is_tunnel = true })
+			var floors = PackedFloat32Array([ [ i, 0 ], [ i, -1 ], [ i+1, -1 ], [ i+1, 0 ] ].map(func(corner): return floor_at.call(piece, corner[0], piece.bounds[corner[0]][corner[1]])))
+			for side in [ [ 0, 3, 1 ], [ 1, 2, 0 ] ]:
+				var from = quad[side[0]]
+				var length = max(0.001, from.distance_to(quad[side[1]]))
+				for line in _outside(from, quad[side[1]], beside):
+					var ends = [ line[0], line[-1] ].map(func(p): return lerp(floors[side[0]], floors[side[1]], from.distance_to(p)/length))
+					network.passage_walls.append({ from = line[0], to = line[-1], inward = (quad[side[2]]-from).normalized(), top = CEILING*scale, floors = PackedFloat32Array(ends), is_tunnel = true })
+			network.passage_ceilings.append({ points = quad, height = CEILING*scale, floors = floors, is_tunnel = true })
 	for junction in network.junctions:
 		if !junction.is_tunnel or junction.is_covered:
 			continue

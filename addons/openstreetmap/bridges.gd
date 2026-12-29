@@ -290,8 +290,8 @@ static func add_passages(surface, network):
 	var scale = network.scale
 	var roof = Vector3(0, Passages.ROOF*scale, 0)
 	for wall in network.passage_walls:
-		var from = Vector3(wall.from.x, 0, wall.from.y)
-		var to = Vector3(wall.to.x, 0, wall.to.y)
+		var from = Vector3(wall.from.x, wall.floors[0] if wall.has("floors") else 0.0, wall.from.y)
+		var to = Vector3(wall.to.x, wall.floors[1] if wall.has("floors") else 0.0, wall.to.y)
 		var inward = Vector3(wall.inward.x, 0, wall.inward.y)
 		var normal = Vector3(to.z-from.z, 0, from.x-to.x).normalized()
 		if normal.dot(inward) < 0:
@@ -306,7 +306,7 @@ static func add_passages(surface, network):
 			add_quad(surface, to, to+outside, to+outside+roof, to+roof, DECK_COLOR, along)
 			add_quad(surface, from+roof, to+roof, to+outside+roof, from+outside+roof, DECK_COLOR, Vector3.UP)
 	for ceiling in network.passage_ceilings:
-		var points = Array(ceiling.points).map(func(p): return Vector3(p.x, ceiling.height, p.y))
+		var points = range(ceiling.points.size()).map(func(i): return Vector3(ceiling.points[i].x, ceiling.height+(ceiling.floors[i] if ceiling.has("floors") else 0.0), ceiling.points[i].y))
 		var indices = Geometry2D.triangulate_polygon(ceiling.points)
 		for i in range(0, indices.size(), 3):
 			_add_triangle(surface, points[indices[i]], points[indices[i+1]], points[indices[i+2]], CEILING_COLOR, Vector3.DOWN)
@@ -375,8 +375,8 @@ static func collision_faces(network, terrain) -> PackedVector3Array:
 		var up = RAILING_HEIGHT*scale if _has_parapet(wall, scale) else 0.0
 		_add_faces(faces, [ _at(from, wall.bottoms[0]), _at(to, wall.bottoms[1]), _at(to, wall.tops[1]+up), _at(from, wall.tops[0]+up) ])
 	for wall in network.passage_walls:
-		var from = Vector3(wall.from.x, 0, wall.from.y)
-		var to = Vector3(wall.to.x, 0, wall.to.y)
+		var from = Vector3(wall.from.x, wall.floors[0] if wall.has("floors") else 0.0, wall.from.y)
+		var to = Vector3(wall.to.x, wall.floors[1] if wall.has("floors") else 0.0, wall.to.y)
 		var top = Vector3(0, wall.top, 0)
 		_add_faces(faces, [ from, to, to+top, from+top ])
 	for room in network.rooms:

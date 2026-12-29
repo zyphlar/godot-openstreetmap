@@ -75,6 +75,14 @@ const PATH_CLEARANCE = 1.75
 const PATH_SHIFT = 0.12
 # Cells of the grid that finds the raised roads at a point
 const CELL = 12.0
+# Roads beside each other with a difference in height between these need space for a railing, in meters
+const MIN_SIDE_STEP = 0.2
+const MAX_SIDE_STEP = 5.0
+const SIDE_GAP = 0.6
+const SIDE_TAPER = 0.08
+const MAX_LANE_TRIM = 0.7
+# Railings may stand this far inside the edge of a lane
+const LANE_MARGIN = 0.3
 # Stands for all tiles that a way crosses
 const EVERYWHERE = Vector2i.MAX
 # Lower ends of a bridge rest on walls, and higher ones on piers
@@ -142,6 +150,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 		if piece.level != PATH:
 			_add_controls(piece, node_tags, crossing_ways, junctions, ends, claimed, scale)
 		_add_stations(piece, rect, scale)
+	_trim_sides(pieces, scale)
 	var raised = pieces.filter(func(piece): return piece.is_raised)
 	_move_paths_aside(pieces, raised, uses, scale)
 	Surface.smooth(raised, scale)
@@ -178,7 +187,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	SmallSigns.add_speeds(network.signs, ends, nodes, rect, scale, drive_on_left, is_free)
 	SmallSigns.add_bridge_names(network.signs, pieces, rect, scale)
 	Garages.build(network, pieces, buildings, rect, scale, terrain)
-	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
+	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale, func(piece, i, offset): return height_at(piece, piece.s[i], offset) if piece.is_raised else 0.0)
 	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale, terrain)
 	Railways.add_crossings(network, pieces, rails, node_tags, scale, drive_on_left)
 	_add_decks(network, pieces+rails, raised+rails.filter(func(piece): return piece.is_raised), creeks, scale, bridges, rect, terrain)
@@ -910,6 +919,71 @@ static func _add_stations(piece, rect, scale):
 			bounds[i] += shift
 		piece.bounds.append(bounds)
 
+# Roads that run beside each other at different heights share the space between them. Shoulders give way first, and lanes only lose a little
+static func _trim_sides(pieces, scale):
+	var roads = pieces.filter(func(piece): return piece.level == ROAD and (piece.is_highway or piece.is_raised))
+	var grid = _segment_grid(roads, 2.0*CELL*scale)
+	var all_limits = [ ]
+	for piece in roads:
+		var limits = [ PackedFloat32Array(), PackedFloat32Array() ]
+		for i in range(piece.positions.size()):
+			var free = _free_sides(piece, i, grid, scale)
+			limits[0].append(free.x)
+			limits[1].append(free.y)
+		all_limits.append(limits)
+	for n in range(roads.size()):
+		var piece = roads[n]
+		var travel = _travel_range(piece)
+		for side in range(2):
+			var limits = all_limits[n][side]
+			if Array(limits).min() == INF:
+				continue
+			for order in [ range(1, limits.size()), range(limits.size()-2, -1, -1) ]:
+				for i in order:
+					var before = i-1 if order[0] == 1 else i+1
+					limits[i] = min(limits[i], limits[before]+SIDE_TAPER*abs(piece.s[i]-piece.s[before]))
+			for i in range(limits.size()):
+				var bounds = piece.bounds[i]
+				var limit = max(limits[i], (bounds[travel.y] if side == 1 else -bounds[travel.x])-MAX_LANE_TRIM*scale)
+				for j in range(bounds.size()):
+					bounds[j] = min(bounds[j], limit) if side == 1 else max(bounds[j], -limit)
+				piece.bounds[i] = bounds
+
+# Returns how wide a road can be on its left and right, and INF without a road at another height beside it
+static func _free_sides(piece, station: int, grid, scale) -> Vector2:
+	var result = Vector2(INF, INF)
+	var point = piece.positions[station]
+	var direction = piece.offsets[station].normalized()
+	var height = _surface_height(piece, station, station, 0.0)
+	var cell = Vector2i((point/(2.0*CELL*scale)).floor())
+	for x in range(cell.x-1, cell.x+2):
+		for y in range(cell.y-1, cell.y+2):
+			for entry in grid.get(Vector2i(x, y), [ ]):
+				var other = entry[0]
+				var i = entry[1]
+				if is_same(other, piece):
+					continue
+				var along = other.positions[i+1]-other.positions[i]
+				var t = (point-other.positions[i]).dot(along)/along.length_squared()
+				if t < 0 or t > 1 or abs(_normal(along.normalized()).dot(direction)) < 0.85:
+					continue
+				var step = abs(_surface_height(other, i, i+1, t)-height)
+				if step < MIN_SIDE_STEP*scale or step > MAX_SIDE_STEP*scale:
+					continue
+				var across = (other.positions[i]+t*along-point).dot(direction)
+				var side = 1 if across > 0 else 0
+				var own = piece.bounds[station][-1] if side == 1 else -piece.bounds[station][0]
+				# The other road may run the other way
+				var is_right = (other.offsets[i].dot(direction) > 0) != (side == 1)
+				var beside = lerp(other.bounds[i][-1], other.bounds[i+1][-1], t) if is_right else -lerp(other.bounds[i][0], other.bounds[i+1][0], t)
+				if own > 0 and beside > 0 and own+beside > abs(across)-SIDE_GAP*scale:
+					result[side] = min(result[side], max(0.0, abs(across)-SIDE_GAP*scale)*own/(own+beside))
+	return result
+
+static func _surface_height(piece, i: int, j: int, t: float) -> float:
+	var ground = lerp(piece.grounds[i], piece.grounds[j], t) if !piece.grounds.is_empty() else 0.0
+	return ground+lerp(piece.heights[i], piece.heights[j], t)
+
 # Roads get typical widths, and paths that are mapped beside a bridge have to make room for them
 static func _move_paths_aside(pieces, raised, road_uses, scale):
 	var grid = _segment_grid(raised.filter(func(piece): return piece.level != PATH), CELL*scale)
@@ -1486,7 +1560,8 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 				var ends = [ quad[side], 0.5*(quad[side]+quad[side+2]), quad[side+2] ]
 				var overlaps = ends.map(func(point): return _deck_overlap(point, 0.5*(heights[0]+heights[1]), [ piece ], grid, near, links, scale))
 				var outside = (quad[side]-quad[1-side]).normalized()
-				walls.append(overlaps.max() < INF and (piece.is_bridge or [ 0, 2 ].any(func(end): return _has_drop(terrain, quad[side+end], quad_heights[side+end], outside, scale))))
+				var is_blocking = range(3).any(func(j): return _is_in_lane(ends[j], _surface_height(piece, i, i+1, 0.5*j), piece, below, scale))
+				walls.append(overlaps.max() < INF and !is_blocking and (piece.is_bridge or [ 0, 2 ].any(func(end): return _has_drop(terrain, quad[side+end], quad_heights[side+end], outside, scale))))
 				insets[side] = 0.5*overlaps[0]
 				insets[side+2] = 0.5*overlaps[2]
 			var is_open = _is_above_road(PackedVector2Array([ quad[0], quad[1], quad[3], quad[2] ]), min(heights[0], heights[1]), below, scale) or (piece.is_bridge and min(heights[0], heights[1]) > (DECK_THICKNESS+CREEK_SPACE)*scale and _is_above_creek([ quad[0], quad[1], quad[3], quad[2] ], creeks))
@@ -1772,6 +1847,24 @@ static func _deck_overlap(point, height, own: Array, grid, junctions, links, sca
 				return INF
 			result = max(result, depth)
 	return result
+
+# Tells whether a railing at the edge of a road would stand in a lane of another one, also when that one runs on the ground
+static func _is_in_lane(point, height, own, grid, scale) -> bool:
+	for entry in grid.get(Vector2i((point/(CELL*scale)).floor()), [ ]):
+		var piece = entry[0]
+		var i = entry[1]
+		if is_same(piece, own) or piece.level != ROAD:
+			continue
+		var along = piece.positions[i+1]-piece.positions[i]
+		var t = (point-piece.positions[i]).dot(along)/along.length_squared()
+		var above = height-_surface_height(piece, i, i+1, t)
+		if t < 0 or t > 1 or above < -1.0*scale or above > 2.5*scale:
+			continue
+		var edges = _travel_range(piece)
+		var across = (point-piece.positions[i]).dot(_normal(along.normalized()))
+		if across > lerp(piece.bounds[i][edges.x], piece.bounds[i+1][edges.x], t)+LANE_MARGIN*scale and across < lerp(piece.bounds[i][edges.y], piece.bounds[i+1][edges.y], t)-LANE_MARGIN*scale:
+			return true
+	return false
 
 # Picks which of two overlapping decks draws the wall between them, and every tile decides the same
 static func _shares_wall_of(piece, other) -> bool:
