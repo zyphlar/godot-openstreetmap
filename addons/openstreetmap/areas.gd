@@ -5,6 +5,7 @@ extends RefCounted
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
 const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
 const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
+const Woods = preload("res://addons/openstreetmap/woods.gd")
 
 # Add a value here to draw more kinds of land as lawn
 const GREEN = {
@@ -75,34 +76,43 @@ static func incomplete_relations(relations: Array, ways: Dictionary) -> Array:
 
 # Pass the outer and inner rings of downloaded relations by their id as rings, is_sea as in sea_areas, and the tags of areas that the whole tile lies in
 static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, rings: Dictionary, scale: float, is_sea: bool, around: Array = [ ]) -> Dictionary:
-	var result = { grass = [ ], wild_grass = [ ], water = [ ] }
+	var result = { grass = [ ], wild_grass = [ ], water = [ ], woods = [ ] }
 	for tags in around:
 		var kind = kind_of(tags)
-		if kind != "" and result[kind].is_empty():
-			_add(result[kind], [ _square(rect) ], [ ], rect)
+		if kind != "" and (result[kind].is_empty() or Woods.kind_of(tags) != ""):
+			_add_tagged(result, tags, [ _square(rect) ], [ ], rect)
 	for relation in relations:
 		var kind = kind_of(relation.tags)
 		if kind == "":
 			continue
 		if rings.has(relation.id):
-			_add(result[kind], rings[relation.id].outer, rings[relation.id].inner, rect)
+			_add_tagged(result, relation.tags, rings[relation.id].outer, rings[relation.id].inner, rect)
 			continue
 		var members = relation.members.filter(func(member): return ways.has(member.id))
 		var parts = [ ]
 		for is_inner in [ false, true ]:
 			var refs = members.filter(func(member): return (member.role == "inner") == is_inner).map(func(member): return ways[member.id].refs)
 			parts.append(BuildingParts.assemble_rings(refs).map(func(ring): return _points(ring, nodes)))
-		_add(result[kind], parts[0], parts[1], rect)
+		_add_tagged(result, relation.tags, parts[0], parts[1], rect)
 	for id in ways:
 		var way = ways[id]
 		if way.refs.size() > 3 and way.refs[0] == way.refs[-1]:
 			var kind = kind_of(way.tags)
 			if kind != "":
-				_add(result[kind], [ _points(way.refs, nodes) ], [ ], rect)
+				_add_tagged(result, way.tags, [ _points(way.refs, nodes) ], [ ], rect)
 	var sea = sea_areas(ways, nodes, rect, is_sea)
 	_add(result.water, sea.water, sea.islands, rect)
 	_add(result.water, creek_strips(ways, nodes, rect, scale), [ ], rect)
 	return result
+
+# Woods also go into a list of their own with the kind of their trees
+static func _add_tagged(result: Dictionary, tags: Dictionary, outer: Array, inner: Array, rect: Rect2):
+	var list = result[kind_of(tags)]
+	var first = list.size()
+	_add(list, outer, inner, rect)
+	var trees = Woods.kind_of(tags)
+	if trees != "":
+		result.woods.append_array(list.slice(first).map(func(points): return { points = points, kind = trees }))
 
 # Closes the coastline around the sea in a tile, which always lies on its right side. Pass whether the northwestern corner is in the sea for tiles that no coastline crosses
 static func sea_areas(ways: Dictionary, nodes: Dictionary, rect: Rect2, is_sea: bool) -> Dictionary:

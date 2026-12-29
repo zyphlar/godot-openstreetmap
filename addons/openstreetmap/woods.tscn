@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/openstreetmap/woods.gd" id="1"]
+[ext_resource type="Shader" path="res://addons/openstreetmap/materials/woods.gdshader" id="2"]
+
+[sub_resource type="ShaderMaterial" id="1"]
+shader = ExtResource("2")
+
+[node name="Woods" type="Node3D"]
+script = ExtResource("1")
+material = SubResource("1")

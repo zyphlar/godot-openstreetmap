@@ -100,6 +100,7 @@ const Railways = preload("res://addons/openstreetmap/railways.gd")
 const AdvanceSigns = preload("res://addons/openstreetmap/advance_signs.gd")
 const BridgeStructures = preload("res://addons/openstreetmap/bridge_structures.gd")
 const VehiclePlaces = preload("res://addons/openstreetmap/vehicle_places.gd")
+const Woods = preload("res://addons/openstreetmap/woods.gd")
 const BikeRacks = preload("res://addons/openstreetmap/bike_racks.gd")
 
 # The maps that were read last, because tiles also need the maps of their neighbors
@@ -602,6 +603,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	network.pads = airfields.pads
 	network.vehicles = airfields.vehicles+cars+VehiclePlaces.build(network, rect, scale)
 	network.vehicles.append_array(AirportPlaces.build(map, neighbor_maps(map), TILE_SIZE, units_per_meter))
+	areas.woods = Woods.plant(areas.woods, network, buildings, areas.water, rect, scale, Vector2i(x, y))
 	# Center lines are yellow in the Americas and white almost everywhere else
 	network.yellow_center = position.x < -30
 	out.store_var(buildings)
