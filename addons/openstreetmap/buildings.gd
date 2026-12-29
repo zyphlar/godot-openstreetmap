@@ -3,7 +3,7 @@ extends MeshInstance3D
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Kinds = preload("res://addons/openstreetmap/building_kinds.gd")
 # Bays are this many tile units wide, from one column or window to the next
-const BAYS = { Kinds.PLAIN: 4.0, Kinds.HOUSE: 4.6, Kinds.CHURCH: 5.6, Kinds.RETAIL: 5.0, Kinds.OFFICE: 2.2, Kinds.GOVERNMENT: 5.0, Kinds.PARKING: 8.5 }
+const BAYS = { Kinds.PLAIN: 4.0, Kinds.HOUSE: 4.6, Kinds.CHURCH: 5.6, Kinds.RETAIL: 5.0, Kinds.OFFICE: 2.2, Kinds.GOVERNMENT: 5.0, Kinds.PARKING: 8.5, Kinds.HOSPITAL: 3.6, Kinds.STATION: 5.0, Kinds.TERMINAL: 3.0 }
 
 @export var building_wall_material : Material
 @export var building_roof_material : Material

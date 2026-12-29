@@ -6,6 +6,7 @@ const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 
 # These are in meters, and the roof of a tunnel stays below the decks of the streets that cross it
 const ROOF = Elevation.CLEARANCE-0.05
+const CLEARANCE = 2.4
 const CEILING = Elevation.CLEARANCE-0.25
 const PATH_CEILING = Elevation.PATH_CLEARANCE
 const EDGE = 0.3
@@ -214,6 +215,9 @@ static func _cut_building(network, building, piece, pieces: Array, scale: float)
 	var ceiling = CEILING if piece.level > 0 else PATH_CEILING
 	for crossing in crossings:
 		var floor_height = piece.heights[crossing.station]
+		# Cars fit below canopies and raised parts
+		if building.bottom > floor_height+CLEARANCE*scale:
+			continue
 		var is_high = floor_height > HIGH*scale
 		var low = floor_height-Elevation.DECK*scale if is_high else 0.0
 		var high = min(floor_height+ceiling*scale, building.eave-0.1*scale)

@@ -60,7 +60,7 @@ This is also an example of how to bring more OSM data into a scene:
 4. `materials/building_tint.gdshaderinc` applies them to the wall and roof textures. A vertex alpha of zero means the color is unknown, and other values tell the material.
 
 ## Building types
-The vehicle demo draws houses, churches, shops, offices, government buildings and parking garages in their own style. The type comes from the tags of the building itself, which is the `building` value, or `amenity`, `shop`, `office`, `government` and `parking` when that's just `yes`. Shops and offices that are mapped as points inside a building don't count.
+The vehicle demo draws houses, churches, shops, offices, government buildings, hospitals, train stations, airport terminals and parking garages in their own style. The type comes from the tags of the building itself, which is the `building` value, or `amenity`, `shop`, `office`, `government` and `parking` when that's just `yes`. Shops and offices that are mapped as points inside a building don't count.
 
 - `building_kinds.gd` lists the tag values for every kind, and the colors for buildings that don't have one in OSM.
 - `materials/building_kinds.gdshaderinc` draws the windows, storefronts, pilasters and open parking decks. Add a kind to both files, and its bay width to `buildings.gd` and `mat_building_wall.gdshader`.
@@ -69,7 +69,7 @@ The vehicle demo draws houses, churches, shops, offices, government buildings an
 Buildings follow the [Simple 3D Buildings](https://wiki.openstreetmap.org/wiki/Simple_3D_Buildings) tags. `building:part` areas replace the outline of their building, each with its own `height`, `min_height`, `building:levels`, `building:min_level`, colors and roof. Big Ben (51.5007, -0.1246) and Saint Basil's Cathedral (55.7525, 37.6231) are good places to look at.
 
 - Buildings without a height or level count get one level, and roofs without a shape are flat. Turn off `openstreetmap/literal_buildings` in the project settings (with Advanced Settings on) to guess levels and hipped roofs from the size of the footprint instead. Tiles convert again when this changes.
-- Houses are an exception and get a gray pitched roof when OSM has none for them. This only counts for buildings that are tagged as houses, such as `building=house` or `building=residential`, and not for `building=yes`. Turn off `openstreetmap/pitched_houses` for flat roofs.
+- Houses and churches are an exception and get a pitched roof when OSM has none for them. This only counts for buildings that are tagged as houses, such as `building=house` or `building=residential`, and for churches. Turn off `openstreetmap/pitched_houses` for flat roofs.
 - Levels count as 3 meters each. A mapped roof shape without a height gets a typical one.
 - Roofs can be `flat`, `gabled`, `hipped`, `half-hipped`, `pyramidal`, `skillion`, `gambrel`, `mansard`, `saltbox`, `round`, `dome`, `onion` and `cone`. Other shapes are drawn flat.
 - `thirdparty/osm2world/` works out heights and roof shapes. It's based on [OSM2World](https://github.com/tordanik/OSM2World), under the MIT License.
@@ -89,6 +89,7 @@ Roads show their real lanes, with center lines, lane lines, turn arrows, bike la
 - `garages.gd` gives parking garages (`building=parking` or `parking=multi-storey`) floors, ramps, parapets and parking spaces to drive on, wherever a driveway leads into them. `building:levels` and `building:min_level` set the floors, and a driveway climbs to garages that start above the ground. Areas with `parking=underground` around a street tunnel become rooms at the height of that street. Garages that are small, on a slope or without a driveway keep plain walls.
 - `bike_racks.gd` draws mapped bike racks (`amenity=bicycle_parking`) with one hoop for every two bicycles in `capacity`, in a row along the closest curb. Bollards and lockers get their own shape, and racks inside buildings or on other levels stay out. Add shapes to `KINDS`.
 - `barriers.gd` draws mapped fences, walls, hedges, guard rails, chains and bollards (`barrier=*`) as solid lines with gaps where gates, roads and paths go through. `fence_type`, `wall`, `material`, `height` and `colour` change the look, and fences without a type are chain link. Add kinds to `KINDS` and looks to `STYLES`. Barriers on bridges and in tunnels stay out.
+- `landmarks.gd` makes some buildings easy to recognize. Canopies with `amenity=fuel` get posts, pumps, concrete around them and the name of the brand, and a building beside them without a known use becomes the store. Churches without a mapped roof get a pitched one, and a steeple with a cross. Control towers get a glass cab at the top, and hospitals, train stations and terminals have facades of their own with their name on them. Other roofs without walls stand on posts. Mapped roofs, parts and heights always win. Add brands to `BRANDS`.
 - `roads_poly.tscn` is a simpler choice that draws one flat strip per way in a material of your own.
 
 ### Bridges

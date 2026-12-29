@@ -5,6 +5,9 @@ const int RETAIL = 3;
 const int OFFICE = 4;
 const int GOVERNMENT = 5;
 const int PARKING = 6;
+const int HOSPITAL = 7;
+const int STATION = 8;
+const int TERMINAL = 9;
 
 // Returns one inside of a rectangle with edges that stay smooth in the distance
 float kind_box(vec2 p, vec2 low, vec2 high, vec2 blur) {
@@ -99,6 +102,34 @@ float building_kind(int kind, vec2 p, float bay, float wall_height, float level_
 		inside += vec3(0.7, 0.65, 0.5) * kind_box(q, vec2(-0.5, level_height - 0.62), vec2(0.5, level_height - 0.52), blur);
 		color = mix(color, inside, opening);
 		return 0.0;
+	}
+	if (kind == HOSPITAL) {
+		// Pairs of windows in dark bands, and a blue line below the roof
+		float glass = kind_box(vec2(abs(x), y), vec2(0.06, 0.95), vec2(0.5 * bay - 0.3, 2.35), blur);
+		color = mix(color, vec3(0.2, 0.24, 0.27), kind_box(q, vec2(-bay, 0.88), vec2(bay, 2.42), blur) * 0.75);
+		if (is_top) {
+			color = vec3(0.03, 0.12, 0.3);
+			return 0.0;
+		}
+		return glass;
+	} else if (kind == STATION) {
+		// Tall arches on the ground floor and small windows above them
+		float top = is_ground ? 2.1 : 1.9;
+		float half_width = is_ground ? 1.3 : 0.62;
+		float low = is_ground ? 0.25 : 0.8;
+		float edge = is_ground ? length(vec2(x, max(y - top + 0.55, 0.0) * 1.6)) : abs(x);
+		float soft = max(blur.x, blur.y);
+		float inside = kind_box(q, vec2(-3.0, low), vec2(3.0, is_ground ? 2.6 : 2.3), blur);
+		float glass = (1.0 - smoothstep(half_width - soft, half_width + soft, edge)) * inside;
+		float frame = (1.0 - smoothstep(half_width + 0.18 - soft, half_width + 0.18 + soft, edge)) * kind_box(q, vec2(-3.0, low - 0.12), vec2(3.0, is_ground ? 2.72 : 2.42), blur);
+		color = mix(color, vec3(0.62, 0.57, 0.47), max(frame, is_top ? 1.0 : 0.0));
+		glass *= 1.0 - kind_box(vec2(abs(x), y), vec2(half_width * 0.36 - 0.03, 0.0), vec2(half_width * 0.36 + 0.03, 3.0), blur);
+		return is_top ? 0.0 : glass;
+	} else if (kind == TERMINAL) {
+		// Glass from the floor to the roof between thin posts
+		float glass = kind_box(q, vec2(-0.5 * bay + 0.06, 0.12), vec2(0.5 * bay - 0.06, 2.75), blur);
+		color = mix(color, vec3(0.16), kind_box(q, vec2(-bay, 0.05), vec2(bay, 2.82), blur));
+		return p.y > wall_height - 0.6 ? 0.0 : glass;
 	}
 	// Everything above a shop
 	float glass = kind_box(q, vec2(-0.7, 0.8), vec2(0.7, 2.3), blur);

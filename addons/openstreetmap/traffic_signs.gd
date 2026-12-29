@@ -114,6 +114,9 @@ func build(data) -> Mesh:
 		if traffic_sign.kind == "street_name":
 			add_name_sign(text, traffic_sign, network.scale, network.yellow_center, data.terrain.ground_at(traffic_sign.position))
 			continue
+		if traffic_sign.kind == "wall":
+			add_wall_sign(text, traffic_sign, network.scale)
+			continue
 		var ahead = Vector3(traffic_sign.direction.x, 0, traffic_sign.direction.y)
 		frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(network.scale*Vector3.ONE), Vector3(traffic_sign.position.x, traffic_sign.height+data.terrain.ground_at(traffic_sign.position), traffic_sign.position.y))
 		if traffic_sign.kind == "stop":
@@ -291,6 +294,52 @@ func add_name_sign(text: Letters, name_sign, units_per_meter: float, is_american
 		add_box(center, Vector3(width, BLADE_HEIGHT, 0.08), NAME_GREEN if is_american else NAME_BLUE)
 		for turn in [ 0.0, PI ]:
 			text.add(letters, frame*Transform3D(Basis(Vector3.UP, turn).scaled_local(Vector3(narrowness, 1, 1)), center+Vector3(0, 0, 0.045).rotated(Vector3.UP, turn)))
+
+# Names on buildings get smaller until they fit the wall
+func add_wall_sign(text: Letters, wall_sign, units_per_meter: float):
+	var ahead = Vector3(wall_sign.direction.x, 0, wall_sign.direction.y)
+	frame = Transform3D(Basis(ahead.cross(Vector3.UP), Vector3.UP, -ahead).scaled(units_per_meter*Vector3.ONE), Vector3(wall_sign.position.x, wall_sign.height, wall_sign.position.y))
+	var size = wall_sign.size
+	if wall_sign.symbol != "":
+		var side = 2.2*size
+		var middle = Vector3(0, -0.5*(side+size) if wall_sign.name != "" else 0.0, 0.05)
+		if wall_sign.symbol == "clock":
+			add_clock(middle, 0.5*side)
+		else:
+			add_rectangle(middle, side*Vector2(1.1, 1.1), SIGN_WHITE)
+			add_rectangle(middle+Vector3(0, 0, 0.02), side*Vector2.ONE, wall_sign.plate)
+			for bar in [ Vector4(-0.22, 0, 0.13, 0.64), Vector4(0.22, 0, 0.13, 0.64), Vector4(0, 0, 0.4, 0.13) ]:
+				add_rectangle(middle+Vector3(side*bar.x, side*bar.y, 0.04), side*Vector2(bar.z, bar.w), SIGN_WHITE)
+	if wall_sign.name == "":
+		return
+	var letters = Text.get_text(wall_sign.name)
+	# Capital letters are this high at their usual size
+	var enlargement = min(size/0.39, (wall_sign.room-0.6)/max(letters.width, 0.1))
+	if enlargement < 0.6:
+		return
+	if wall_sign.has_plate:
+		add_rectangle(Vector3(0, 0, 0.05), Vector2(enlargement*letters.width+0.5, enlargement*0.62), wall_sign.plate)
+	var place = frame*Transform3D(Basis().scaled(enlargement*Vector3.ONE), Vector3(0, 0, 0.09))
+	if wall_sign.color.get_luminance() > 0.7:
+		text.add(letters, place)
+	else:
+		for i in range(0, letters.vertices.size(), 3):
+			for j in range(3):
+				vertices.append(place*letters.vertices[i+j])
+				normals.append((frame.basis*Vector3.BACK).normalized())
+				colors.append(wall_sign.color)
+				uvs.append(Vector2.ZERO)
+				lamp_corners.append(Vector2.ZERO)
+
+func add_clock(center: Vector3, radius: float):
+	for ring in [ [ 1.0, 0.0, HOUSING ], [ 0.88, 0.02, SIGN_WHITE ] ]:
+		add_face(range(20).map(func(i): return center+Vector3(ring[0]*radius*cos(TAU*i/20.0), ring[0]*radius*sin(TAU*i/20.0), ring[1])), Vector3.BACK, ring[2])
+	# Ten past ten
+	for hand in [ [ TAU/6.0+0.08, 0.5, 0.1 ], [ -TAU/6.0, 0.75, 0.07 ] ]:
+		var along = Vector3(-sin(hand[0]), cos(hand[0]), 0)
+		var side = 0.5*hand[2]*radius*Vector3(along.y, -along.x, 0)
+		var start = center+Vector3(0, 0, 0.04)
+		add_face([ start-side, start+side, start+side+hand[1]*radius*along, start-side+hand[1]*radius*along ], Vector3.BACK, HOUSING)
 
 # Every lane gets its own head on the arm, and a negative reach points left
 func add_traffic_light(reaches: Array, has_pole: bool, phase: int):

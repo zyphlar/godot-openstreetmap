@@ -25,7 +25,7 @@ uniform vec3 uv2_scale;
 uniform vec3 uv2_offset;
 uniform sampler2D interior_tex : source_color;
 // The widths of the bays from buildings.gd in meters
-const float bay_widths[7] = float[](2.8, 3.2, 3.9, 3.5, 1.55, 3.5, 6.0);
+const float bay_widths[10] = float[](2.8, 3.2, 3.9, 3.5, 1.55, 3.5, 6.0, 2.5, 3.5, 2.1);
 
 varying vec2 kind_levels;
 

@@ -6,6 +6,7 @@ const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
 const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 const Kinds = preload("res://addons/openstreetmap/building_kinds.gd")
+const Landmarks = preload("res://addons/openstreetmap/landmarks.gd")
 
 # Houses without a mapped roof get one of these grays, and a height for every meter from the eave to the ridge
 const HOUSE_ROOFS = [ "#6a6b6c", "#5b5c5e", "#77787a", "#625f5c", "#808285" ]
@@ -27,7 +28,7 @@ const SUPPORT_GAP = 0.9
 const PYLON_HEIGHT = 6.0
 
 # Literal buildings get one level and a flat roof where OSM has no tags, and the color callable takes tags, either building or roof, and a kind with a seed.
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, pitched_houses: bool, get_color: Callable, terrain = null, decks = null) -> Array:
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, pitched_houses: bool, get_color: Callable, terrain = null, decks = null, node_tags = { }) -> Array:
 	var outlines = [ ]
 	var parts = [ ]
 	_collect(ways, relations, nodes, scale, outlines, parts)
@@ -41,6 +42,8 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 				part.building = outline
 				outline.parts.append(part)
 				break
+	Landmarks.add_towers(outlines, ways, nodes, node_tags, scale)
+	Landmarks.prepare(outlines, ways, nodes, node_tags, scale, pitched_houses)
 	var result = [ ]
 	for outline in outlines:
 		var first = result.size()
@@ -48,7 +51,14 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 			outline.tags = _with_house_roof(outline.tags, outline.outer)
 		if outline.parts.is_empty():
 			if tile.has_point(outline.center):
-				_add(result, outline.outer, outline.holes, outline.tags, { }, true, scale, literal, get_color)
+				if !outline.get("is_replaced", false):
+					_add(result, outline.outer, outline.holes, outline.tags, { }, true, scale, literal, get_color)
+					if outline.has("landmark"):
+						result[-1].landmark = outline.landmark
+				for extra in outline.get("extras", [ ]):
+					_add(result, extra.outer, [ ], extra.tags, { }, false, scale, literal, get_color)
+					if extra.get("has_same_walls", false):
+						result[-1].wall_color = result[first].wall_color
 		elif _has_ground_parts(outline, literal):
 			_add_remainder(result, outline, tile, scale, literal, get_color)
 		elif tile.has_point(outline.center):
@@ -58,10 +68,24 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: R
 		# Every tile adds the parts that it holds the center of, even when the building spans several tiles
 		if tile.has_point(part.center):
 			_add(result, part.outer, part.holes, part.tags, part.building.tags if part.building != null else { }, false, scale, literal, get_color)
+			if part.has("landmark"):
+				result[-1].landmark = part.landmark
 			_set_base(result, result.size()-1, part.building if part.building != null else part, scale, terrain)
 			if part.building != null and part.tags.has("building:min_level") and !part.tags.has("min_height"):
 				_close_gap(result[-1], part, scale, literal, get_color)
 	return result
+
+# Adds what stands below canopies once the roads are known
+static func furnish(buildings: Array, network: Dictionary, scale: float, literal: bool, get_color: Callable, terrain):
+	for item in Landmarks.furnish(buildings, network, scale):
+		var part = item[1]
+		_add(buildings, part.outer, [ ], part.tags, { }, false, scale, literal, get_color)
+		if terrain != null:
+			var added = buildings[-1]
+			added.base = item[0].base
+			added.foundation = 0.0
+			for p in added.points if added.bottom < 0.5*scale else [ ]:
+				added.foundation = max(added.foundation, added.base-terrain.ground_at(p)+0.05*scale)
 
 # All parts of a building start at the same height, and a foundation below them reaches the ground on a slope
 static func _set_base(result: Array, first: int, outline, scale: float, terrain):

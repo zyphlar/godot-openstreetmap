@@ -584,7 +584,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 		RoadProfiles.add_supports(elevations, bridge_map.ways, bridge_map.nodes, hills.profiles, TILE_SIZE, scale, hills)
 	var upper_aisles = Garages.raise_driveways(elevations, bridge_map.ways, bridge_map.nodes, scale, hills)
 	roads = roads.filter(func(way): return !upper_aisles.has(way.id))
-	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color, hills, RoadDecks.new(bridge_map.ways, bridge_map.nodes, elevations, scale))
+	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color, hills, RoadDecks.new(bridge_map.ways, bridge_map.nodes, elevations, scale), map.node_tags)
 	var towers = BridgeStructures.parse_towers(map.towers, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y), towers, hills)
 	var highways = AdvanceSigns.parse(map.highways, func(lon, lat): return pos_in_tile(lon, lat, x, y))
@@ -612,6 +612,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	for building in buildings:
 		if building.get("is_open", false) and building.bottom < scale:
 			network.lots.append({ pieces = building.pieces, surface = "asphalt" })
+	BuildingParts.furnish(buildings, network, scale, literal_buildings, part_color, hills)
 	Shores.add_to(network, areas.water, buildings, rect, scale)
 	areas.woods = Woods.plant(areas.woods, network, buildings, areas.water, rect, scale, Vector2i(x, y))
 	# Center lines are yellow in the Americas and white almost everywhere else
