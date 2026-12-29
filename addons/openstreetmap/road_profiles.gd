@@ -39,6 +39,9 @@ const MIN_CUT = 0.8
 const MAX_CUT = 6.5
 # Bridges stay low when at least this many junctions would go up with them
 const MOVED_JUNCTIONS = 3.0
+# Roads beside each other share their height where they overlap by at least this much, unless one runs higher than the second number. Both are in meters
+const OVERLAP = 0.4
+const MAX_OVERLAP_STEP = 1.5
 # Neighboring tiles have to know the heights this far beyond their border
 const MARGIN = 60.0
 
@@ -125,9 +128,10 @@ static func _solve(ways: Dictionary, nodes: Dictionary, scale: float, natural_at
 		heights.append(natural_at.call(graph.points[index])/scale)
 	var unknown = _find_unknown_ends(graph, heights, is_free)
 	heights = _smooth(graph, heights, lengths, 1.0, func(index): return SPAN_WEIGHT if is_free[index] and (graph.to[index].size() > 1 or unknown.has(index)) else END_WEIGHT if is_up[index] else 1.0)
+	var pairs = _find_overlaps(graph, roads, ways, scale)
 	_cut_below_bridges(graph, heights, junctions, ways, nodes, roads, scale)
 	_join_paths(graph, heights, ways, scale)
-	heights = _smooth(graph, heights, lengths, SECOND_ROUND, func(_index): return 1.0)
+	heights = _smooth(graph, heights, lengths, SECOND_ROUND, func(_index): return 1.0, pairs.filter(func(pair): return abs(heights[pair[0]]-heights[pair[1]]) < MAX_OVERLAP_STEP))
 	var result = { }
 	for id in graph.samples:
 		var samples = graph.samples[id]
@@ -160,6 +164,39 @@ static func _cut_below_bridges(graph, heights: PackedFloat32Array, junctions: Pa
 			cuts[index] = max(cuts.get(index, 0.0), lowered[index])
 	for index in cuts:
 		heights[index] -= cuts[index]
+
+# Lists pairs of places on two roads that run beside each other and overlap, although they don't meet there
+static func _find_overlaps(graph, roads: Dictionary, ways: Dictionary, scale: float) -> Array:
+	var cell = 30.0*scale
+	var grid = { }
+	var halves = { }
+	for id in roads:
+		if !is_on_ground(ways[id].tags) or Elevation._is_path(ways[id]):
+			continue
+		halves[id] = Elevation._half_width(ways[id], scale)
+		var indexes = roads[id].indexes
+		for i in range(indexes.size()):
+			var along = (graph.points[indexes[min(i+1, indexes.size()-1)]]-graph.points[indexes[max(i-1, 0)]]).normalized()
+			grid.get_or_add(Vector2i((graph.points[indexes[i]]/cell).floor()), [ ]).append([ id, indexes[i], along ])
+	var result = [ ]
+	for square in grid:
+		for own in grid[square]:
+			var p = graph.points[own[1]]
+			# Only the closest place on every other road counts
+			var closest = { }
+			for x in range(-1, 2):
+				for y in range(-1, 2):
+					for other in grid.get(square+Vector2i(x, y), [ ]):
+						if other[0] <= own[0] or abs(other[2].dot(own[2])) < 0.9:
+							continue
+						var step = graph.points[other[1]]-p
+						if abs(step.dot(own[2])) < 0.55*STEP*scale and abs(step.cross(own[2])) < halves[own[0]]+halves[other[0]]-OVERLAP*scale and (!closest.has(other[0]) or step.length() < closest[other[0]][0]):
+							closest[other[0]] = [ step.length(), other[1] ]
+			for id in closest:
+				var index = closest[id][1]
+				if index != own[1] and !(index in graph.to[own[1]]):
+					result.append([ own[1], index ])
+	return result
 
 # Returns how far every place around another one moves along with it, when roads have the given slope from there on
 static func _changes_around(graph, start: int, change: float, slope: float) -> Dictionary:
@@ -244,7 +281,7 @@ static func _join_paths(graph, heights: PackedFloat32Array, ways: Dictionary, sc
 				heights[index] = lerpf(heights[index], height, best)
 
 # Every height ends up between its own target and its neighbors, and long lengths count the neighbors more
-static func _smooth(graph, targets: PackedFloat32Array, lengths: PackedFloat32Array, factor: float, weight_of: Callable) -> PackedFloat32Array:
+static func _smooth(graph, targets: PackedFloat32Array, lengths: PackedFloat32Array, factor: float, weight_of: Callable, pairs: Array = [ ]) -> PackedFloat32Array:
 	var weights = { }
 	var totals = { }
 	var sums = { }
@@ -263,6 +300,11 @@ static func _smooth(graph, targets: PackedFloat32Array, lengths: PackedFloat32Ar
 		weights[index] = row
 		totals[index] = total
 		sums[index] = own*targets[index]
+	for pair in pairs:
+		var weight = 10.0*max(1.0, pow(factor*min(lengths[pair[0]], lengths[pair[1]])/STEP, 2.0))
+		for i in range(2):
+			totals[pair[i]] += weight
+			weights[pair[i]][pair[1-i]] = weights[pair[i]].get(pair[1-i], 0.0)+weight
 	var solved = Elevation._balance(weights, totals, sums)
 	var result = targets.duplicate()
 	for index in solved:
