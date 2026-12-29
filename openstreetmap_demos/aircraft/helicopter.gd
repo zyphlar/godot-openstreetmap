@@ -15,7 +15,7 @@ func _init():
 	add_model(Models.helicopter())
 	blades[add_model(Models.rotor(), Vector3(0, 3.0, -0.1))] = Vector3.UP
 	blades[add_model(Models.tail_rotor(), Vector3(0.2, 2.35, -5.6))] = Vector3.RIGHT
-	add_shape(Vector3(2.0, 2.2, 4.2), Vector3(0, 1.1, 0.4))
+	add_hull(Vector3(2.0, 2.2, 4.2), Vector3(0, 1.1, 0.4))
 	add_shape(Vector3(0.4, 0.6, 4.0), Vector3(0, 1.9, -3.6))
 
 func get_doors() -> Array:

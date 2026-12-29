@@ -14,6 +14,9 @@ const RESPONSE = 4.0
 const EXIT_HEIGHT = 1.5
 # Aircraft may land on roofs, which have a layer of their own
 const SOLID_LAYERS = 3
+# The edges of a hull end this high, and its slope is this long
+const HULL_RISE = 0.35
+const HULL_SLOPE = 0.9
 
 # The map shows this
 var title = ""
@@ -43,6 +46,22 @@ func add_shape(size: Vector3, at: Vector3):
 	var node = CollisionShape3D.new()
 	node.shape = BoxShape3D.new()
 	node.shape.size = size
+	node.position = at
+	add_child(node)
+
+# Like add_shape, with an underside that slopes up at the edges and slides over curbs. Use it for everything that touches the ground
+func add_hull(size: Vector3, at: Vector3):
+	var half = 0.5*size
+	var points = PackedVector3Array()
+	for x in [ -1, 1 ]:
+		for z in [ -1, 1 ]:
+			points.append(Vector3(x*half.x, half.y, z*half.z))
+			points.append(Vector3(x*half.x, HULL_RISE-half.y, z*half.z))
+			points.append(Vector3(x*max(half.x-HULL_SLOPE, 0.3*half.x), -half.y, z*max(half.z-HULL_SLOPE, 0.3*half.z)))
+	var hull = ConvexPolygonShape3D.new()
+	hull.points = points
+	var node = CollisionShape3D.new()
+	node.shape = hull
 	node.position = at
 	add_child(node)
 
