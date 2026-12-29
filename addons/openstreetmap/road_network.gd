@@ -376,11 +376,13 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		tiles = tiles,
 		level = level,
 		guide = Guides.parse(tags) if level == ROAD else null,
-		turns = Array(tags.get("turn:lanes:forward", tags.get("turn:lanes", "")).split("|", false)),
+		turns = Array(tags.get("turn:lanes:forward", tags.get("turn:lanes", "")).split("|")),
+		routes = Array(tags.get("ref", "").split(";", false)).map(func(route): return route.strip_edges()),
 		is_roundabout = tags.get("junction", "") in [ "roundabout", "circular" ],
 		speed = _speed_of(tags, kind),
 		is_steps = highway == "steps",
 		is_link = highway.ends_with("_link"),
+		is_highway = highway == "motorway" or (highway == "trunk" and "yes" in [ tags.get("expressway", ""), tags.get("motorroad", "") ]),
 		crossing = tags.get("crossing", "unmarked") if tags.get("footway", tags.get("cycleway", tags.get("path", ""))) == "crossing" else "",
 		is_cycleway = highway == "cycleway" or (level == PATH and tags.get("bicycle", "") == "designated"),
 		name = tags.get("name", ""),
@@ -1246,7 +1248,9 @@ static func _add_guide_signs(network, ends, node_tags, nodes, rect, pieces, rais
 			return above > 3.5*scale and above < Guides.CLEARANCE*scale and _distance_to(piece, position) < 0.5*(piece.base_bounds[-1]-piece.base_bounds[0])+6.0*scale)
 	for ref in ends:
 		if rect.has_point(nodes[ref]) and ends[ref].any(func(end): return end.piece.guide != null):
-			signs.append_array(Guides.signs_at(ends[ref].filter(func(end): return end.piece.level == ROAD), node_tags.get(ref, { }), scale, is_free, is_open))
+			signs.append_array(Guides.signs_at(ends[ref].filter(func(end): return end.piece.level == ROAD), node_tags.get(ref, { }), scale, is_free, is_open,
+				func(heading): return AdvanceSigns.look_ahead(highways, ref, heading, scale) if !highways.is_empty() else [ ],
+				func(heading, routes): return AdvanceSigns.find_names(highways, ref, heading, routes) if !highways.is_empty() else [ ]))
 	signs = Guides.thin_out(signs, scale)
 	if !highways.is_empty():
 		for sign_ahead in AdvanceSigns.build(highways, pieces, rect, scale, is_free, is_open):

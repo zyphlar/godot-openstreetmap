@@ -25,7 +25,7 @@ const MILES_AREA = Rect2(-125.0, 24.5, 58.0, 24.5)
 
 # Returns the ways and nodes from the highways element of a map, with positions in tile units
 static func parse(text: String, to_position: Callable) -> Dictionary:
-	var result = { nodes = { }, exits = { }, ways = { }, uses_miles = false }
+	var result = { nodes = { }, exits = { }, ways = { }, starts = { }, ends = { }, uses_miles = false }
 	var data = JSON.parse_string(text) if text != "" else null
 	if !data is Dictionary:
 		return result
@@ -44,18 +44,74 @@ static func parse(text: String, to_position: Callable) -> Dictionary:
 		result.uses_miles = result.uses_miles or tags.get("maxspeed", "").ends_with("mph")
 		# Exits of roads with traffic in both directions are ordinary turns
 		result.ways[way[0]] = { id = way[0], refs = refs, tags = tags, is_link = is_link, is_main = !is_link and (tags.highway == "motorway" or tags.get("oneway", "") in [ "yes", "-1", "1" ]), rank = 0 if tags.highway.begins_with("motorway") else 1 }
-	return result
-
-# Returns the places of the signs around a tile as positions, driving directions and panels. Every tile picks the same places
-static func plan(highways: Dictionary, scale: float) -> Array:
-	var starts = { }
-	var ends = { }
-	for id in highways.ways:
-		var way = highways.ways[id]
-		for entry in [ [ starts, way.refs[0] ], [ ends, way.refs[-1] ] ]:
+	for way in result.ways.values():
+		for entry in [ [ result.starts, way.refs[0] ], [ result.ends, way.refs[-1] ] ]:
 			if !entry[0].has(entry[1]):
 				entry[0][entry[1]] = [ ]
 			entry[0][entry[1]].append(way)
+	return result
+
+# Lists where a highway leads behind a node, with the distances of the splits in meters and the closest ones first
+static func look_ahead(highways: Dictionary, ref: String, heading: Vector2, scale: float) -> Array:
+	var result = [ ]
+	var distance = 0.0
+	var known = { }
+	while distance < MILE and highways.starts.has(ref) and !known.has(ref):
+		known[ref] = true
+		var branches = _find_branches(highways, highways.starts[ref], heading)
+		if branches.is_empty():
+			break
+		var main = Guides.main_branch(branches, heading)
+		for branch in branches:
+			var guide = branch.piece.guide
+			if guide == null:
+				continue
+			var is_exit = !is_same(branch, main)
+			result.append({ id = branch.way.id, guide = guide, refs = _name_all(highways, ref, Guides._outward(branch), guide.whole.refs), is_exit = is_exit, distance = distance, text = distance_text(distance+Guides.DISTANCE, highways.uses_miles), exit = "" if !is_exit else guide.whole.exit if guide.whole.exit != "" else highways.exits.get(ref, ""), side = signf(Guides._outward(main).angle_to(Guides._outward(branch))) })
+		var way = main.way
+		distance += _length(highways, way)/scale
+		heading = _direction(highways, way, way.refs.size()-2)
+		ref = way.refs[-1]
+		# Ramps end where they join a highway
+		if way.is_link and highways.starts.get(ref, [ ]).any(func(next): return next.is_main):
+			break
+	return result
+
+# Returns the routes that a road behind a node has, with their directions, such as I 405 North. Mappers only write those on the ramps and splits around
+static func find_names(highways: Dictionary, ref: String, heading: Vector2, routes: Array) -> Array:
+	var queue = _find_branches(highways, highways.starts.get(ref, [ ]), heading)
+	queue.sort_custom(func(a, b): return Guides._outward(a).dot(heading) > Guides._outward(b).dot(heading))
+	queue = queue.slice(0, 1).map(func(branch): return branch.way)
+	var known = { }
+	var result = { }
+	while !queue.is_empty() and result.size() < routes.size():
+		var way = queue.pop_front()
+		if known.has(way.id):
+			continue
+		known[way.id] = true
+		for value in way.tags.get("destination:ref", "").split(";", false):
+			var route = value.strip_edges()
+			var short = route.get_slice(" ", 0)+" "+route.get_slice(" ", 1)
+			if short in routes and !result.has(short) and Guides.has_direction(route):
+				result[short] = route
+		# Everything that joins a road goes its way, but not everything before a ramp that parts from another road
+		if way.is_main or highways.starts[way.refs[0]].size() == 1:
+			queue.append_array(highways.ends.get(way.refs[0], [ ]))
+		var ahead = _direction(highways, way, way.refs.size()-2)
+		var next = _find_branches(highways, highways.starts.get(way.refs[-1], [ ]), ahead)
+		if !next.is_empty():
+			queue.append(Guides.main_branch(next, ahead).way)
+	return routes.filter(func(route): return result.has(route)).map(func(route): return result[route])
+
+static func _name_all(highways, ref, heading, routes) -> Array:
+	var missing = routes.filter(func(route): return !Guides.has_direction(route))
+	var names = find_names(highways, ref, heading, missing) if !missing.is_empty() else [ ]
+	return routes.map(func(route): return names.reduce(func(best, found): return found if found.begins_with(route+" ") else best, route))
+
+# Returns the places of the signs around a tile as positions, driving directions and panels. Every tile picks the same places
+static func plan(highways: Dictionary, scale: float) -> Array:
+	var starts = highways.starts
+	var ends = highways.ends
 	var exits = { }
 	for ref in starts:
 		var exit = _find_exit(highways, ref, starts[ref], ends.get(ref, [ ]), scale)
@@ -100,11 +156,11 @@ static func plan(highways: Dictionary, scale: float) -> Array:
 					for panel in exits[entry[1]].panels:
 						rows.append([ _name_of(panel), distance_text(target+entry[0], highways.uses_miles, true) ])
 				panels = [ panels[0] ]
-				panels[0].merge({ exit = "", refs = [ ], to = [ ], streets = [ ], places = [ ], list = rows, is_only = false, arrows = [ ] }, true)
+				panels[0].merge({ exit = "", refs = [ ], to = [ ], streets = [ ], places = [ ], list = rows, is_only = false, is_left = false, arrows = [ ] }, true)
 			else:
 				for panel in panels:
 					panel.distance = distance_text(target, highways.uses_miles)
-			wanted.append({ target = target, ref = ref, path = exit.path, panels = panels })
+			wanted.append({ target = target, ref = ref, path = exit.path, panels = panels, heading = exit.heading })
 	# The signs closest to their exit come first
 	wanted.sort_custom(func(a, b): return a.target < b.target if a.target != b.target else a.ref < b.ref)
 	var signs = [ ]
@@ -116,7 +172,7 @@ static func plan(highways: Dictionary, scale: float) -> Array:
 			var is_near = func(position, direction, space): return position.distance_to(place.position) < space*scale and direction.dot(place.direction) > 0.7
 			if signs.any(func(other): return is_near.call(other.position, other.direction, SPACE)) or exits.values().any(func(exit): return is_near.call(highways.nodes[exit.ref], exit.heading, EXIT_SPACE if place.direction.dot(highways.nodes[exit.ref]-place.position) > 0 else BEHIND_SPACE)):
 				continue
-			place.panels = candidate.panels
+			place.merge({ panels = candidate.panels, exit = candidate.ref, heading = candidate.heading })
 			signs.append(place)
 			break
 	return signs
@@ -128,25 +184,33 @@ static func _find_exit(highways, ref, ways_out, ways_in, scale):
 		return null
 	var way = arriving[0]
 	var heading = _direction(highways, way, way.refs.size()-2)
-	# These look like the ends of the pieces that guide_signs.gd works with
-	var branches = [ ]
-	for other in ways_out:
-		var direction = _direction(highways, other, 0)
-		if direction.dot(heading) > 0.3:
-			branches.append({ at_start = true, is_link = other.is_link, piece = { is_link = other.is_link, points = [ highways.nodes[other.refs[0]], highways.nodes[other.refs[0]]+direction ], guide = Guides.parse(other.tags) } })
+	var branches = _find_branches(highways, ways_out, heading)
 	if branches.size() < 2:
 		return null
-	branches.sort_custom(func(a, b): return heading.angle_to(Guides._outward(a)) < heading.angle_to(Guides._outward(b)))
-	var is_split = branches.all(func(branch): return branch.is_link == branches[0].is_link)
+	var is_split = branches.all(func(branch): return branch.piece.is_link == branches[0].piece.is_link)
 	var panels = Guides._branch_panels(branches, heading, highways.exits.get(ref, "")).filter(func(panel): return panel.is_exit or is_split)
 	if panels.is_empty():
 		return null
 	Guides.mark_exit_only(panels, way.tags.get("turn:lanes", "").split("|"))
 	for panel in panels:
 		panel.side = signf(panel.place-0.5)
+		Guides.tidy(panel, func(outward, routes): return find_names(highways, ref, outward, routes))
 		# Arrows that point down tell which lanes lead to the exit
 		panel.arrows = panel.arrows.map(func(_arrow): return PI) if panel.get("is_only", false) else [ ]
 	return { ref = ref, way = way, heading = heading, panels = panels, rank = way.rank }
+
+# Returns the roads that go on from left to right, which look like the ends of the pieces that guide_signs.gd works with
+static func _find_branches(highways, ways_out, heading) -> Array:
+	var branches = [ ]
+	for way in ways_out:
+		var direction = _direction(highways, way, 0)
+		if direction.dot(heading) > 0.3:
+			branches.append({ at_start = true, way = way, piece = { is_link = way.is_link, points = [ highways.nodes[way.refs[0]], highways.nodes[way.refs[0]]+direction ], guide = Guides.parse(way.tags) } })
+	branches.sort_custom(func(a, b): return heading.angle_to(Guides._outward(a)) < heading.angle_to(Guides._outward(b)))
+	return branches
+
+static func _length(highways, way) -> float:
+	return range(way.refs.size()-1).reduce(func(sum, i): return sum+highways.nodes[way.refs[i]].distance_to(highways.nodes[way.refs[i+1]]), 0.0)
 
 static func _direction(highways, way, i) -> Vector2:
 	return (highways.nodes[way.refs[i+1]]-highways.nodes[way.refs[i]]).normalized()
@@ -163,9 +227,7 @@ static func _walk_back(highways, exit, starts, ends, scale) -> Array:
 	var known = { }
 	while way != null and !known.has(way.id) and distance < MILE+SHIFTS.max():
 		known[way.id] = true
-		var length = 0.0
-		for i in range(way.refs.size()-1):
-			length += highways.nodes[way.refs[i]].distance_to(highways.nodes[way.refs[i+1]])/scale
+		var length = _length(highways, way)/scale
 		path.append({ way = way, from = distance, to = distance+length, has_ramp = ends.get(way.refs[0], [ ]).size() > 1 })
 		distance += length
 		if starts[way.refs[0]].filter(func(other): return other.is_main).size() > 1:
@@ -196,7 +258,10 @@ static func _place_on(highways, path, distance, scale):
 			left -= length
 	return null
 
+# Splits of highways have no numbers, and their routes say more than the places
 static func _name_of(panel) -> String:
+	if panel.exit == "" and !panel.refs.is_empty():
+		return panel.refs[0]
 	for list in [ panel.streets, panel.places, panel.refs, panel.to ]:
 		if !list.is_empty():
 			return list[0]
@@ -233,6 +298,9 @@ static func build(highways: Dictionary, pieces: Array, rect: Rect2, scale: float
 					best = { piece = piece, distance = distance, s = piece.distances[i]+closest.distance_to(piece.points[i]), forward = along.dot(place.direction) > 0 }
 		if best == null:
 			continue
+		for panel in place.panels:
+			if !panel.is_exit and panel.refs.is_empty() and !panel.has("list"):
+				panel.refs = find_names(highways, place.exit, place.heading, best.piece.routes)
 		var gantry = null
 		# Bridges in front of a sign hide it, and it only stands behind one when there's no other place
 		for views in [ VIEWS, [ ] ]:

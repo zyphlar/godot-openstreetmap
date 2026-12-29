@@ -1,8 +1,5 @@
 # TODO
 
-## Check the freeway signs
-- Drive the I-405 and I-5 loop around downtown Portland in both directions, compare every sign with street-level photos, and fix the differences in place, text, arrows and lanes.
-
 ## Finish the elevation prototype
 Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The README explains them, and `terrain.gd` explains how heights work. The map server needs `MAP_HILLS=1`. San Francisco and the West Hills in Portland are good places to test.
 
@@ -12,6 +9,9 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 - Distant hills are a single color without woods, roads or buildings.
+
+## Smaller freeway signs
+- Draw signs for advised speeds on ramps, services such as hospitals and lodging, and streets that cross above a freeway, where OSM has them.
 
 ## Better flying
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.

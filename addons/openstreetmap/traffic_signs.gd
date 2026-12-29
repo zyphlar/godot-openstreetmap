@@ -43,6 +43,8 @@ const LAMP_RADIUS = 0.2
 const GUIDE_HEIGHT = 5.6
 const ROW_HEIGHT = 0.78
 const GUIDE_TEXT_SIZE = 1.25
+# Corners with one as the full width and height
+const SHIELD = [ Vector2(-0.45, 0.5), Vector2(0.45, 0.5), Vector2(0.5, 0.1), Vector2(0.46, -0.2), Vector2(0.28, -0.42), Vector2(0, -0.56), Vector2(-0.28, -0.42), Vector2(-0.46, -0.2), Vector2(-0.5, 0.1) ]
 const NAME_HEIGHT = 2.6
 const BLADE_HEIGHT = 0.64
 const STREET_TYPES = {
@@ -330,6 +332,10 @@ static func split_route(route: String, is_american: bool) -> Array:
 		return [ words[0], words[1], " ".join(words.slice(2)).to_upper() ]
 	return [ "", route, "" ]
 
+static func get_shield_items(parts: Array) -> Array:
+	var items = [ { text = parts[1], shield = "interstate" if parts[0] == "I" else "us" if parts[0] == "US" else "route" } ]
+	return items+([ { text = parts[2], shield = "" } ] if parts[2] != "" else [ ])
+
 # Returns the rows of a panel as lists of shields and words with their widths
 func get_guide_rows(panel, is_american: bool) -> Array:
 	var rows = [ ]
@@ -338,22 +344,23 @@ func get_guide_rows(panel, is_american: bool) -> Array:
 		if is_same(routes, panel.to) and !routes.is_empty():
 			row.append({ text = "TO", shield = "" })
 		for route in routes:
-			var parts = split_route(route, is_american)
-			row.append({ text = parts[1], shield = "interstate" if parts[0] == "I" else "route" })
-			if parts[2] != "":
-				row.append({ text = parts[2], shield = "" })
+			row.append_array(get_shield_items(split_route(route, is_american)))
 		rows.append(row)
 	for place in panel.streets+panel.places:
 		rows.append([ { text = abbreviate(place) if is_american else place, shield = "" } ])
 	for entry in panel.get("list", [ ]):
-		rows.append([ { text = abbreviate(entry[0]) if is_american else entry[0], shield = "" }, { text = entry[1], shield = "" } ])
+		var parts = split_route(entry[0], is_american)
+		if parts[0] != "" and parts[0].length() < 3 and parts[0] == parts[0].to_upper():
+			rows.append(get_shield_items(parts)+[ { text = entry[1], shield = "" } ])
+		else:
+			rows.append([ { text = abbreviate(entry[0]) if is_american else entry[0], shield = "" }, { text = entry[1], shield = "" } ])
 	if panel.has("distance"):
 		rows.append([ { text = panel.distance, shield = "" } ])
 	rows = rows.filter(func(row): return !row.is_empty())
 	for row in rows:
 		for item in row:
 			item.letters = Text.get_text(item.text)
-			item.width = GUIDE_TEXT_SIZE*item.letters.width+(0.4 if item.shield != "" else 0.0)
+			item.width = GUIDE_TEXT_SIZE*item.letters.width+(0.5 if item.shield != "" else 0.0)
 	return rows
 
 # Hangs one panel for every destination from a frame across the road
@@ -368,8 +375,9 @@ func add_guide_sign(text: Letters, dark_text: Letters, guide, is_american: bool)
 		var is_only = is_american and panel.get("is_only", false)
 		var last_row = 1.5 if !panel.arrows.is_empty() else 1.2 if is_only else 0.0
 		if is_only:
-			width = max(width, 6.2 if panel.arrows.size() < 2 else 6.8 if panel.arrows.size() == 2 else 8.0)
-		panels.append({ rows = rows, size = Vector2(width+0.7, (rows.size()+last_row)*ROW_HEIGHT+0.3), center = panel.center, exit = panel.exit, arrows = panel.arrows, is_only = is_only, side = panel.get("side", 0.0) })
+			var count = panel.arrows.size()-panel.get("options", 0)
+			width = max(width, (6.2 if count < 2 else 6.8 if count == 2 else 8.0)+1.1*panel.get("options", 0))
+		panels.append({ rows = rows, size = Vector2(width+0.7, (rows.size()+last_row)*ROW_HEIGHT+0.3), center = panel.center, exit = panel.exit, arrows = panel.arrows, is_only = is_only, options = panel.get("options", 0), is_left = is_american and panel.get("is_left", false), side = panel.get("side", 0.0) })
 	# Wide panels push the next ones aside
 	var excess = 0.0
 	for i in range(1, panels.size()):
@@ -393,20 +401,21 @@ func add_guide_sign(text: Letters, dark_text: Letters, guide, is_american: bool)
 		if panel.exit != "":
 			var exit_letters = Text.get_text(("EXIT " if is_american else "")+panel.exit)
 			var size = Vector2(GUIDE_TEXT_SIZE*exit_letters.width+0.4, ROW_HEIGHT+0.15)
+			var warning = left_plate_width() if panel.is_left else 0.0
 			var side = panel.side if panel.side != 0 else sign(panel.arrows[0]) if !panel.arrows.is_empty() and panel.arrows[0] != PI else 1.0
-			var place = middle+Vector3(side*0.5*(panel.size.x-size.x), 0.5*(panel.size.y+size.y), 0)
+			var place = middle+Vector3(side*0.5*(panel.size.x-size.x)+warning, 0.5*(panel.size.y+size.y), 0)
 			add_guide_plate(place, size, color)
 			add_guide_text(text, exit_letters, place)
+		if panel.is_left:
+			add_left_plate(dark_text, panel, middle)
 		var y = GUIDE_HEIGHT+panel.size.y-0.15-0.5*ROW_HEIGHT
 		for row in panel.rows:
 			var x = panel.center-0.5*row.reduce(func(sum, item): return sum+item.width+0.25, -0.25)
 			for item in row:
 				var place = Vector3(x+0.5*item.width, y, 0)
 				if item.shield != "":
-					add_rectangle(place+Vector3(0, 0, 0.09), Vector2(item.width, ROW_HEIGHT-0.06), SIGN_BLUE if item.shield == "interstate" else SIGN_WHITE)
-				if item.shield == "interstate":
-					add_rectangle(place+Vector3(0, 0.5*ROW_HEIGHT-0.07, 0.095), Vector2(item.width, 0.08), SIGN_RED)
-				add_guide_text(dark_text if item.shield == "route" else text, item.letters, place)
+					add_shield(place, item.shield, item.width, is_american)
+				add_guide_text(dark_text if item.shield in [ "us", "route" ] else text, item.letters, place)
 				x += item.width+0.25
 			y -= ROW_HEIGHT
 		if panel.is_only:
@@ -415,22 +424,38 @@ func add_guide_sign(text: Letters, dark_text: Letters, guide, is_american: bool)
 		for i in range(panel.arrows.size()):
 			add_arrow(Vector3(panel.center+(i-0.5*(panel.arrows.size()-1))*min(3.0, panel.size.x/panel.arrows.size()), GUIDE_HEIGHT+0.15+0.75*ROW_HEIGHT, 0.09), panel.arrows[i])
 
+# Stands on top of a panel, before the number of its exit
+func add_left_plate(dark_text: Letters, panel, middle: Vector3):
+	var size = Vector2(left_plate_width(), ROW_HEIGHT+0.15)
+	var place = middle+Vector3(-0.5*(panel.size.x-size.x), 0.5*(panel.size.y+size.y), 0)
+	add_guide_plate(place, size, SIGN_YELLOW)
+	add_guide_text(dark_text, Text.get_text("LEFT"), place)
+
+func left_plate_width() -> float:
+	return GUIDE_TEXT_SIZE*Text.get_text("LEFT").width+0.4
+
+# Lanes that also go on have white arrows beside the yellow part
 func add_exit_only(dark_text: Letters, panel):
 	var height = (1.4 if !panel.arrows.is_empty() else 1.1)*ROW_HEIGHT
-	var center = Vector3(panel.center, GUIDE_HEIGHT+0.1+0.5*height, 0)
-	add_rectangle(center+Vector3(0, 0, 0.085), Vector2(panel.size.x-0.2, height), SIGN_YELLOW)
+	var side = -1.0 if panel.side < 0 else 1.0
+	var beside = 1.1*panel.options
+	var center = Vector3(panel.center+0.5*side*beside, GUIDE_HEIGHT+0.1+0.5*height, 0)
+	var width = panel.size.x-beside
+	for i in range(panel.options):
+		add_arrow(Vector3(panel.center-side*(0.5*panel.size.x-0.65-1.1*i), center.y, 0.09), panel.arrows[0])
+	add_rectangle(center+Vector3(0, 0, 0.085), Vector2(width-0.2, height), SIGN_YELLOW)
 	if panel.arrows.is_empty():
 		add_guide_text(dark_text, Text.get_text("EXIT ONLY"), center)
 		return
-	var count = panel.arrows.size()
+	var count = panel.arrows.size()-panel.options
 	# A single arrow stands between the words, and two of them stand on both sides
 	for i in range(count):
-		add_arrow(center+Vector3(0.0 if count == 1 else (float(i)/(count-1)-0.5)*(panel.size.x-1.2), 0, 0.09), panel.arrows[i], SIGN_BLACK)
+		add_arrow(center+Vector3(0.0 if count == 1 else (float(i)/(count-1)-0.5)*(width-1.2), 0, 0.09), panel.arrows[-1], SIGN_BLACK)
 	if count%2 == 0:
 		add_guide_text(dark_text, Text.get_text("EXIT ONLY"), center)
 		return
-	for side in [ -1, 1 ]:
-		add_guide_text(dark_text, Text.get_text("EXIT" if side < 0 else "ONLY"), center+Vector3(side*(0.27*panel.size.x if count == 1 else 1.9), 0, 0))
+	for end in [ -1, 1 ]:
+		add_guide_text(dark_text, Text.get_text("EXIT" if end < 0 else "ONLY"), center+Vector3(end*(0.27*width if count == 1 else 1.9), 0, 0))
 
 # The arms point up here, and trains.gd draws moving ones when there's traffic
 func add_railway_sign(railway_sign, is_american: bool):
@@ -468,6 +493,22 @@ func add_exit_sign(text: Letters, exit_sign, is_american: bool):
 	for i in range(letters.size()):
 		add_guide_text(text, letters[i], middle+Vector3(0, 0.5*size.y-0.075-(i+0.5)*ROW_HEIGHT, 0))
 	add_arrow(middle+Vector3(0, -0.5*size.y+0.075+0.55*ROW_HEIGHT, 0.09), exit_sign.side*0.25*PI)
+
+# Interstates and US highways have pointed shields, and other American routes have ovals
+func add_shield(center: Vector3, kind: String, width: float, is_american: bool):
+	var size = Vector2(width, ROW_HEIGHT-0.04)
+	if !is_american:
+		add_rectangle(center+Vector3(0, 0, 0.09), size, SIGN_WHITE)
+		return
+	if kind == "route":
+		var points = range(16).map(func(i): return center+Vector3(0.5*size.x*clamp(1.25*cos(TAU*i/16.0), -1, 1), 0.5*size.y*sin(TAU*i/16.0), 0.09))
+		add_face(points, Vector3.BACK, SIGN_WHITE)
+		return
+	var outline = func(grow, z): return SHIELD.map(func(p): return center+Vector3((size.x+grow)*p.x, (size.y+grow)*p.y, z))
+	add_face(outline.call(0.0, 0.09), Vector3.BACK, SIGN_WHITE)
+	if kind == "interstate":
+		add_face(outline.call(-0.07, 0.093), Vector3.BACK, SIGN_BLUE)
+		add_rectangle(center+Vector3(0, 0.5*size.y-0.08, 0.096), Vector2(0.9*(size.x-0.07), 0.09), SIGN_RED)
 
 func add_guide_text(text: Letters, letters: Dictionary, place: Vector3):
 	text.add(letters, frame*Transform3D(Basis().scaled(GUIDE_TEXT_SIZE*Vector3.ONE), place+Vector3(0, 0, 0.11)))

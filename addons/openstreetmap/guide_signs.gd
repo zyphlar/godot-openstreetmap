@@ -18,6 +18,9 @@ const POST_DISTANCES = [ 0.8, 2.5, 4.5, 7.0, 9.0, 11.0, 13.0, 15.0 ]
 # Posts on a bridge stand on the edge of a deck, which may be the one of an exit beside it
 const DECK_POST_DISTANCES = [ 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0 ]
 const MAX_PLACES = 3
+const MAX_PANELS = 4
+# Lanes that lead to a split of highways within this distance show the routes behind it
+const SPLIT_AHEAD = 1000.0
 # Mappers write this for lanes that lead nowhere special
 const NO_PLACES = [ "", "none" ]
 # The small sign between a highway and its exit stands where they are this far apart
@@ -43,13 +46,18 @@ static func parse(tags: Dictionary):
 
 static func _destination(read: Callable) -> Dictionary:
 	var list = func(key): return Array(read.call(key).split(";", false)).map(func(value): return value.strip_edges()).filter(func(value): return !(value.to_lower() in NO_PLACES))
-	return { refs = list.call("destination:ref"), to = list.call("destination:ref:to"), streets = list.call("destination:street"), places = list.call("destination").slice(0, MAX_PLACES) }
+	# Routes also turn up between the places
+	var is_route = func(value): return value.get_slice(" ", 0).length() < 4 and value.get_slice(" ", 0) == value.get_slice(" ", 0).to_upper() and value.get_slice(" ", 1).left(1).is_valid_int()
+	var refs = list.call("destination:ref")
+	var places = list.call("destination")
+	refs.append_array(places.filter(func(value): return is_route.call(value) and !(value in refs)))
+	return { refs = refs, to = list.call("destination:ref:to"), streets = list.call("destination:street"), places = places.filter(func(value): return !is_route.call(value)) }
 
 static func is_empty(destination) -> bool:
 	return destination.refs.is_empty() and destination.to.is_empty() and destination.streets.is_empty() and destination.places.is_empty()
 
-# Lists the signs for everyone who arrives at a node, and is_free tells whether a post fits at a place and is_open whether nothing hangs above
-static func signs_at(ends: Array, node_tags: Dictionary, scale: float, is_free: Callable, is_open: Callable) -> Array:
+# Lists the signs for everyone who arrives at a node, and is_free tells whether a post fits at a place and is_open whether nothing hangs above. The look_ahead takes a driving direction and returns what advance_signs.gd finds down the road, and find_names turns the routes of the road that leaves in a direction into ones such as I 405 North
+static func signs_at(ends: Array, node_tags: Dictionary, scale: float, is_free: Callable, is_open: Callable, look_ahead: Callable, find_names: Callable) -> Array:
 	var result = [ ]
 	for end in ends:
 		var piece = end.piece
@@ -59,19 +67,21 @@ static func signs_at(ends: Array, node_tags: Dictionary, scale: float, is_free: 
 		var heading = -_outward(end)
 		var ways_out = ends.filter(func(other): return !is_same(other, end) and _outward(other).dot(heading) > 0.3 and other.piece.lanes.any(func(lane): return lane.forward == other.at_start and lane.type == Lanes.DRIVING))
 		ways_out.sort_custom(func(a, b): return heading.angle_to(_outward(a)) < heading.angle_to(_outward(b)))
+		if ways_out.is_empty():
+			continue
 		var exit = node_tags.get("ref", "") if node_tags.get("highway", "") == "motorway_junction" else ""
-		var panels = [ ]
-		if forward and piece.guide != null and !piece.guide.lanes.is_empty():
-			# The next part of the same road repeats its lanes and gets the sign
-			if !ways_out.any(func(other): return other.piece.guide != null and str(other.piece.guide.lanes) == str(piece.guide.lanes)):
-				panels = _lane_panels(piece, scale)
-				if ways_out.size() > 1:
-					_name_exits(panels, _branch_panels(ways_out, heading, exit), piece.guide.lanes.size())
-		elif ways_out.size() > 1:
-			panels = _branch_panels(ways_out, heading, exit)
-			mark_exit_only(panels, piece.turns if forward else [ ])
+		var has_lanes = forward and piece.guide != null and !piece.guide.lanes.is_empty()
+		# The next part of the same road repeats its lanes and gets the sign
+		if has_lanes and ways_out.any(func(other): return other.piece.guide != null and str(other.piece.guide.lanes) == str(piece.guide.lanes)):
+			continue
+		var panels = _branch_panels(ways_out, heading, exit, piece.is_highway) if ways_out.size() > 1 else [ ]
+		if has_lanes or (forward and piece.turns.size() > 1 and !panels.is_empty()):
+			var names = func(): return find_names.call(_outward(main_branch(ways_out, heading)), piece.routes) if !piece.is_link else [ ]
+			panels = _lane_panels(piece, panels, look_ahead.call(heading), names, scale)
 		if panels.is_empty():
 			continue
+		for panel in panels:
+			tidy(panel, find_names)
 		# The gantry moves away from the split until nothing is above it
 		var distance = min(DISTANCE*scale, 0.6*piece.length)
 		while distance < piece.length-2.0*scale:
@@ -152,7 +162,7 @@ static func mark_exit_only(panels: Array, turns: Array):
 		return
 	for panel in panels:
 		# Both sides of a split between two highways go on
-		if panel.is_exit and panel.is_link:
+		if panel.is_exit and panel.can_drop:
 			var is_right = panel.place > 0.5
 			var count = 0
 			while count < turns.size() and is_exit_turn(turns[-1-count if is_right else count], is_right):
@@ -164,18 +174,6 @@ static func mark_exit_only(panels: Array, turns: Array):
 
 static func is_exit_turn(turn: String, is_right: bool) -> bool:
 	return turn.contains("right" if is_right else "left") and !turn.contains("left" if is_right else "right") and !turn.contains("through") and !turn.contains("merge")
-
-# Gives the panels of single lanes the number of the exit that they lead to
-static func _name_exits(panels: Array, branches: Array, lane_count: int):
-	for branch in branches:
-		if !branch.is_exit:
-			continue
-		var side = signf(branch.arrows[0])
-		for panel in panels:
-			if panel.arrows.all(func(arrow): return arrow != PI and signf(arrow) == side) and panel.arrows.size() < lane_count:
-				panel.exit = branch.exit
-				panel.side = side
-				panel.is_only = branch.is_link
 
 # Returns the middle of the outer lanes in meters, seen by the drivers
 static func _lanes_center(piece, forward: bool, count: int, is_right: bool, scale: float) -> float:
@@ -211,37 +209,130 @@ static func _edges(piece, forward, scale) -> Vector2:
 	var edges = Vector2(piece.base_bounds[piece.roadway.x], piece.base_bounds[piece.roadway.y])/scale
 	return edges if forward else Vector2(-edges.y, -edges.x)
 
-# Neighboring lanes to the same places share a panel with an arrow above each lane
-static func _lane_panels(piece, scale) -> Array:
-	var centers = [ ]
+# Gives each destination one panel above all lanes that lead there. The branches are the panels of the roads that part here
+static func _lane_panels(piece, branches: Array, ahead: Array, find_names: Callable, scale: float) -> Array:
+	var guide = piece.guide
+	var lanes = guide.lanes if guide != null else [ ]
+	var count = max(lanes.size(), piece.turns.size())
+	var turns = piece.turns if piece.turns.size() == count else [ ]
+	var middles = [ ]
 	for i in range(piece.lanes.size()):
 		if piece.lanes[i].forward and piece.lanes[i].type in [ Lanes.DRIVING, Lanes.BUS ]:
-			centers.append(0.5*(piece.base_bounds[i]+piece.base_bounds[i+1])/scale)
+			middles.append(0.5*(piece.base_bounds[i]+piece.base_bounds[i+1])/scale)
+	var center_of = func(list):
+		var places = list.map(func(i): return middles[clampi(i*middles.size()/count if count != middles.size() else i, 0, middles.size()-1)])
+		return 0.5*(places[0]+places[-1])
 	var panels = [ ]
-	var last = ""
-	var lanes = piece.guide.lanes
+	var leaving = { }
+	var known = [ ]
+	for branch in branches.filter(func(panel): return panel.is_exit):
+		var names = _names(branch)
+		var word = "left" if branch.side < 0 else "right"
+		var leads_off = func(turn): return turn.replace("merge_to_"+word, "").contains(word)
+		var has_side = turns.any(leads_off) and !branches.any(func(other): return other.is_exit and !is_same(other, branch) and other.side == branch.side)
+		var own = range(count).filter(func(i): return leads_off.call(turns[i]) if has_side else i < lanes.size() and _names(lanes[i]).any(func(place): return place in names))
+		var only = own.filter(func(i): return is_exit_turn(turns[i], branch.side > 0) if has_side else _names(lanes[i]).all(func(place): return place in names))
+		for i in only:
+			leaving[i] = true
+		known.append_array(names)
+		if own.is_empty():
+			panels.append(branch)
+			continue
+		branch.merge({ center = center_of.call(own), arrows = own.map(func(_i): return branch.side*0.25*PI), is_only = branch.can_drop and !only.is_empty() and only.size() < count, options = own.size()-only.size() }, true)
+		panels.append(branch)
+	# What's left on the other lanes belongs to roads farther ahead
+	var groups = { }
 	for i in range(lanes.size()):
-		var center = centers[clampi(i*centers.size()/lanes.size(), 0, centers.size()-1)] if lanes.size() != centers.size() else centers[i]
-		var turn = piece.guide.turns[i] if i < piece.guide.turns.size() else ""
-		var key = str(lanes[i])+str(_arrow(turn) != PI)
-		if key != last:
-			last = key
-			panels.append(lanes[i].duplicate())
-			panels[-1].merge({ exit = "", arrows = [ ], centers = [ ] })
-		panels[-1].centers.append(center)
-		panels[-1].arrows.append(_arrow(turn))
+		if leaving.has(i):
+			continue
+		var lane = lanes[i]
+		if lane.streets.is_empty() and lane.places.is_empty() and !is_empty(lane):
+			var routes_id = str(lane.refs)+str(lane.to)
+			if !groups.has(routes_id):
+				groups[routes_id] = { lanes = [ ], refs = lane.refs, to = lane.to, streets = [ ], places = [ ], next = null }
+			groups[routes_id].lanes.append(i)
+		for key in [ "streets", "places" ]:
+			for place in lane[key]:
+				var place_name = _simplify(place)
+				if place_name in known:
+					continue
+				var next = _find_ahead(ahead, place_name)
+				var id = str(lane.refs)+str(lane.to) if !lane.refs.is_empty() or !lane.to.is_empty() else str(next.id) if next != null else str(range(lanes.size()).filter(func(j): return !leaving.has(j) and place_name in _names(lanes[j])))
+				if !groups.has(id):
+					groups[id] = { lanes = [ ], refs = lane.refs, to = lane.to, streets = [ ], places = [ ], next = next }
+				if !(i in groups[id].lanes):
+					groups[id].lanes.append(i)
+				if !(place in groups[id][key]):
+					groups[id][key].append(place)
+	# Lanes list some places that the exit ahead leaves out
+	for id in groups.keys():
+		if groups[id].next == null and groups[id].refs.is_empty() and groups.values().any(func(other): return other.next != null and other.next.is_exit and other.lanes == groups[id].lanes):
+			groups.erase(id)
+	var through = range(count).filter(func(i): return !leaving.has(i))
+	if groups.is_empty() and !through.is_empty():
+		for branch in branches.filter(func(panel): return !panel.is_exit):
+			groups[""] = { lanes = through, refs = branch.refs, to = branch.to, streets = branch.streets, places = branch.places, next = null, outward = branch.outward }
+	var is_named = false
+	for group in groups.values():
+		var panel = { refs = group.refs, to = group.to, streets = group.streets, places = group.places, exit = "", arrows = group.lanes.map(func(_i): return PI), center = center_of.call(group.lanes), is_exit = false }
+		if group.has("outward"):
+			panel.outward = group.outward
+		var next = group.next
+		if next != null and next.is_exit and next.exit != "":
+			var whole = next.guide.whole
+			panel.merge({ refs = next.refs, to = whole.to, streets = whole.streets, places = whole.places, exit = next.exit, distance = next.text, meters = next.distance, arrows = [ ], side = next.side, is_left = next.side < 0 }, true)
+		elif next != null and panel.refs.is_empty() and panel.to.is_empty():
+			panel.merge({ refs = next.refs, to = next.guide.whole.to }, true)
+		if panel.refs.is_empty() and (next == null or !next.is_exit) and !is_named:
+			is_named = true
+			panel.refs = find_names.call()
+		panels.append(panel)
+	# The exits that are the farthest away have signs of their own later
+	while panels.size() > MAX_PANELS and panels.any(func(panel): return panel.has("distance")):
+		panels.erase(panels.reduce(func(best, panel): return panel if best == null or panel.get("meters", 0.0) > best.get("meters", 0.0) else best, null))
 	for panel in panels:
-		panel.center = 0.5*(panel.centers[0]+panel.centers[-1])
-		panel.erase("centers")
-	return panels.filter(func(panel): return !is_empty(panel))
+		if !panel.has("center"):
+			var edges = _edges(piece, true, scale)
+			panel.center = lerp(edges.x, edges.y, panel.place)
+	panels = panels.filter(func(panel): return !is_empty(panel))
+	# The next exit hangs on its own side of the ones behind it
+	var order = func(panel): return panel.center+(0.1*panel.get("side", 0.0) if !panel.has("distance") else 0.0)
+	panels.sort_custom(func(a, b): return order.call(a) < order.call(b))
+	return panels
 
-# Returns an angle to the right of straight up, and lanes that go straight on have arrows that point down at them
-static func _arrow(turn: String) -> float:
-	if turn.contains("through") or turn in [ "", "none" ] or (turn.contains("left") and turn.contains("right")):
-		return PI
-	return -0.25*PI if turn.contains("left") else 0.25*PI
+# Places that mappers spell in several ways have to match
+static func _simplify(place: String) -> String:
+	return place.to_lower().replace(".", "").replace("saint ", "st ")
 
-static func _branch_panels(ways_out, heading, exit) -> Array:
+static func _names(destination) -> Array:
+	return (destination.streets+destination.places).map(_simplify)
+
+# Returns what tells drivers the most, which is a numbered exit or else the road with the fewest other places
+static func _find_ahead(ahead: Array, place_name: String):
+	var found = ahead.filter(func(next): return place_name in _names(next.guide.whole))
+	var exits = found.filter(func(next): return next.is_exit and next.exit != "")
+	if !exits.is_empty():
+		return exits[0]
+	# Highways that split far ahead still go the same way here
+	return found.filter(func(next): return next.distance < SPLIT_AHEAD).reduce(func(best, next): return next if best == null or _names(next.guide.whole).size() < _names(best.guide.whole).size() else best, null)
+
+# Prepares a panel for drawing, and find_names gets the direction that the panel's road leaves in
+static func tidy(panel: Dictionary, find_names: Callable):
+	panel.places = panel.places.filter(func(place): return !(place in panel.streets))
+	for key in [ "streets", "places" ]:
+		panel[key] = panel[key].slice(0, MAX_PLACES)
+	if panel.has("outward"):
+		var missing = panel.refs.filter(func(route): return !has_direction(route))
+		for route in find_names.call(panel.outward, missing) if !missing.is_empty() else [ ]:
+			panel.refs = panel.refs.map(func(other): return route if route.begins_with(other+" ") and !has_direction(other) else other)
+		panel.erase("outward")
+	panel.to = panel.to.filter(func(route): return !(route in panel.refs))
+
+static func has_direction(route: String) -> bool:
+	return route.get_slice(" ", route.get_slice_count(" ")-1) in [ "North", "South", "East", "West" ]
+
+# Only highways have exits that need a warning
+static func _branch_panels(ways_out, heading, exit, is_highway = true) -> Array:
 	var main = main_branch(ways_out, heading)
 	var panels = [ ]
 	for i in range(ways_out.size()):
@@ -254,7 +345,7 @@ static func _branch_panels(ways_out, heading, exit) -> Array:
 			for lane in guide.lanes:
 				for key in [ "refs", "to", "streets", "places" ]:
 					for value in lane[key]:
-						if !(value in panel[key]) and panel[key].size() < MAX_PLACES:
+						if !(value in panel[key]):
 							panel[key] = panel[key]+[ value ]
 		if is_empty(panel):
 			continue
@@ -266,5 +357,10 @@ static func _branch_panels(ways_out, heading, exit) -> Array:
 		panel.arrows = [ 0.0 if !is_exit and abs(turn) < 0.2 else clamp(turn, -0.35*PI, 0.35*PI) if abs(turn) > 0.5 else sign(turn)*0.5 ]
 		# Panels hang over the side that the branch leaves from
 		panel.place = 0.5 if ways_out.size() == 1 else lerp(0.12, 0.88, float(i)/(ways_out.size()-1))
+		panel.side = signf(turn) if is_exit else 0.0
+		# Drivers expect exits on the right, and a yellow plate warns of the others
+		panel.is_left = is_exit and turn < 0 and (panel.exit != "" or (panel.is_link and !main.piece.is_link)) and is_highway
+		panel.can_drop = panel.is_link and (is_highway or panel.exit != "")
+		panel.outward = _outward(way_out)
 		panels.append(panel)
 	return panels
