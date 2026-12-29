@@ -22,6 +22,7 @@ Firefox, IronFox and similar browsers
 Other browsers
 Turn off the protection against fingerprinting for this site and reload the page."""
 
+const Licenses = preload("res://openstreetmap_demos/licenses.gd")
 const DEMO = "res://openstreetmap_demos/car/test.tscn"
 
 @onready var box = $Center/VBoxContainer
@@ -140,6 +141,14 @@ func show_help(is_open: bool):
 	box.get_node("Protection/Help").visible = !is_open
 	box.get_node("Protection/Copy").visible = is_open
 	box.get_node("Protection/Back").visible = is_open
+
+# The text covers the menu until somebody closes it
+func show_licenses():
+	var page = Licenses.new()
+	page.theme = theme
+	get_parent().add_child(page)
+	hide()
+	page.closed.connect(show)
 
 func _on_Copy_pressed():
 	DisplayServer.clipboard_set(PROTECTION_SETTING % Browser.get_site_domain())

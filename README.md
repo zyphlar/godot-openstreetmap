@@ -130,7 +130,7 @@ Turn on `openstreetmap/traffic` in the project settings (with Advanced Settings 
 - `traffic_models.gd` builds the vehicles and people in code, and `CARS` holds the size of every car.
 
 ## Car sounds
-`car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `sounds/make_sounds.py` in the vehicle demo synthesizes the recordings, and they're under the license of this project. Import them without compression, because Godot's compressed sounds click at the end of each loop. `aircraft/aircraft_sounds.gd` does the same for the rotor and propeller. `train_sounds.gd` in the addon plays trains, and passing ones get louder as they come closer.
+`car_sounds.tscn` plays the engine, tires and wind of the car as a low hum that rises with its speed. Change `volume_db` on it for a quieter or louder car. `asset_scripts/make_car_sounds.py` synthesizes the recordings, and they're under the license of this project. Import them without compression, because Godot's compressed sounds click at the end of each loop. `aircraft/aircraft_sounds.gd` does the same for the rotor and propeller. `train_sounds.gd` in the addon plays trains, and passing ones get louder as they come closer.
 
 ## Artwork
 `artworks.tscn` draws `tourism=artwork`, memorials, monuments and obelisks. Add it to the `map_objects` of a map. Statues, busts, sculptures, murals, reliefs, stones, obelisks, plaques, totem poles and crosses each have a shape in `artworks.gd`, and `KINDS` there tells which `artwork_type` or `memorial` gets which one.
@@ -173,12 +173,31 @@ This project is under the [MIT License](LICENSE), copyright 2017 Rodolphe Suescu
 | Map data, downloaded while running | [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | ODbL 1.0 |
 | `thirdparty/osm2lanes` | [osm2streets](https://github.com/a-b-street/osm2streets) by the A/B Street contributors | [Apache 2.0](addons/openstreetmap/thirdparty/osm2lanes/LICENSE), [changes](addons/openstreetmap/thirdparty/osm2lanes/NOTICE.md) |
 | `thirdparty/osm2world` and part of `building_parts.gd` | [OSM2World](https://github.com/tordanik/OSM2World) by the OSM2World contributors | [MIT](addons/openstreetmap/thirdparty/osm2world/LICENSE), [changes](addons/openstreetmap/thirdparty/osm2world/NOTICE.md) |
-| Trees and plants in `car/objects/foliage` | [Low-poly foliage](https://www.blendswap.com/blend/7131) by EugeneKiver | CC0 1.0 |
+| Trees and plants in `car/objects/foliage` | [Low-poly foliage](https://www.blendswap.com/blend/7131) by EugeneKiver, which doesn't tell where its photos of leaves and bark come from | CC0 1.0 |
 | The person in `openstreetmap_demos/person` | [Animated Human](https://opengameart.org/content/animated-human-low-poly) by Quaternius | CC0 1.0 |
-| Textures named `Marek*`, `600px-Marek*` and `DE19F1FreisingDoor*` | [OSM Texture Library](https://wiki.openstreetmap.org/wiki/Texture_Library) by Marek Strassenburg-Kleciak | Public domain |
+| Textures named `Marek*` for dry grass, dirt and house walls, and `DE19F1FreisingDoor*` | [OSM Texture Library](https://wiki.openstreetmap.org/wiki/Texture_Library) by Marek Strassenburg-Kleciak | Public domain |
+| `icon.png` | [Godot logo](https://godotengine.org/press/) by Andrea Calabró | CC BY 4.0 |
 | `ca-certificates.crt` | [Mozilla](https://wiki.mozilla.org/CA), extracted by the curl project | MPL 2.0 |
 
-Anything you publish with this addon has to show "© OpenStreetMap contributors". The source of the car in `car/car_base.tscn`, the fountain, the post box, the zombie and the other textures, such as the numbered ones in `car/materials`, isn't recorded in this repository.
+Anything you publish with this addon has to show "© OpenStreetMap contributors". Exported apps contain the license texts above, and `licenses.gd` shows them with those of Godot in the menu of the demo. Names and colors of brands at gas stations belong to their owners. They only show what the map says, and there are no logos.
+
+### Made for this project
+These are under the license of this project too, and Claude, an AI model by Anthropic, wrote the scripts that make them. No pictures, recordings or models of others went into them. The scripts are in [asset_scripts](asset_scripts). Run them again after a change there, from the main folder:
+
+| What | Made by | How |
+| --- | --- | --- |
+| Brick, lawn, water, roof and grass textures, and the rooms behind windows, in `car/materials` | `python3 asset_scripts/make_textures.py` | Paints shapes and noise from random numbers with a fixed start, which gives the same pictures every time |
+| Car, fountain and post box in `car/objects` | `godot --headless --path . -s asset_scripts/make_models.gd` | Bends surfaces along a few outlines and joins them with simple shapes |
+| Sounds of the car in `car/sounds` | `python3 asset_scripts/make_car_sounds.py` | Adds up the shots of an engine that ring in an exhaust, and shapes noise for tires and wind |
+| Sounds of the helicopter and biplane in `aircraft/sounds` | `python3 asset_scripts/make_aircraft_sounds.py` | The same with rotor blades |
+| Sounds of trains in `addons/openstreetmap/sounds` | `python3 asset_scripts/make_train_sounds.py` | The same with wheels on rail joints and the notes of a horn |
+| Simple trees for the distance, `tree_*_near.res` and `tree_*_far.res` | `godot --headless --path . -s asset_scripts/make_distant_trees.gd` | Leaves out most leaves of the trees by EugeneKiver and enlarges the others |
+
+The Python scripts need numpy, and the textures also Pillow and scipy.
+
+Everything else has no files, because the code builds it from the map while the game runs. That includes roads, bridges, buildings, signs, fences, forests, traffic with its people (`traffic_models.gd`), trains (`train_models.gd`), aircraft (`aircraft_models.gd`), bicycles, artwork, gas pumps and steeples. Most of them use the simple shapes of `shapes.gd`.
+
+The signs that show the state of a tile, such as `loading.png`, came with the first version by Rodolphe Suescun.
 
 ### Elevation
 Hills come from [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md), which Mapzen made and Amazon hosts. Anything you publish with hills has to show these credits or a link to them, and games may do that in their menu like the demos:
