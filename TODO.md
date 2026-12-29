@@ -1,5 +1,8 @@
 # TODO
 
+## Check the freeway signs
+- Drive the I-405 and I-5 loop around downtown Portland in both directions, compare every sign with street-level photos, and fix the differences in place, text, arrows and lanes.
+
 ## Finish the elevation prototype
 Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The README explains them, and `terrain.gd` explains how heights work. The map server needs `MAP_HILLS=1`. San Francisco and the West Hills in Portland are good places to test.
 
@@ -14,8 +17,8 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
 
 ## Better parking
-- Make parking garages drivable. Aisles on an upper level (`layer` or `level`) lie on the ground now, and belong on their floor inside the building with ramps between the floors. Check first which garages are only mapped wrong.
-- Open underground garages. The entrance tunnel has to branch into the aisles with `layer=-1` and into the parking area around them, which needs a floor, walls and a ceiling.
+- Open garages on slopes. `garages.gd` leaves them closed where the ground below falls more than `MAX_DROP`, and they need a level ground floor cut into the hill.
+- Open underground garages that have a tunnel of their own from the street, because only those beside a street tunnel have a room now.
 
 ## Fences and walls
 - Draw mapped fences, walls and other barriers, such as hedges, guard rails, bollards and jersey barriers. Cars and people should bump into them, and gates should leave a gap.

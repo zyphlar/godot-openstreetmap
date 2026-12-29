@@ -35,6 +35,8 @@ static func build(network: Dictionary, pieces: Array, junctions: Dictionary, nod
 	for ref in junctions:
 		if junctions[ref].all(func(end): return end.piece.is_tunnel and !end.piece.is_sunken):
 			tubes.append(_junction_area(nodes[ref], junctions[ref], scale))
+	# Garages with floors to drive on need no passages
+	buildings = buildings.filter(func(building): return !building.get("is_open", false))
 	for building in buildings:
 		_raise(building, tubes, scale)
 	_raise_attached(buildings, scale)

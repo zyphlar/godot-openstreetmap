@@ -8,6 +8,7 @@ const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 const Shores = preload("res://addons/openstreetmap/shores.gd")
 const Structures = preload("res://addons/openstreetmap/bridge_structures.gd")
+const Garages = preload("res://addons/openstreetmap/garages.gd")
 
 @export var material : Material
 
@@ -50,6 +51,8 @@ func build(data) -> Mesh:
 	for wall in network.cutting_walls:
 		_add_cutting_wall(surface, wall, network.scale)
 	add_passages(surface, network)
+	for room in network.rooms:
+		_add_room(surface, room, network.scale)
 	var result = ArrayMesh.new()
 	_finish(result, surface, data.terrain)
 	_finish(result, low_surface, data.terrain, true)
@@ -60,6 +63,13 @@ func build(data) -> Mesh:
 		add_beam(surface, beam)
 	for panel in network.panels:
 		add_quad(surface, panel.points[0], panel.points[1], panel.points[2], panel.points[3], DECK_COLOR, panel.normal)
+	for garage in network.garages:
+		for shape in Garages.shapes(garage, network.scale):
+			var p = shape.points
+			if p.size() == 3:
+				_add_triangle(surface, p[0], p[1], p[2], shape.color, shape.normal)
+			else:
+				add_quad(surface, p[0], p[1], p[2], p[3], shape.color, shape.normal)
 	_finish(result, surface, null)
 	return result
 
@@ -310,6 +320,18 @@ static func add_passages(surface, network):
 				var ahead = points[end[0]]-points[end[2]]
 				add_quad(surface, points[end[0]], points[end[1]], points[end[1]]+up, points[end[0]]+up, DECK_COLOR, ahead.normalized())
 
+# Draws the floor, ceiling and parking spaces of an underground garage, and cuttings.gd adds its walls
+static func _add_room(surface, room, scale: float):
+	for shape in room.floors:
+		var points = range(3).map(func(i): return Vector3(shape.points[i].x, shape.heights[i], shape.points[i].y))
+		_add_triangle(surface, points[0], points[1], points[2], Garages.FLOOR_COLOR, Vector3.UP)
+		points = points.map(func(p): return _at(p, Garages.room_ceiling(p.y, scale)))
+		_add_triangle(surface, points[0], points[1], points[2], CEILING_COLOR, Vector3.DOWN)
+	for line in room.lines:
+		var side = 0.5*Garages.LINE_WIDTH*scale*(line[1]-line[0]).normalized().orthogonal()
+		var corners = [ [ line[0]-side, line[2] ], [ line[0]+side, line[2] ], [ line[1]+side, line[3] ], [ line[1]-side, line[3] ] ].map(func(corner): return Vector3(corner[0].x, corner[1]+0.03*scale, corner[0].y))
+		add_quad(surface, corners[0], corners[1], corners[2], corners[3], Garages.LINE_COLOR, Vector3.UP)
+
 static func _add_triangle(surface, a: Vector3, b: Vector3, c: Vector3, color: Color, normal: Vector3):
 	surface.set_color(color)
 	surface.set_normal(normal)
@@ -357,13 +379,26 @@ static func collision_faces(network, terrain) -> PackedVector3Array:
 		var to = Vector3(wall.to.x, 0, wall.to.y)
 		var top = Vector3(0, wall.top, 0)
 		_add_faces(faces, [ from, to, to+top, from+top ])
+	for room in network.rooms:
+		for shape in room.floors:
+			_add_triangle_faces(faces, range(3).map(func(i): return Vector3(shape.points[i].x, shape.heights[i], shape.points[i].y)))
 	faces = Terrain.raise(faces, terrain.grid, terrain.size)
 	faces.append_array(terrain.drape_faces(low_faces))
 	for beam in network.beams:
 		if beam.is_solid:
 			for axis in beam_axes(beam):
 				_add_faces(faces, [ beam.from-axis, beam.from+axis, beam.to+axis, beam.to-axis ])
+	for garage in network.garages:
+		for shape in Garages.shapes(garage, scale):
+			if shape.is_solid and shape.points.size() == 3:
+				_add_triangle_faces(faces, shape.points)
+			elif shape.is_solid:
+				_add_faces(faces, shape.points)
 	return faces
+
+static func _add_triangle_faces(faces, points: Array):
+	for i in [ 0, 1, 2, 0, 2, 1 ]:
+		faces.append(points[i])
 
 # Both directions are solid
 static func _add_faces(faces, quad):

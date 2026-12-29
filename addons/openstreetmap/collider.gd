@@ -141,7 +141,7 @@ static func wall_faces(buildings: Array) -> PackedVector3Array:
 	var faces = PackedVector3Array()
 	for b in buildings:
 		# Vehicles and people pass below raised parts and over bare footprints
-		if b.bottom > 3.0 or b.eave < 0.5:
+		if b.bottom > 3.0 or b.eave < 0.5 or b.get("is_open", false):
 			continue
 		for polygon in [ b.points ]+b.holes:
 			var p1 = polygon[-1]
@@ -158,6 +158,8 @@ static func wall_faces(buildings: Array) -> PackedVector3Array:
 static func roof_faces(buildings: Array) -> PackedVector3Array:
 	var faces = PackedVector3Array()
 	for b in buildings:
+		if b.get("is_open", false):
+			continue
 		var base = Vector3(0, b.get("base", 0.0), 0)
 		if base == Vector3.ZERO:
 			faces.append_array(b.roof_vertices)

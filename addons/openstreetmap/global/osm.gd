@@ -101,6 +101,7 @@ const AdvanceSigns = preload("res://addons/openstreetmap/advance_signs.gd")
 const BridgeStructures = preload("res://addons/openstreetmap/bridge_structures.gd")
 const VehiclePlaces = preload("res://addons/openstreetmap/vehicle_places.gd")
 const Shores = preload("res://addons/openstreetmap/shores.gd")
+const Garages = preload("res://addons/openstreetmap/garages.gd")
 const Woods = preload("res://addons/openstreetmap/woods.gd")
 const BikeRacks = preload("res://addons/openstreetmap/bike_racks.gd")
 
@@ -580,12 +581,14 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var elevations = Elevation.build_tile(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, tunnels, Vector2i(x, y), hills)
 	if hills != null:
 		RoadProfiles.add_supports(elevations, bridge_map.ways, bridge_map.nodes, hills.profiles, TILE_SIZE, scale, hills)
+	var upper_aisles = Garages.raise_driveways(elevations, bridge_map.ways, bridge_map.nodes, scale, hills)
+	roads = roads.filter(func(way): return !upper_aisles.has(way.id))
 	var buildings = BuildingParts.build(map.ways, map.relations, nodes, rect, scale, literal_buildings, pitched_houses, part_color, hills, RoadDecks.new(bridge_map.ways, bridge_map.nodes, elevations, scale))
 	var towers = BridgeStructures.parse_towers(map.towers, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	var bridges = BridgeStructures.plan(bridge_map.ways, bridge_map.nodes, elevations, scale, drives_on_left(position.x, position.y), towers, hills)
 	var highways = AdvanceSigns.parse(map.highways, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	highways.uses_miles = highways.uses_miles or AdvanceSigns.MILES_AREA.has_point(position)
-	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings, bridges, highways, railways, hills)
+	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings, bridges, highways, railways, hills, bridge_map.ways)
 	for list in [ trees, rocks, post_boxes, fountains ]:
 		for i in range(list.size()-1, -1, -1):
 			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):
@@ -604,6 +607,9 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	network.pads = airfields.pads
 	network.vehicles = airfields.vehicles+cars+VehiclePlaces.build(network, rect, scale)
 	network.vehicles.append_array(AirportPlaces.build(map, neighbor_maps(map), TILE_SIZE, units_per_meter))
+	for building in buildings:
+		if building.get("is_open", false) and building.bottom < scale:
+			network.lots.append({ pieces = building.pieces, surface = "asphalt" })
 	Shores.add_to(network, areas.water, buildings, rect, scale)
 	areas.woods = Woods.plant(areas.woods, network, buildings, areas.water, rect, scale, Vector2i(x, y))
 	# Center lines are yellow in the Americas and white almost everywhere else

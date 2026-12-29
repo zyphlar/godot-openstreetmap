@@ -9,6 +9,7 @@ const AdvanceSigns = preload("res://addons/openstreetmap/advance_signs.gd")
 const Surface = preload("res://addons/openstreetmap/road_surface.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
+const Garages = preload("res://addons/openstreetmap/garages.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 const Structures = preload("res://addons/openstreetmap/bridge_structures.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
@@ -81,7 +82,7 @@ const WALL_HEIGHT = 2.4
 const STOP_SIGNS = [ "stop", "US:R1-1", "CA:R1-1", "DE:206" ]
 
 # Units per meter grows with latitude because tiles are drawn at the same size everywhere, and elevations come from elevation.gd
-static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ], bridges: Array = [ ], highways: Dictionary = { }, railways: Array = [ ], terrain = null) -> Dictionary:
+static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, drive_on_left: bool, elevations: Dictionary, creeks: Array = [ ], tunnels: Dictionary = { }, buildings: Array = [ ], bridges: Array = [ ], highways: Dictionary = { }, railways: Array = [ ], terrain = null, map_ways: Dictionary = { }) -> Dictionary:
 	var network = { tile_size = rect.size.x, scale = scale, drive_on_left = drive_on_left, pieces = [ ], junctions = [ ], areas = [ ], outlines = [ ], signs = [ ], decks = [ ], piers = [ ], beams = [ ], panels = [ ], tracks = [ ] }
 	var roads = [ ]
 	var crossing_ways = { }
@@ -172,11 +173,12 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 		if rect.has_point(nodes[ref]):
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
 	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale, highways)
+	Garages.build(network, pieces, buildings, scale, terrain)
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
 	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale, terrain)
 	Railways.add_crossings(network, pieces, rails, node_tags, scale, drive_on_left)
 	_add_decks(network, pieces+rails, raised+rails.filter(func(piece): return piece.is_raised), creeks, scale, bridges, rect, terrain)
-	_open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain)
+	_open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain, Garages.add_rooms(network, map_ways, nodes, pieces, rect, scale, terrain))
 	_order_footways(pieces, scale)
 	for piece in pieces+rails:
 		if piece.visible.has(1):
@@ -1554,9 +1556,9 @@ static func _can_open_ground(piece) -> bool:
 	return piece.is_raised and (_is_dug(piece) or Cuttings.is_cut(PackedFloat32Array([ piece.heights[0], piece.heights[-1] ])))
 
 # Every tile opens its own ground, also for the streets and junctions that a neighbor draws
-static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain):
+static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain, rooms: Array):
 	var openings = [ ]
-	var tunnels = [ ]
+	var tunnels = rooms.duplicate()
 	for piece in raised:
 		var limits = _deck_range(piece, scale)
 		for i in range(piece.visible.size()):

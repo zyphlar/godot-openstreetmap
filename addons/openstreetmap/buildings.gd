@@ -22,6 +22,9 @@ func build(data) -> Mesh:
 	var plain_roofs = meshes.Surfaces.new()
 	var tiled_roofs = meshes.Surfaces.new()
 	for b in data.buildings:
+		# Garages with floors to drive on come from garages.gd
+		if b.get("is_open", false):
+			continue
 		var starts = [ walls, plain_roofs, tiled_roofs ].map(func(part): return part.vertices.size())
 		# Churches and parking garages draw their own openings
 		var has_bays = b.has_windows or b.kind in [ Kinds.CHURCH, Kinds.PARKING ]
