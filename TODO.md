@@ -20,9 +20,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Open garages on slopes. `garages.gd` leaves them closed where the ground below falls more than `MAX_DROP`, and they need a level ground floor cut into the hill.
 - Open underground garages that have a tunnel of their own from the street, because only those beside a street tunnel have a room now.
 
-## Fences and walls
-- Draw mapped fences, walls and other barriers, such as hedges, guard rails, bollards and jersey barriers. Cars and people should bump into them, and gates should leave a gap.
-
 ## Recognizable buildings
 - Make gas stations look like gas stations, with a roof on posts above the pumps and a convenience store beside it.
 - Make hospitals, airport control towers and train stations easy to tell from other buildings.

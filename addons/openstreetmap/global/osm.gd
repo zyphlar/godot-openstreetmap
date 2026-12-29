@@ -104,6 +104,7 @@ const Shores = preload("res://addons/openstreetmap/shores.gd")
 const Garages = preload("res://addons/openstreetmap/garages.gd")
 const Woods = preload("res://addons/openstreetmap/woods.gd")
 const BikeRacks = preload("res://addons/openstreetmap/bike_racks.gd")
+const Barriers = preload("res://addons/openstreetmap/barriers.gd")
 
 # The maps that were read last, because tiles also need the maps of their neighbors
 var recent_maps = [ ]
@@ -594,6 +595,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):
 				list.remove_at(i)
 	network.racks = BikeRacks.find_racks(network, nodes, map.node_tags, map.ways, rect, scale, buildings).filter(func(rack): return !network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(rack.position, area)))
+	network.barriers = Barriers.find(network, map.ways, nodes, map.node_tags, rect, scale, buildings)
 	network.erase("tunnel_areas")
 	var parking = Parking.build(map.ways, map.relations, nodes, map.node_tags, rect, scale)
 	network.signs.append_array(parking.parking_signs)
