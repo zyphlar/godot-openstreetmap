@@ -8,6 +8,7 @@ extends MeshInstance3D
 
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const Text = preload("res://addons/openstreetmap/letters.gd")
+const SignNames = preload("res://addons/openstreetmap/sign_names.gd")
 
 const POLE = Color(0.42, 0.44, 0.45)
 const HOUSING = Color(0.09, 0.09, 0.08)
@@ -46,12 +47,9 @@ const GUIDE_TEXT_SIZE = 1.25
 # Corners with one as the full width and height
 const SHIELD = [ Vector2(-0.45, 0.5), Vector2(0.45, 0.5), Vector2(0.5, 0.1), Vector2(0.46, -0.2), Vector2(0.28, -0.42), Vector2(0, -0.56), Vector2(-0.28, -0.42), Vector2(-0.46, -0.2), Vector2(-0.5, 0.1) ]
 const NAME_HEIGHT = 2.6
+# Letters on long street names get narrower down to this part of their width
+const NARROWEST = 0.7
 const BLADE_HEIGHT = 0.64
-const STREET_TYPES = {
-	"Alley": "Aly", "Avenue": "Ave", "Boulevard": "Blvd", "Circle": "Cir", "Court": "Ct", "Crescent": "Cres", "Drive": "Dr", "Expressway": "Expy", "Freeway": "Fwy",
-	"Highway": "Hwy", "Lane": "Ln", "Parkway": "Pkwy", "Place": "Pl", "Plaza": "Plz", "Road": "Rd", "Square": "Sq", "Street": "St", "Terrace": "Ter", "Trail": "Trl",
-}
-const DIRECTIONS = { "North": "N", "South": "S", "East": "E", "West": "W", "Northeast": "NE", "Northwest": "NW", "Southeast": "SE", "Southwest": "SW" }
 const LETTER_SIZE = Vector2(0.12, 0.26)
 # Strokes from the top left corner of a letter, with one as its full width and height
 const LETTERS = {
@@ -276,20 +274,6 @@ func add_no_entry_sign(stack: int, is_american: bool):
 		add_words("DO NOT", front+Vector3(0, 0.45*radius, 0.006), Vector2(0.065, 0.12), SIGN_WHITE)
 		add_words("ENTER", front+Vector3(0, -0.45*radius, 0.006), Vector2(0.065, 0.12), SIGN_WHITE)
 
-# Returns the triangles of a text and its width, centered on the origin
-# Shortens names the way American signs do, but keeps names like North Street from losing their only word
-static func abbreviate(street_name: String) -> String:
-	var words = Array(street_name.split(" ", false))
-	var last = words.size()-1
-	if last > 0 and DIRECTIONS.has(words[last]):
-		words[last] = DIRECTIONS[words[last]]
-		last -= 1
-	if last > 0 and STREET_TYPES.has(words[last]) and words[0] != "The":
-		words[last] = STREET_TYPES[words[last]]
-	if last > 1 and DIRECTIONS.has(words[0]):
-		words[0] = DIRECTIONS[words[0]]
-	return " ".join(words)
-
 # Every name runs along its own street away from the intersection and can be read from both sides
 func add_name_sign(text: Letters, name_sign, units_per_meter: float, is_american: bool, ground: float):
 	var origin = Vector3(name_sign.position.x, name_sign.height+ground, name_sign.position.y)
@@ -299,12 +283,14 @@ func add_name_sign(text: Letters, name_sign, units_per_meter: float, is_american
 		if i == 0:
 			var height = NAME_HEIGHT+BLADE_HEIGHT*name_sign.names.size()
 			add_box(Vector3(0, 0.5*height, 0), Vector3(0.07, height, 0.07), POLE)
-		var letters = Text.get_text(abbreviate(name_sign.names[i]) if is_american else name_sign.names[i])
-		var width = letters.width+0.4
+		var street_name = SignNames.shorten(name_sign.names[i]) if is_american else name_sign.names[i]
+		var letters = Text.get_text(street_name)
+		var narrowness = clamp(float(SignNames.PLATE_LENGTH)/street_name.length(), NARROWEST, 1.0)
+		var width = narrowness*letters.width+0.4
 		var center = Vector3(0.5*width-0.1, NAME_HEIGHT+(i+0.5)*(BLADE_HEIGHT+0.03), 0)
 		add_box(center, Vector3(width, BLADE_HEIGHT, 0.08), NAME_GREEN if is_american else NAME_BLUE)
 		for turn in [ 0.0, PI ]:
-			text.add(letters, frame*Transform3D(Basis(Vector3.UP, turn), center+Vector3(0, 0, 0.045).rotated(Vector3.UP, turn)))
+			text.add(letters, frame*Transform3D(Basis(Vector3.UP, turn).scaled_local(Vector3(narrowness, 1, 1)), center+Vector3(0, 0, 0.045).rotated(Vector3.UP, turn)))
 
 # Every lane gets its own head on the arm, and a negative reach points left
 func add_traffic_light(reaches: Array, has_pole: bool, phase: int):
@@ -347,13 +333,14 @@ func get_guide_rows(panel, is_american: bool) -> Array:
 			row.append_array(get_shield_items(split_route(route, is_american)))
 		rows.append(row)
 	for place in panel.streets+panel.places:
-		rows.append([ { text = abbreviate(place) if is_american else place, shield = "" } ])
+		for line in SignNames.get_lines(place) if is_american else SignNames.split_name(place):
+			rows.append([ { text = line, shield = "" } ])
 	for entry in panel.get("list", [ ]):
 		var parts = split_route(entry[0], is_american)
 		if parts[0] != "" and parts[0].length() < 3 and parts[0] == parts[0].to_upper():
 			rows.append(get_shield_items(parts)+[ { text = entry[1], shield = "" } ])
 		else:
-			rows.append([ { text = abbreviate(entry[0]) if is_american else entry[0], shield = "" }, { text = entry[1], shield = "" } ])
+			rows.append([ { text = SignNames.shorten(entry[0]) if is_american else entry[0], shield = "" }, { text = entry[1], shield = "" } ])
 	if panel.has("distance"):
 		rows.append([ { text = panel.distance, shield = "" } ])
 	rows = rows.filter(func(row): return !row.is_empty())

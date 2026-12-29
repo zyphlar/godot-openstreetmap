@@ -4,7 +4,7 @@ extends Control
 # The picture of the map only gets drawn again when the player left its middle or new tiles arrived, and turning it takes no time
 
 const DrawGround = preload("res://addons/openstreetmap/draw_ground.gd")
-const TrafficSigns = preload("res://addons/openstreetmap/traffic_signs.gd")
+const SignNames = preload("res://addons/openstreetmap/sign_names.gd")
 
 # Pixels across the small map, and how many units of the scene it shows
 const SMALL_SIZE = 170.0
@@ -77,7 +77,7 @@ class TilePicture extends Node2D:
 					longest = from.distance_to(to)
 					street = [ from, to ]
 			if street != null and longest > 10.0:
-				streets.append({ name = TrafficSigns.abbreviate(piece.name) if network.yellow_center else piece.name, middle = 0.5*(street[0]+street[1]), direction = (street[1]-street[0]).normalized(), length = piece.positions[0].distance_to(piece.positions[-1]), width = piece.bounds[0][-1]-piece.bounds[0][0] })
+				streets.append({ name = SignNames.shorten(piece.name) if network.yellow_center else piece.name, middle = 0.5*(street[0]+street[1]), direction = (street[1]-street[0]).normalized(), length = piece.positions[0].distance_to(piece.positions[-1]), width = piece.bounds[0][-1]-piece.bounds[0][0] })
 
 	func _draw():
 		for picture in [ ground, bridges ]:
