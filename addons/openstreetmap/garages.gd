@@ -139,15 +139,34 @@ static func add_rooms(network: Dictionary, ways: Dictionary, nodes: Dictionary, 
 			continue
 		result.append({ outline = outline, floors = floors })
 		var streets_inside = [ ]
+		var aisles = [ ]
 		for piece in inside:
+			if piece.level == 1:
+				aisles.append_array(_aisle_rows(piece, scale))
 			for i in range(piece.positions.size()-1):
 				streets_inside.append(PackedVector2Array([ piece.positions[i]+piece.bounds[i][0]*piece.offsets[i], piece.positions[i]+piece.bounds[i][-1]*piece.offsets[i], piece.positions[i+1]+piece.bounds[i+1][-1]*piece.offsets[i+1], piece.positions[i+1]+piece.bounds[i+1][0]*piece.offsets[i+1] ]))
 		var lines = [ ]
-		for line in _stall_lines(outline, streets_inside, scale):
+		for line in _stall_lines(outline, streets_inside, scale, [ ], aisles):
 			if rect.has_point(0.5*(line[0]+line[1])):
 				lines.append([ line[0], line[1], _room_floor(line[0], inside, scale, terrain), _room_floor(line[1], inside, scale, terrain) ])
 		network.rooms.append({ floors = floors, lines = lines })
 	return result
+
+# Returns the edges of the straight parts of an aisle, with the direction away from it
+static func _aisle_rows(piece, scale: float) -> Array:
+	var rows = [ ]
+	var first = 0
+	while first < piece.positions.size()-1:
+		var last = first+1
+		while last < piece.positions.size()-1 and range(first+1, last+1).all(func(i): return Geometry2D.get_closest_point_to_segment(piece.positions[i], piece.positions[first], piece.positions[last+1]).distance_to(piece.positions[i]) < 0.3*scale):
+			last += 1
+		var along = piece.positions[first].direction_to(piece.positions[last])
+		for side in [ 0, -1 ]:
+			var out = (1.0 if side == -1 else -1.0)*Vector2(-along.y, along.x)
+			var width = max(abs(piece.bounds[first][side]), abs(piece.bounds[last][side]))+0.1*scale
+			rows.append([ piece.positions[first]+width*out, piece.positions[last]+width*out, out, false ])
+		first = last
+	return rows
 
 # Floors have the height of the street at its closest point, and stay low enough where the ground above falls. Counts from the ground
 static func _room_floor(p: Vector2, streets: Array, scale: float, terrain) -> float:
@@ -218,7 +237,7 @@ static func _plan(pieces: Array, building: Dictionary, buildings: Array, rect: R
 	var has_ground = first == 0 and !is_level
 	return {
 		outline = outline, is_level = is_level, has_ground = has_ground, floors = levels if ramp != null else 0, height = height, bottom = base+building.bottom, ramp = ramp, entrances = entrances, color = Color(building.wall_color, 0.0),
-		grounds = Array(outline).map(ground_at) if has_ground else [ ], hills = _hills(outline, ground_at, scale) if is_level else [ ], ramp_ground = ground_at.call(ramp[0]) if ramp != null and has_ground else base+building.bottom, lines = _stall_lines(outline, blocked+ways_in+([ _corners_along(ramp[0]-TURN*scale*ramp[1], ramp[1], (0.5*RAMP_WIDTH+0.3)*scale, 0.0, ramp[2]+2.0*TURN*scale) ] if ramp != null else [ ]), scale),
+		grounds = Array(outline).map(ground_at) if has_ground else [ ], hills = _hills(outline, ground_at, scale) if is_level else [ ], ramp_ground = ground_at.call(ramp[0]) if ramp != null and has_ground else base+building.bottom, lines = _stall_lines(outline, blocked+ways_in+([ _corners_along(ramp[0]-TURN*scale*ramp[1], ramp[1], (0.5*RAMP_WIDTH+0.3)*scale, 0.0, ramp[2]+2.0*TURN*scale) ] if ramp != null else [ ]), scale, blocked+([ _corners_along(ramp[0], ramp[1], (0.5*RAMP_WIDTH+0.3)*scale, 0.0, ramp[2]) ] if ramp != null else [ ])),
 	}
 
 static func _has_street(pieces: Array, outline: PackedVector2Array) -> bool:
@@ -342,12 +361,57 @@ static func _place_ramp(outline: PackedVector2Array, blocked: Array, scale: floa
 static func _is_free(area: PackedVector2Array, outline: PackedVector2Array, blocked: Array) -> bool:
 	return Geometry2D.clip_polygons(area, outline).is_empty() and !blocked.any(func(other): return !Geometry2D.intersect_polygons(area, other).is_empty())
 
-# Fills an area with rows of parking spaces along its longest side, and returns the lines between them
-static func _stall_lines(outline: PackedVector2Array, blocked: Array, scale: float) -> Array:
-	var longest = 0
-	for i in range(outline.size()):
-		if outline[i].distance_to(outline[(i+1)%outline.size()]) > outline[longest].distance_to(outline[(longest+1)%outline.size()]):
-			longest = i
+# Fills a floor with parking spaces like a lot, and returns the lines between them. Rows start along the given aisles, then follow the walls and fill the middle, and every space has a free aisle in front.
+# No space covers a blocked area, and solid ones also stay out of the aisles. Every row in aisles starts and ends at the edge of a street and has a direction away from it
+static func _stall_lines(outline: PackedVector2Array, blocked: Array, scale: float, solid: Array = blocked, aisles: Array = [ ]) -> Array:
+	var rows = aisles.duplicate()
+	var edges = range(outline.size())
+	var length_of = func(i): return outline[i].distance_to(outline[(i+1)%outline.size()])
+	edges.sort_custom(func(a, b): return length_of.call(a) > length_of.call(b))
+	var turn = 1.0 if !Geometry2D.is_polygon_clockwise(outline) else -1.0
+	for i in edges:
+		var a = outline[i]
+		var b = outline[(i+1)%outline.size()]
+		var inward = turn*Vector2(a.y-b.y, b.x-a.x).normalized()
+		rows.append([ a+(WALL+0.05)*scale*inward, b+(WALL+0.05)*scale*inward, inward, true ])
+	rows.append_array(_middle_rows(outline, edges[0], scale))
+	var taken = { }
+	var aisles_taken = { }
+	var lines = [ ]
+	for row in rows:
+		var along = row[0].direction_to(row[1])
+		var count = floori(row[0].distance_to(row[1])/(STALL.x*scale))
+		var start = row[0]+0.5*(row[0].distance_to(row[1])-count*STALL.x*scale)*along
+		var depth = STALL.y*scale*row[2]
+		var is_used = [ ]
+		for i in range(count):
+			var from = start+(i+0.04)*STALL.x*scale*along
+			var to = start+(i+0.96)*STALL.x*scale*along
+			var stall = PackedVector2Array([ from, to, to+depth, from+depth ])
+			# Spaces along a wall open to the middle, and the others to their aisle
+			var front = 0.95*AISLE*scale*row[2]
+			var aisle = PackedVector2Array([ from+depth, to+depth, to+depth+front, from+depth+front ]) if row[3] else PackedVector2Array([ from-front, to-front, to, from ])
+			var is_free = Array(stall).all(func(p): return Geometry2D.is_point_in_polygon(p, outline)) and Geometry2D.is_point_in_polygon(0.25*(aisle[0]+aisle[1]+aisle[2]+aisle[3]), outline)
+			is_free = is_free and !_overlaps_any(stall, blocked) and !_overlaps_any(aisle, solid) and !_is_taken(stall, taken, scale) and !_is_taken(stall, aisles_taken, scale) and !_is_taken(aisle, taken, scale)
+			is_used.append(is_free)
+		for i in range(count):
+			# A single space between two obstacles is more likely to be a gap
+			if is_used[i] and !(i > 0 and is_used[i-1]) and !(i < count-1 and is_used[i+1]):
+				is_used[i] = false
+			if is_used[i]:
+				var from = start+i*STALL.x*scale*along
+				var to = from+STALL.x*scale*along
+				var front = 0.95*AISLE*scale*row[2]
+				_take(PackedVector2Array([ from, to, to+depth, from+depth ]), taken, scale)
+				_take(PackedVector2Array([ from+depth, to+depth, to+depth+front, from+depth+front ]) if row[3] else PackedVector2Array([ from-front, to-front, to, from ]), aisles_taken, scale)
+		for i in range(count+1):
+			if (i < count and is_used[i]) or (i > 0 and is_used[i-1]):
+				var from = start+i*STALL.x*scale*along
+				lines.append([ from, from+depth ])
+	return lines
+
+# Returns double rows between the longest wall and the one across from it
+static func _middle_rows(outline: PackedVector2Array, longest: int, scale: float) -> Array:
 	var origin = outline[longest]
 	var along = origin.direction_to(outline[(longest+1)%outline.size()])
 	var across = Vector2(-along.y, along.x)
@@ -357,27 +421,43 @@ static func _stall_lines(outline: PackedVector2Array, blocked: Array, scale: flo
 		var local = Vector2((p-origin).dot(along), (p-origin).dot(across))
 		from = from.min(local)
 		to = to.max(local)
+	# Both walls have a row and an aisle, and every double row needs one more aisle
+	var free = to.y-from.y-(2.0*STALL.y+AISLE)*scale
 	var module = (2.0*STALL.y+AISLE)*scale
-	var count = floori((to.y-from.y+0.5*scale)/module)
-	var lines = [ ]
-	if count < 1:
-		return lines
-	var spacing = (to.y-from.y)/count
-	var steps = floori((to.x-from.x-2.0*AISLE*scale)/(STALL.x*scale))
-	var margin = 0.5*(to.x-from.x-steps*STALL.x*scale)
-	for row in range(2*count):
-		var wall = from.y+ceili(0.5*row)*spacing
-		var reach = (STALL.y if row%2 == 0 else -STALL.y)*scale
-		for i in range(steps+1):
-			var start = origin+along*(from.x+margin+i*STALL.x*scale)+across*(wall+0.02*reach)
-			var end = start+0.98*reach*across
-			var strip = _corners_along(start, across*sign(reach), 0.6*scale, 0.0, abs(reach))
-			if [ start, end ].all(func(p): return Geometry2D.is_point_in_polygon(p, outline)) and !blocked.any(func(area): return !Geometry2D.intersect_polygons(area, strip).is_empty()):
-				lines.append([ start, end ])
-	return lines
+	var count = floori(free/module)
+	var rows = [ ]
+	for i in range(count):
+		var middle = 0.5*(from.y+to.y)+(i-0.5*(count-1))*free/count
+		for side in [ -1.0, 1.0 ]:
+			# Rows start at the aisle, and their spaces reach back to the middle
+			var at = middle+side*STALL.y*scale
+			rows.append([ origin+along*from.x+across*at, origin+along*to.x+across*at, -side*across, false ])
+	return rows
+
+# Areas are listed by squares of this size, in meters
+const SQUARE = 9.0
+
+static func _squares(area: PackedVector2Array, scale: float) -> Array:
+	var box = _box(area)
+	var result = [ ]
+	for x in range(floori(box.position.x/(SQUARE*scale)), floori(box.end.x/(SQUARE*scale))+1):
+		for y in range(floori(box.position.y/(SQUARE*scale)), floori(box.end.y/(SQUARE*scale))+1):
+			result.append(Vector2i(x, y))
+	return result
+
+static func _take(area: PackedVector2Array, taken: Dictionary, scale: float):
+	for square in _squares(area, scale):
+		taken.get_or_add(square, [ ]).append(area)
+
+static func _is_taken(area: PackedVector2Array, taken: Dictionary, scale: float) -> bool:
+	return _squares(area, scale).any(func(square): return _overlaps_any(area, taken.get(square, [ ])))
+
+# Neighbors in a row touch each other and don't count
+static func _overlaps_any(area: PackedVector2Array, others: Array) -> bool:
+	return others.any(func(other): return Geometry2D.intersect_polygons(area, other).any(func(part): return abs(Geometry.polygon_area(part)) > 0.05))
 
 # Returns everything of a garage as flat shapes with points, normal, color and is_solid, where heights already include the ground
-static func shapes(garage: Dictionary, scale: float) -> Array:
+static func shapes(garage: Dictionary, scale: float, only_solid = false) -> Array:
 	var result = [ ]
 	var outline : PackedVector2Array = garage.outline
 	var ramp = garage.ramp
@@ -399,10 +479,10 @@ static func shapes(garage: Dictionary, scale: float) -> Array:
 			_add_parapet(result, garage, k, height, has_ground, scale)
 		if ramp != null and (!has_ground or garage.floors > 0):
 			_add_ramp(result, garage, k, height, scale)
-		for line in garage.lines:
+		# Lines on the ground belong to the lot below the garage
+		for line in garage.lines if !has_ground and !only_solid else [ ]:
 			var side = 0.5*LINE_WIDTH*scale*(line[1]-line[0]).normalized().orthogonal()
-			if !has_ground:
-				_add(result, [ line[0]-side, line[0]+side, line[1]+side, line[1]-side ].map(func(p): return _up(p, height+0.03*scale)), Vector3.UP, LINE_COLOR, false)
+			_add(result, [ line[0]-side, line[0]+side, line[1]+side, line[1]-side ].map(func(p): return _up(p, height+0.03*scale)), Vector3.UP, LINE_COLOR, false)
 	_add_columns(result, garage, scale)
 	return result
 

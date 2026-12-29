@@ -625,6 +625,9 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	for building in buildings:
 		if building.get("is_open", false) and !building.is_level and building.bottom < scale:
 			network.lots.append({ pieces = building.pieces, surface = "asphalt" })
+	for garage in network.garages:
+		for line in garage.lines if garage.has_ground else [ ]:
+			network.space_lines.append_array(line)
 	BuildingParts.furnish(buildings, network, scale, literal_buildings, part_color, hills)
 	Shores.add_to(network, areas.water, buildings, rect, scale)
 	areas.woods = Woods.plant(areas.woods, network, buildings, areas.water, rect, scale, Vector2i(x, y))

@@ -389,7 +389,7 @@ static func collision_faces(network, terrain) -> PackedVector3Array:
 			for axis in beam_axes(beam):
 				_add_faces(faces, [ beam.from-axis, beam.from+axis, beam.to+axis, beam.to-axis ])
 	for garage in network.garages:
-		for shape in Garages.shapes(garage, scale):
+		for shape in Garages.shapes(garage, scale, true):
 			if shape.is_solid and shape.points.size() == 3:
 				_add_triangle_faces(faces, shape.points)
 			elif shape.is_solid:
