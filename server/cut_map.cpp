@@ -36,6 +36,9 @@ constexpr const char* AROUND_TAGS[] = {"natural", "water", "waterway", "landuse"
 constexpr int HIGHWAY_REACH = 6;
 constexpr double HIGHWAY_METERS = 2200;
 constexpr const char* HIGHWAYS[] = {"motorway", "motorway_link", "trunk", "trunk_link"};
+// Tunnels up to this many tiles across belong completely to every tile they pass through, and the game leaves out longer ones
+constexpr double TUNNEL_TILES = 3;
+constexpr const char* TUNNEL_ROADS[] = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "road", "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"};
 // The tags that signs need
 constexpr const char* HIGHWAY_TAGS[] = {"highway", "oneway", "junction:ref", "maxspeed", "turn:lanes", "destination", "destination:ref", "destination:ref:to", "destination:street", "destination:lanes", "destination:ref:lanes", "destination:ref:to:lanes", "destination:street:lanes", "destination:symbol", "destination:symbol:lanes"};
 
@@ -92,6 +95,11 @@ bool is_area(const osmium::Relation& relation) {
 bool is_highway(const osmium::OSMObject& way) {
     const char* value = way.tags().get_value_by_key("highway", "");
     return std::any_of(std::begin(HIGHWAYS), std::end(HIGHWAYS), [&](const char* highway) { return !std::strcmp(value, highway); });
+}
+
+bool is_road_tunnel(const osmium::OSMObject& way) {
+    const char* value = way.tags().get_value_by_key("highway", "");
+    return way.tags().has_tag("tunnel", "yes") && std::any_of(std::begin(TUNNEL_ROADS), std::end(TUNNEL_ROADS), [&](const char* highway) { return !std::strcmp(value, highway); });
 }
 
 // Finds the towers that carry the cables of a bridge
@@ -436,13 +444,16 @@ class Map {
     std::vector<std::string> parts;
     // Grows without copying, because dense cities fill hundreds of megabytes
     std::deque<std::pair<int64_t, osmium::Location>> locations;
-    Store tagged_nodes, ways, relations, highway_ways;
+    Store tagged_nodes, ways, relations, highway_ways, tunnel_ways;
     // Highways also come from outside of the wanted tiles, each with the box around it in tiles
     struct Highway {
         int64_t id;
         double left, top, right, bottom;
     };
     std::vector<Highway> highways;
+    // Road tunnels with the tiles they pass through, and those that the game gets completely
+    std::map<int64_t, std::set<Tile>> tunnels;
+    std::set<int64_t> complete_tunnels;
     // Towers of bridges, each with its place in tiles and as JSON
     std::vector<std::pair<Point, std::string>> towers;
     // The sea lies on the right of these lines
@@ -565,6 +576,54 @@ class Map {
             highway_ways.add(way);
             highways.push_back(highway);
         }
+    }
+
+    // Joins tunnels that touch each other, and returns the ways that every tile below one of them needs
+    std::map<Tile, std::set<int64_t>> join_tunnels() {
+        std::map<int64_t, std::vector<int64_t>> ways_of_node;
+        for (const auto& tunnel : tunnels) {
+            for (const auto& ref : tunnel_ways.find<osmium::Way>(tunnel.first)->nodes()) {
+                ways_of_node[ref.ref()].push_back(tunnel.first);
+            }
+        }
+        std::map<Tile, std::set<int64_t>> result;
+        std::set<int64_t> known;
+        for (const auto& tunnel : tunnels) {
+            if (!known.insert(tunnel.first).second) {
+                continue;
+            }
+            std::vector<int64_t> chain{tunnel.first};
+            std::set<Tile> touched;
+            double left = HUGE_VAL, top = HUGE_VAL, right = -HUGE_VAL, bottom = -HUGE_VAL;
+            bool is_complete = true;
+            for (size_t i = 0; i < chain.size(); i++) {
+                const auto& tiles = tunnels.at(chain[i]);
+                touched.insert(tiles.begin(), tiles.end());
+                for (const auto& ref : tunnel_ways.find<osmium::Way>(chain[i])->nodes()) {
+                    if (const auto* location = find_location(ref.ref())) {
+                        const Point point = position(*location);
+                        left = std::min(left, point.x);
+                        top = std::min(top, point.y);
+                        right = std::max(right, point.x);
+                        bottom = std::max(bottom, point.y);
+                    } else {
+                        is_complete = false;
+                    }
+                    for (const auto other : ways_of_node[ref.ref()]) {
+                        if (known.insert(other).second) {
+                            chain.push_back(other);
+                        }
+                    }
+                }
+            }
+            if (is_complete && std::hypot(right - left, bottom - top) < TUNNEL_TILES) {
+                complete_tunnels.insert(chain.begin(), chain.end());
+                for (const auto& tile : touched) {
+                    result[tile].insert(chain.begin(), chain.end());
+                }
+            }
+        }
+        return result;
     }
 
     void add_tower(const osmium::OSMObject& object, const osmium::Location& location, const Tiles& wanted) {
@@ -953,6 +1012,9 @@ class Map {
                 out += "<nd ref=\"" + std::to_string(ref.ref()) + "\"/>";
             }
             add_tags(out, way);
+            if (complete_tunnels.count(id)) {
+                out += "<tag k=\"tunnel:complete\" v=\"yes\"/>";
+            }
             out += "</way>";
         }
         for (const auto id : relation_ids.list()) {
@@ -1031,6 +1093,9 @@ public:
             if (is_highway(object)) {
                 add_highway(static_cast<const osmium::Way&>(object), wanted);
             }
+            if (is_road_tunnel(object) && tunnel_ways.add(object)) {
+                tunnels[object.id()] = touched;
+            }
             if (is_bridge_tower(object)) {
                 add_tower(static_cast<const osmium::Way&>(object), wanted);
             }
@@ -1044,6 +1109,14 @@ public:
                 tiles_of_way[object.id()] = touched;
             }
         });
+        for (const auto& [tile, ids] : join_tunnels()) {
+            for (const auto id : ids) {
+                if (tiles_of_way[id].insert(tile).second) {
+                    ways.add(*tunnel_ways.find<osmium::Way>(id));
+                    tiles[tile].ways.add(id);
+                }
+            }
+        }
         std::set<int64_t> areas;
         read(osmium::osm_entity_bits::relation, [&](const osmium::OSMObject& object) {
             const auto& relation = static_cast<const osmium::Relation&>(object);

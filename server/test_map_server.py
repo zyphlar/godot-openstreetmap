@@ -230,6 +230,16 @@ class MapServerTest(unittest.TestCase):
         self.assertEqual("%s %s" % (root.find("node").get("lat"), root.find("node").get("lon")), place(X + 0.5, Y + 0.5).replace("lat=", "").replace("lon=", "").replace('"', ""))
         self.assertEqual(self.geofabrik.downloads, ["/west.pbf"])
 
+    def test_tiles_know_all_of_a_tunnel_that_passes_through(self):
+        nodes = "".join(f'<node id="{id}" {place(X + x, Y + 0.5)}/>' for id, x in [(6, 0.8), (7, 1.2), (8, 2.5), (9, 0.1), (13, 5.5)])
+        ways = "".join('<way id="%d"><nd ref="%d"/><nd ref="%d"/><tag k="highway" v="primary"/>%s</way>' % (id, start, end, '<tag k="tunnel" v="yes"/>' if is_tunnel else "") for id, start, end, is_tunnel in [(30, 6, 7, True), (31, 7, 8, True), (32, 9, 6, False), (33, 8, 13, False)])
+        self.start()
+        self.geofabrik.body = make_extract(make_map(nodes, ways))
+        for x, expected in [(X, ["way10", "way30", "way31", "way32"]), (X + 2, ["way30", "way31", "way33"]), (X + 4, ["way33"])]:
+            root = ElementTree.fromstring(gzip.decompress(self.tile(x)[1]))
+            self.assertEqual(sorted("way" + way.get("id") for way in root.iter("way")), expected)
+            self.assertEqual([way.get("id") for way in root.iter("way") if way.find("tag[@k='tunnel:complete']") is not None], [id[3:] for id in expected if id in ("way30", "way31")])
+
     def test_tiles_with_a_highway_know_the_exits_nearby(self):
         nodes = f'<node id="6" {place(X + 0.2, Y + 0.2)}/><node id="7" {place(X + 3.5, Y + 0.2)}><tag k="highway" v="motorway_junction"/><tag k="ref" v="26&quot;A"/></node><node id="8" {place(X + 5.5, Y + 0.3)}/><node id="9" {place(X + 3.8, Y + 0.4)}/><node id="13" {place(X + 30, Y + 0.3)}/><node id="14" {place(X + 31, Y + 0.3)}/>'
         ways = "".join('<way id="%d"><nd ref="%d"/><nd ref="%d"/><tag k="highway" v="%s"/><tag k="name" v="Not needed"/>%s</way>' % way for way in [(30, 6, 7, "motorway", ""), (31, 7, 8, "motorway", ""), (32, 7, 9, "motorway_link", '<tag k="destination" v="A &amp; B"/>'), (33, 13, 14, "trunk", "")])
