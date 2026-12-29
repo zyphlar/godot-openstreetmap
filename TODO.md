@@ -21,3 +21,11 @@ Keep the simple turning with the camera behind the aircraft. The goal is only to
 ## Loading in flight
 - Keep the picture of the ground from above visible until a tile is ready. Over new areas the land turns into plain brown ground at first, which looks worse than the simple picture, above all from a plane. `horizon.gdshader` hides the simple ground below the whole square of tiles, also below those that are still empty, so it needs to know which tiles are drawn. `show_data` in `tile3d.gd` also shows the ground of a tile several frames before `generate_ground_texture` gives it colors. Swap both at once, or fade from one to the other.
 - Show more gently that tiles are on their way, such as a small symbol on the minimap or a faint outline or shimmer on the tiles themselves. It could tell apart whether the server prepares a place, the download runs or the game builds the tile. Today there's only the text "Loading map, 3 of 9", and only while the tile below the player is missing.
+
+## Building levels
+- Stores with `building:levels=5` can end up with a single level. This happens when a `building:part` with the same height, such as a parking garage, covers only some of the building. `_add_remainder` in `building_parts.gd` then drops the height of the outline, because the height of a building may be that of its highest part. The rest should keep its mapped levels unless something shows that they only belong to the part. Towers above low buildings, such as capitols, still have to work.
+- Handle all level tags as the OSM wiki describes them:
+  - `building:levels` counts the levels above the ground without the roof, and includes the ones that a raised part skips. `building:min_level` is the number of skipped levels. `heights.gd` already does both.
+  - `min_level` and `max_level` number the lowest and highest floor inside, where 0 is the ground floor. They must not raise a building off the ground. Without other height tags, `max_level` + 1 can stand in for `building:levels`. The rare `building:max_level` means the same as `max_level`.
+  - `level` tells where something is inside a building and says nothing about its height.
+  - Test buildings with every combination, also with levels below the ground and lists such as `0;1`.
