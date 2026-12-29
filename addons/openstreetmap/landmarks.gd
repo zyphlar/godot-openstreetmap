@@ -355,7 +355,7 @@ static func _name_canopy(building: Dictionary, landmark: Dictionary, network: Di
 	walls.sort_custom(func(a, b): return a.length > b.length)
 	for wall in walls.slice(0, 2):
 		if wall.length > 4.0*scale:
-			network.signs.append(_wall_sign(wall, 0.5*(building.bottom+building.eave)+building.base, landmark, 0.62*(building.eave-building.bottom)/scale, scale))
+			network.signs.append(_wall_sign(wall, 0.5*(building.bottom+building.eave)+building.get("base", 0.0), landmark, 0.62*(building.eave-building.bottom)/scale, scale))
 
 # The name goes on the longest wall, and walls close to a road count more
 static func _name_wall(building: Dictionary, landmark: Dictionary, network: Dictionary, scale: float):
@@ -379,7 +379,7 @@ static func _name_wall(building: Dictionary, landmark: Dictionary, network: Dict
 		var size = clamp(0.1*building.eave/scale, 0.55, 1.6)
 		if building.eave < 5.0*scale and landmark.name != "":
 			landmark.symbol = ""
-		network.signs.append(_wall_sign(best, building.eave+building.base-(0.9*size+0.35)*scale, landmark, size, scale))
+		network.signs.append(_wall_sign(best, building.eave+building.get("base", 0.0)-(0.9*size+0.35)*scale, landmark, size, scale))
 
 static func _walls(building: Dictionary) -> Array:
 	var result = [ ]
