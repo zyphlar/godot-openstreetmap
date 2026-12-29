@@ -5,6 +5,7 @@ extends RefCounted
 
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Profiles = preload("res://addons/openstreetmap/road_profiles.gd")
+const LevelGround = preload("res://addons/openstreetmap/level_ground.gd")
 
 # Elevation pictures cover this many tiles in each direction, and every pixel becomes one cell of the grid
 const ZOOM = 14
@@ -141,22 +142,37 @@ static func _make_block(tile: Vector2i) -> PackedFloat32Array:
 	return result
 
 # Returns the smooth heights of a tile in units. The scale changes with every row, and neighbors agree at their border
-func _block(offset: Vector2i) -> PackedFloat32Array:
-	if !blocks.has(offset):
-		var heights = _smooth_block(place+offset).duplicate()
+func _block(offset: Vector2i, view: int = 0) -> PackedFloat32Array:
+	var key = Vector3i(offset.x, offset.y, view)
+	if !blocks.has(key):
+		var heights = (level.block(offset, view) if level != null else _smooth_block(place+offset)).duplicate()
 		var i = 0
 		for row in range(CELLS+1):
 			var scale = get_scale.call(place.y+offset.y+float(row)/CELLS)
 			for column in range(CELLS+1):
 				heights[i] *= scale
 				i += 1
-		blocks[offset] = heights
-	return blocks[offset]
+		blocks[key] = heights
+	return blocks[key]
 
-# Returns the height of the ground before roads change it, for any place in units from the corner of this tile
-func natural_at(p: Vector2) -> float:
+# Pass the maps of this tile and its neighbors by their offset to level the sea and airfields
+var level = null
+
+func set_maps(maps: Dictionary, scale: float):
+	# A function of this object would keep both of them forever
+	level = LevelGround.new(maps, size, scale, _raw_block.bind(place))
+
+static func _raw_block(offset: Vector2i, center: Vector2i) -> PackedFloat32Array:
+	return _smooth_block(center+offset)
+
+# Returns the height of the ground before roads change it, for any place in units from the corner of this tile. Use the view of a corner for everything that neighbors solve together
+func natural_at(p: Vector2, view: int = 0) -> float:
 	var offset = Vector2i((p/size).floor())
-	return sample(_block(offset), p-size*Vector2(offset), size)
+	return sample(_block(offset, view), p-size*Vector2(offset), size)
+
+# Tells which maps the view of a corner uses
+func level_key(view: int) -> Array:
+	return level.key_of(view) if level != null else [ ]
 
 func lowest() -> float:
 	return 0.0 if grid.is_empty() else Array(grid).min()
@@ -189,9 +205,10 @@ class View:
 	var profiles : Dictionary
 	var roads : Roads
 	var terrain
+	var number : int
 
 	func smooth_at(p: Vector2) -> float:
-		return terrain.shape_at(p, roads.near(p))
+		return terrain.shape_at(p, roads.near(p), number)
 
 # Heights of the roads in meters above the sea, by way id
 var profiles = { }
@@ -237,6 +254,7 @@ func corner_view(i: int) -> View:
 	var view = View.new()
 	view.profiles = corners[i]
 	view.terrain = self
+	view.number = i+1
 	view.roads = Roads.new(Profiles.strips(maps[0], maps[1], maps[2], corners[i], units, Rect2(-size*Vector2.ONE, 3.0*size*Vector2.ONE)), roads.margin)
 	return view
 
@@ -263,8 +281,8 @@ func _corner_height(at: Vector2i) -> float:
 		beyond[at] = smooth_at(size/CELLS*Vector2(at))
 	return beyond[at]
 
-func shape_at(p: Vector2, strips: Array) -> float:
-	var natural = natural_at(p)
+func shape_at(p: Vector2, strips: Array, view: int = 0) -> float:
+	var natural = natural_at(p, view)
 	var best = 0.0
 	var lowest = INF
 	var shares = [ ]

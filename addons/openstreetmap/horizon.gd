@@ -19,6 +19,8 @@ const ROCK = Color(0.45, 0.4, 0.32)
 const WATER = Color(0.15, 0.68, 0.95)
 # The simple ground lies this far below the tiles and reaches this far under their edges, in units
 const SINK = 2.0
+# Pictures of the ground have this color where the sea is, see cut_map.cpp
+const SEA = 0x3c7a9f
 const OVERLAP = 6.0
 
 # Cameras need at least this far distance to show all of it
@@ -147,6 +149,12 @@ static func build_mesh(target: Dictionary):
 	var cell = Terrain.TILES*osm.TILE_SIZE/CELLS
 	var corner = target.place-RINGS*Vector2i.ONE
 	var images = { }
+	var seas = { }
+	for p in target.ground:
+		var image = Image.new()
+		if image.load_png_from_buffer(FileAccess.get_file_as_bytes(osm.ground_file(p))) == OK:
+			image.convert(Image.FORMAT_RGB8)
+			seas[p] = image
 	for p in target.stored:
 		var image = Terrain.load_picture(p.x, p.y)
 		if image != null:
@@ -156,7 +164,7 @@ static func build_mesh(target: Dictionary):
 	for row in range(wide):
 		var scale = osm.scale_at(Terrain.TILES*(corner.y+float(row)/CELLS))
 		for column in range(wide):
-			var height = _height_at(images, corner, column, row)
+			var height = 0.0 if _is_sea(seas, corner, column, row) else _height_at(images, corner, column, row)
 			is_wet.append(int(height <= 0.0))
 			points.append(Vector3(cell*column, max(height, 0.0)*scale-SINK, cell*row))
 	var normals = PackedVector3Array()
@@ -188,6 +196,13 @@ static func build_mesh(target: Dictionary):
 	arrays[Mesh.ARRAY_INDEX] = indexes
 	target.mesh = ArrayMesh.new()
 	target.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+static func _is_sea(seas: Dictionary, corner: Vector2i, column: int, row: int) -> bool:
+	var place = corner+Vector2i(column, row)/CELLS
+	if !seas.has(place):
+		return false
+	var step = seas[place].get_width()/CELLS
+	return seas[place].get_pixelv(step*(Vector2i(column, row)-CELLS*(place-corner))).to_rgba32() >> 8 == SEA
 
 # Corners between two pictures use the first one that's stored, and count as low land without any
 static func _height_at(images: Dictionary, corner: Vector2i, column: int, row: int) -> float:

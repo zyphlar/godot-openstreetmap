@@ -67,7 +67,7 @@ TILE_ZOOM = 16
 # Blocks have this many tiles on each side
 SPLIT = 8
 # Raise this when cut_map.cpp changes what it writes, and the server cuts all blocks again
-BLOCK_FORMAT = 5
+BLOCK_FORMAT = 6
 REGION_TILES = 1 << (TILE_ZOOM - REGION_ZOOM)
 # Regions get prepared before visitors reach them, at this many tiles from their border
 TILES_AHEAD = 6
@@ -308,7 +308,7 @@ def make_plain_picture(size, color):
 
 
 # The size and the color of water in cut_map.cpp
-EMPTY_GROUND = make_plain_picture(512, (60, 122, 158))
+EMPTY_GROUND = make_plain_picture(512, (60, 122, 159))
 
 
 class Maps:

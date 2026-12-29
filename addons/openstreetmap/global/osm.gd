@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 53
+const TWM_VERSION = 54
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -585,7 +585,11 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var hills = null
 	if terrain:
 		hills = Terrain.new(Vector2i(x, y), TILE_SIZE, scale_at)
-		hills.set_roads(RoadProfiles.build(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, Vector2i(x, y), hills.natural_at), bridge_map.ways, bridge_map.nodes, bridge_map.cells, scale)
+		var maps = { Vector2i.ZERO: map }
+		for neighbor in neighbor_maps(map):
+			maps[Vector2i(neighbor.x-x, neighbor.y-y)] = neighbor
+		hills.set_maps(maps, scale)
+		hills.set_roads(RoadProfiles.build(bridge_map.ways, bridge_map.nodes, bridge_map.cells, TILE_SIZE, scale, Vector2i(x, y), hills), bridge_map.ways, bridge_map.nodes, bridge_map.cells, scale)
 	var areas = Areas.build(map.ways, map.relations, nodes, rect, rings, scale, map.is_sea, map.around)
 	# Lanes line up with the roads this far beyond the border
 	var near = rect.grow(ROAD_REACH*scale)

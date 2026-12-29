@@ -48,8 +48,9 @@ constexpr int PICTURE_ZOOM = 14;
 constexpr int PICTURE_TILES = 1 << (TILE_ZOOM - PICTURE_ZOOM);
 constexpr int PICTURE_PIXELS = 512;
 // Later ones cover the earlier ones
-enum Ground : uint8_t { LAND, FIELD, SAND, GRASS, WOOD, PAVED, WATER, SMALL_ROAD, ROAD, ROOF, DARK_ROOF, RED_ROOF, GROUND_COUNT };
-constexpr uint8_t GROUND_COLORS[GROUND_COUNT][3] = {{102, 122, 71}, {139, 134, 84}, {190, 176, 132}, {92, 128, 60}, {52, 78, 40}, {120, 120, 116}, {60, 122, 158}, {128, 126, 122}, {88, 88, 90}, {158, 154, 148}, {112, 108, 106}, {138, 104, 90}};
+// Looks like water, and horizon.gd finds the sea by this color
+enum Ground : uint8_t { LAND, FIELD, SAND, GRASS, WOOD, PAVED, WATER, SMALL_ROAD, ROAD, ROOF, DARK_ROOF, RED_ROOF, SEA, GROUND_COUNT };
+constexpr uint8_t GROUND_COLORS[GROUND_COUNT][3] = {{102, 122, 71}, {139, 134, 84}, {190, 176, 132}, {92, 128, 60}, {52, 78, 40}, {120, 120, 116}, {60, 122, 158}, {128, 126, 122}, {88, 88, 90}, {158, 154, 148}, {112, 108, 106}, {138, 104, 90}, {60, 122, 159}};
 
 struct TooMuch {};
 
@@ -376,7 +377,7 @@ public:
             std::sort(borders.begin(), borders.end());
             for (size_t i = 0; i + 1 < borders.size(); i++) {
                 if (borders[i + 1] - borders[i] > 0.01 && is_sea({left + 0.5 * (borders[i] + borders[i + 1]) / SCALE, place})) {
-                    fill_row(y, borders[i], borders[i + 1], WATER);
+                    fill_row(y, borders[i], borders[i + 1], SEA);
                 }
             }
         }

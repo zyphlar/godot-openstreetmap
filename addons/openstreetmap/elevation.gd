@@ -184,7 +184,7 @@ static func build_tile(ways: Dictionary, nodes: Dictionary, cells: Dictionary, s
 		var corner = CORNERS[i]
 		var own = ways_at_corner(ways, cells, corner)
 		# Tiles at the edge of the stored maps may know fewer ways
-		var key = [ "bridges", place+corner, hash(own.keys()), hash(own.keys().map(func(id): return tunnel_ids.get(id))) ]
+		var key = [ "bridges", place+corner, hash(own.keys()), hash(own.keys().map(func(id): return tunnel_ids.get(id))), terrain.level_key(i+1) if terrain != null else [ ] ]
 		views.append(solve_once(key, build.bind(own, nodes, Rect2(size*Vector2(corner-Vector2i.ONE), 2.0*size*Vector2.ONE), scale, tunnel_ids, terrain.corner_view(i) if terrain != null else null)))
 	var result = { }
 	for id in ways:

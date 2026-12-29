@@ -66,15 +66,16 @@ static func _length_of(tags: Dictionary) -> float:
 	return LENGTHS.get(tags.highway.trim_suffix("_link"), OTHER_LENGTH)*(0.6 if tags.highway.ends_with("_link") else 1.0)
 
 # Returns the profiles of a tile by way id, and those of its four corners. Tiles that share a corner get the same result there, and each tile blends its corners
-static func build(ways: Dictionary, nodes: Dictionary, cells: Dictionary, size: float, scale: float, place: Vector2i, natural_at: Callable) -> Dictionary:
+static func build(ways: Dictionary, nodes: Dictionary, cells: Dictionary, size: float, scale: float, place: Vector2i, terrain) -> Dictionary:
 	var own = { }
 	for id in ways:
 		if has_profile(ways[id]):
 			own[id] = ways[id]
 	var corners = [ ]
-	for corner in Elevation.CORNERS:
+	for i in range(Elevation.CORNERS.size()):
+		var corner = Elevation.CORNERS[i]
 		var known = Elevation.ways_at_corner(own, cells, corner)
-		corners.append(Elevation.solve_once([ "roads", place+corner, hash(known.keys()) ], _solve.bind(known, nodes, scale, natural_at)))
+		corners.append(Elevation.solve_once([ "roads", place+corner, hash(known.keys()), terrain.level_key(i+1) ], _solve.bind(known, nodes, scale, terrain.natural_at.bind(i+1))))
 	var tile = { }
 	for id in own:
 		var views = corners.map(func(corner): return corner.get(id))
