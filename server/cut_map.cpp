@@ -37,7 +37,7 @@ constexpr int HIGHWAY_REACH = 6;
 constexpr double HIGHWAY_METERS = 2200;
 constexpr const char* HIGHWAYS[] = {"motorway", "motorway_link", "trunk", "trunk_link"};
 // The tags that signs need
-constexpr const char* HIGHWAY_TAGS[] = {"highway", "oneway", "junction:ref", "maxspeed", "turn:lanes", "destination", "destination:ref", "destination:ref:to", "destination:street", "destination:lanes", "destination:ref:lanes", "destination:ref:to:lanes", "destination:street:lanes"};
+constexpr const char* HIGHWAY_TAGS[] = {"highway", "oneway", "junction:ref", "maxspeed", "turn:lanes", "destination", "destination:ref", "destination:ref:to", "destination:street", "destination:lanes", "destination:ref:lanes", "destination:ref:to:lanes", "destination:street:lanes", "destination:symbol", "destination:symbol:lanes"};
 
 // Bridges need to know their towers from this many tiles away, and what the game reads of them
 constexpr int TOWER_REACH = HIGHWAY_REACH;

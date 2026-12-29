@@ -10,6 +10,7 @@ const Surface = preload("res://addons/openstreetmap/road_surface.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 const Garages = preload("res://addons/openstreetmap/garages.gd")
+const SmallSigns = preload("res://addons/openstreetmap/small_signs.gd")
 const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd")
 const Structures = preload("res://addons/openstreetmap/bridge_structures.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
@@ -173,6 +174,9 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 		if rect.has_point(nodes[ref]):
 			_add_one_way_signs(network, junctions[ref], nodes[ref], pieces, scale, drive_on_left)
 	_add_guide_signs(network, ends, node_tags, nodes, rect, pieces, raised, scale, highways)
+	var is_free = func(position, height): return !_is_on_road(position, pieces, network.junctions, height, 3.0*scale)
+	SmallSigns.add_speeds(network.signs, ends, nodes, rect, scale, drive_on_left, is_free)
+	SmallSigns.add_bridge_names(network.signs, pieces, rect, scale)
 	Garages.build(network, pieces, buildings, rect, scale, terrain)
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale)
 	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale, terrain)
@@ -182,7 +186,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	_order_footways(pieces, scale)
 	for piece in pieces+rails:
 		if piece.visible.has(1):
-			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "shifts", "curves", "serial", "full_length", "is_merge", "is_split", "is_side", "start_tangent", "end_tangent", "elevation", "profile", "area", "guide", "box", "extra_stations", "terrain" ]:
+			for key in [ "tiles", "refs", "points", "distances", "vertex_offsets", "start_bounds", "end_bounds", "base_bounds", "shifts", "curves", "serial", "full_length", "is_merge", "is_split", "is_side", "start_tangent", "end_tangent", "elevation", "profile", "area", "guide", "advised", "box", "extra_stations", "terrain" ]:
 				piece.erase(key)
 			if terrain == null:
 				piece.erase("grounds")
@@ -376,6 +380,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		tiles = tiles,
 		level = level,
 		guide = Guides.parse(tags) if level == ROAD else null,
+		advised = SmallSigns.parse_speed(tags.get("maxspeed:advisory", "")),
 		turns = Array(tags.get("turn:lanes:forward", tags.get("turn:lanes", "")).split("|")),
 		routes = Array(tags.get("ref", "").split(";", false)).map(func(route): return route.strip_edges()),
 		is_roundabout = tags.get("junction", "") in [ "roundabout", "circular" ],

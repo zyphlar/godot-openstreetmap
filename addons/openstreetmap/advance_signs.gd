@@ -156,7 +156,7 @@ static func plan(highways: Dictionary, scale: float) -> Array:
 					for panel in exits[entry[1]].panels:
 						rows.append([ _name_of(panel), distance_text(target+entry[0], highways.uses_miles, true) ])
 				panels = [ panels[0] ]
-				panels[0].merge({ exit = "", refs = [ ], to = [ ], streets = [ ], places = [ ], list = rows, is_only = false, is_left = false, arrows = [ ] }, true)
+				panels[0].merge({ exit = "", refs = [ ], to = [ ], streets = [ ], places = [ ], services = [ ], list = rows, is_only = false, is_left = false, arrows = [ ] }, true)
 			else:
 				for panel in panels:
 					panel.distance = distance_text(target, highways.uses_miles)

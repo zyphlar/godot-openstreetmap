@@ -23,6 +23,8 @@ const MAX_PANELS = 4
 const SPLIT_AHEAD = 1000.0
 # Mappers write this for lanes that lead nowhere special
 const NO_PLACES = [ "", "none" ]
+# Blue plates for the values of destination:symbol, and the others only repeat what the names say
+const SERVICES = { "hospital": "H", "parking": "P", "fuel": "GAS", "food": "FOOD", "restaurant": "FOOD", "lodging": "LODGING", "hotel": "LODGING", "camping": "CAMPING", "camp_site": "CAMPING", "caravan_site": "CAMPING", "airport": "AIRPORT", "info": "INFO", "information": "INFO", "train_station": "TRAIN", "ferry": "FERRY" }
 # The small sign between a highway and its exit stands where they are this far apart
 const GORE_WIDTH = 2.6
 
@@ -30,6 +32,10 @@ const GORE_WIDTH = 2.6
 static func parse(tags: Dictionary):
 	var whole = _destination(func(key): return tags.get(key+":forward", tags.get(key, "")))
 	whole.exit = tags.get("junction:ref", "")
+	whole.services = [ ]
+	for symbol in (tags.get("destination:symbol:forward", tags.get("destination:symbol", ""))+";"+tags.get("destination:symbol:lanes", "").replace("|", ";")).split(";", false):
+		if SERVICES.has(symbol) and !(SERVICES[symbol] in whole.services):
+			whole.services.append(SERVICES[symbol])
 	var values = { }
 	var count = 0
 	for key in [ "destination", "destination:street", "destination:ref", "destination:ref:to" ]:
@@ -280,7 +286,7 @@ static func _lane_panels(piece, branches: Array, ahead: Array, find_names: Calla
 		var next = group.next
 		if next != null and next.is_exit and next.exit != "":
 			var whole = next.guide.whole
-			panel.merge({ refs = next.refs, to = whole.to, streets = whole.streets, places = whole.places, exit = next.exit, distance = next.text, meters = next.distance, arrows = [ ], side = next.side, is_left = next.side < 0 }, true)
+			panel.merge({ refs = next.refs, to = whole.to, streets = whole.streets, places = whole.places, services = whole.services, exit = next.exit, distance = next.text, meters = next.distance, arrows = [ ], side = next.side, is_left = next.side < 0 }, true)
 		elif next != null and panel.refs.is_empty() and panel.to.is_empty():
 			panel.merge({ refs = next.refs, to = next.guide.whole.to }, true)
 		if panel.refs.is_empty() and (next == null or !next.is_exit) and !is_named:

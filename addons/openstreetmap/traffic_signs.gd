@@ -131,6 +131,10 @@ func build(data) -> Mesh:
 			add_railway_sign(traffic_sign, network.yellow_center)
 		elif traffic_sign.kind == "exit":
 			add_exit_sign(text, traffic_sign, network.yellow_center)
+		elif traffic_sign.kind == "advised_speed":
+			add_advised_speed(text, dark_text, traffic_sign, network.yellow_center)
+		elif traffic_sign.kind == "bridge_name":
+			add_bridge_name(text, traffic_sign, network.yellow_center)
 		elif traffic_sign.kind == "one_way":
 			add_one_way_sign(traffic_sign.turn, traffic_sign.stack, network.yellow_center)
 		elif traffic_sign.kind == "no_entry":
@@ -390,6 +394,8 @@ func get_guide_rows(panel, is_american: bool) -> Array:
 			rows.append(get_shield_items(parts)+[ { text = entry[1], shield = "" } ])
 		else:
 			rows.append([ { text = SignNames.shorten(entry[0]) if is_american else entry[0], shield = "" }, { text = entry[1], shield = "" } ])
+	if !panel.get("services", [ ]).is_empty():
+		rows.append(panel.services.map(func(service): return { text = service, shield = "service" }))
 	if panel.has("distance"):
 		rows.append([ { text = panel.distance, shield = "" } ])
 	rows = rows.filter(func(row): return !row.is_empty())
@@ -530,9 +536,43 @@ func add_exit_sign(text: Letters, exit_sign, is_american: bool):
 		add_guide_text(text, letters[i], middle+Vector3(0, 0.5*size.y-0.075-(i+0.5)*ROW_HEIGHT, 0))
 	add_arrow(middle+Vector3(0, -0.5*size.y+0.075+0.55*ROW_HEIGHT, 0.09), exit_sign.side*0.25*PI)
 
+# American ones are yellow and tell exits apart from curves, and others are blue
+func add_advised_speed(text: Letters, dark_text: Letters, speed_sign, is_american: bool):
+	var lines = [ [ speed_sign.speed.number, 1.7 ] ]
+	if is_american:
+		lines.append([ "MPH" if speed_sign.speed.is_miles else "km/h", 0.8 ])
+		if speed_sign.is_exit:
+			lines.push_front([ "EXIT", 1.0 ])
+	var width = 0.0
+	var height = 0.25
+	for line in lines:
+		line.append(Text.get_text(line[0]))
+		width = max(width, line[1]*line[2].width)
+		height += 0.62*line[1]
+	var size = Vector2(width+0.35, height)
+	var middle = Vector3(0, 1.8+0.5*height, 0)
+	add_box(Vector3(0, 0.5*(1.8+height), -0.1), Vector3(0.09, 1.8+height, 0.09), POLE)
+	add_box(middle, Vector3(size.x, size.y, 0.06), POLE)
+	add_rectangle(middle+Vector3(0, 0, 0.04), size, SIGN_BLACK if is_american else SIGN_WHITE)
+	add_rectangle(middle+Vector3(0, 0, 0.05), size-Vector2(0.08, 0.08), SIGN_YELLOW if is_american else SIGN_BLUE)
+	var y = middle.y+0.5*height-0.12
+	for line in lines:
+		(dark_text if is_american else text).add(line[2], frame*Transform3D(Basis().scaled(line[1]*Vector3.ONE), Vector3(0, y-0.31*line[1], 0.09)))
+		y -= 0.62*line[1]
+
+# Hangs on the railing of a bridge above a freeway
+func add_bridge_name(text: Letters, name_sign, is_american: bool):
+	var letters = Text.get_text(SignNames.shorten(name_sign.name) if is_american else name_sign.name)
+	add_guide_plate(Vector3.ZERO, Vector2(GUIDE_TEXT_SIZE*letters.width+0.6, ROW_HEIGHT+0.25), NAME_GREEN if is_american else NAME_BLUE)
+	add_guide_text(text, letters, Vector3.ZERO)
+
 # Interstates and US highways have pointed shields, and other American routes have ovals
 func add_shield(center: Vector3, kind: String, width: float, is_american: bool):
 	var size = Vector2(width, ROW_HEIGHT-0.04)
+	if kind == "service":
+		add_rectangle(center+Vector3(0, 0, 0.087), size, SIGN_WHITE)
+		add_rectangle(center+Vector3(0, 0, 0.093), size-Vector2(0.07, 0.07), SIGN_BLUE)
+		return
 	if !is_american:
 		add_rectangle(center+Vector3(0, 0, 0.09), size, SIGN_WHITE)
 		return

@@ -9,8 +9,5 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 
-## Smaller freeway signs
-- Draw signs for advised speeds on ramps, services such as hospitals and lodging, and streets that cross above a freeway, where OSM has them.
-
 ## Better parking
 - Open underground garages that have a tunnel of their own from the street, because only those beside a street tunnel have a room now.
