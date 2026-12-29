@@ -100,6 +100,7 @@ const Railways = preload("res://addons/openstreetmap/railways.gd")
 const AdvanceSigns = preload("res://addons/openstreetmap/advance_signs.gd")
 const BridgeStructures = preload("res://addons/openstreetmap/bridge_structures.gd")
 const VehiclePlaces = preload("res://addons/openstreetmap/vehicle_places.gd")
+const BikeRacks = preload("res://addons/openstreetmap/bike_racks.gd")
 
 # The maps that were read last, because tiles also need the maps of their neighbors
 var recent_maps = [ ]
@@ -587,6 +588,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 		for i in range(list.size()-1, -1, -1):
 			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):
 				list.remove_at(i)
+	network.racks = BikeRacks.find_racks(network, nodes, map.node_tags, map.ways, rect, scale, buildings).filter(func(rack): return !network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(rack.position, area)))
 	network.erase("tunnel_areas")
 	var parking = Parking.build(map.ways, map.relations, nodes, map.node_tags, rect, scale)
 	network.signs.append_array(parking.parking_signs)
@@ -598,7 +600,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	network.lots.append_array(airfields.lots)
 	network.field_lines = airfields.field_lines
 	network.pads = airfields.pads
-	network.vehicles = airfields.vehicles+cars+VehiclePlaces.build(network, nodes, map.node_tags, map.ways, rect, scale, buildings)
+	network.vehicles = airfields.vehicles+cars+VehiclePlaces.build(network, rect, scale)
 	network.vehicles.append_array(AirportPlaces.build(map, neighbor_maps(map), TILE_SIZE, units_per_meter))
 	# Center lines are yellow in the Americas and white almost everywhere else
 	network.yellow_center = position.x < -30

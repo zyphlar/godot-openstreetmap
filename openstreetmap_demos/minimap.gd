@@ -289,8 +289,9 @@ func _draw():
 	for vehicle in get_tree().get_nodes_in_group("vehicles"):
 		var at = to_screen(Vector2(vehicle.position.x, vehicle.position.z))
 		if vehicle != driver.body and (Rect2(Vector2.ZERO, size).grow(-8).has_point(at) if is_large else at.distance_to(0.5*size) < 0.5*size.x-8):
-			draw_circle(at, 6.0, Color.WHITE, true, -1.0, true)
-			draw_circle(at, 4.5, VEHICLE, true, -1.0, true)
+			var radius = 2.5 if vehicle.is_in_group("bicycles") else 4.5
+			draw_circle(at, radius+1.5, Color.WHITE, true, -1.0, true)
+			draw_circle(at, radius, VEHICLE, true, -1.0, true)
 			if is_large:
 				draw_string(get_theme_default_font(), at+Vector2(9, 5), get_label(vehicle), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.1, 0.1, 0.1))
 	if driver.body != null:

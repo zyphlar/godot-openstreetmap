@@ -53,10 +53,16 @@ func make_model(mesh: Mesh) -> MultiMeshInstance3D:
 	add_child(node)
 	return node
 
+func _ready():
+	# Parked bicycles stand too close together to steer around them
+	for other in get_tree().get_nodes_in_group("bicycles"):
+		if other != self:
+			add_collision_exception_with(other)
+
 func _init():
 	mass = 90.0
 	collision_mask = SOLID_LAYERS
-	for group in [ "vehicles", "traffic_obstacles" ]:
+	for group in [ "vehicles", "bicycles", "traffic_obstacles" ]:
 		add_to_group(group)
 	physics_material_override = PhysicsMaterial.new()
 	physics_material_override.friction = 0.0

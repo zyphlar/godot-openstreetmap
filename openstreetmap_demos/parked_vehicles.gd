@@ -3,6 +3,7 @@ extends Node
 # Puts a vehicle on every place that the tiles around the player have for one, and removes those that stay behind
 
 const Driver = preload("res://openstreetmap_demos/driver.gd")
+const BikeRacks = preload("res://addons/openstreetmap/bike_racks.gd")
 const Car = preload("res://openstreetmap_demos/car/car_base.tscn")
 const KINDS = {
 	"helicopter": preload("res://openstreetmap_demos/aircraft/helicopter.gd"), "biplane": preload("res://openstreetmap_demos/aircraft/biplane.gd"),
@@ -11,6 +12,10 @@ const KINDS = {
 const PAINTS = [ Color(0.75, 0.75, 0.74), Color(0.05, 0.05, 0.06), Color(0.35, 0.37, 0.4), Color(0.45, 0.04, 0.04), Color(0.05, 0.12, 0.32), Color(0.08, 0.2, 0.13), Color(0.6, 0.3, 0.06) ]
 # Small vehicles farther away than this aren't drawn, in units. Raise these on fast computers
 const VIEW_DISTANCES = { "car": 260.0, "bicycle": 130.0 }
+# One of this many bike racks has a bicycle, which others do in every game
+const RACK_SHARE = 3
+# Bicycles only exist this close to the player, in units
+const BICYCLE_REACH = 170.0
 # Seconds between two checks
 const INTERVAL = 0.5
 
@@ -19,6 +24,7 @@ var vehicles = { }
 # Vehicles that stay frozen until the player comes closer and the ground below them is solid
 var distant = { }
 var waited = 0.0
+var game = randi()
 
 @onready var map = get_node("../Map")
 @onready var driver = get_node("../Driver")
@@ -30,7 +36,7 @@ func _physics_process(delta):
 	waited = 0.0
 	for id in vehicles.keys():
 		var node = vehicles[id]
-		if node != driver.body and !is_near(node.position):
+		if node != driver.body and !(is_close(node.position) if id.begins_with("bicycle/") else is_near(node.position)):
 			node.queue_free()
 			vehicles.erase(id)
 			distant.erase(id)
@@ -47,6 +53,23 @@ func _physics_process(delta):
 			var position = tile.position+Vector3(place.position.x, 0, place.position.y)
 			if !vehicles.has(place.id) and is_near(position):
 				add_vehicle(place, position)
+		add_bicycles(tile)
+
+func add_bicycles(tile):
+	var center = Vector2(map.center.x-tile.position.x, map.center.y-tile.position.z)
+	if center.distance_to(center.clamp(Vector2.ZERO, osm.TILE_SIZE*Vector2.ONE)) > BICYCLE_REACH:
+		return
+	for rack in tile.data.road_network.racks:
+		var number = hash([ game, rack.id ])
+		var id = "bicycle/"+rack.id
+		if number%RACK_SHARE != 0 or vehicles.has(id) or rack.kind == "locker" or rack.position.distance_to(center) > BICYCLE_REACH:
+			continue
+		var place = BikeRacks.bicycle_place(rack, number/RACK_SHARE, tile.data.road_network.scale)
+		add_vehicle(place.merged({ kind = "bicycle", id = id }), tile.position+Vector3(place.position.x, 0, place.position.y))
+
+# Bicycles that a player leaves behind go away a little later than new ones appear
+func is_close(position: Vector3) -> bool:
+	return Vector2(position.x, position.z).distance_to(map.center) < 1.2*BICYCLE_REACH
 
 # Everything farther away may lose the ground below it
 func is_near(position: Vector3) -> bool:
