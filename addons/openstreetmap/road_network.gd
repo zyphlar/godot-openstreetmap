@@ -1587,6 +1587,7 @@ static func _open_ground(network, pieces, junctions, nodes, raised, rect, scale,
 	var cuttings = Cuttings.build(openings, tunnels, rect, scale, INF if terrain == null else Cuttings.ROOM*scale)
 	network.ground = cuttings.ground
 	network.cutting_walls = cuttings.walls
+	network.openings = openings.map(func(area): return area.outline)
 
 # Lists the pieces that meet at every node
 static func _links(pieces) -> Dictionary:

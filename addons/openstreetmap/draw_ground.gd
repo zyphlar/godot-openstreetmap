@@ -42,6 +42,8 @@ static func build(data) -> Dictionary:
 	for area in [ [ "grass", LAWN ], [ "wild_grass", WILD_GRASS ], [ "water", WATER ] ]:
 		for polygon in data.get(area[0], [ ]):
 			add_polygon(picture, polygon, area[1])
+	for shore in data.road_network.shores if data.has("road_network") else [ ]:
+		add_polygon(picture, shore, BARE)
 	for building in data.get("buildings", [ ]):
 		if building.bottom <= 1.0:
 			for piece in building.pieces:

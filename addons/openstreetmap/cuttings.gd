@@ -27,14 +27,8 @@ static func build(openings: Array, tunnels: Array, rect: Rect2, scale: float, ro
 	var below = tunnels.filter(func(area): return _box(area.outline).intersects(rect))
 	if near.is_empty() and below.is_empty():
 		return result
-	var corners = PackedVector2Array([ rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y) ])
 	var merged = _merge(near.map(func(area): return area.outline))
-	var pieces = Geometry.polygon_pieces(corners, merged.outlines)
-	for island in merged.islands:
-		pieces.append_array(Geometry2D.intersect_polygons(island, corners))
-	for piece in pieces:
-		for index in Geometry2D.triangulate_polygon(piece):
-			result.ground.append(piece[index])
+	result.ground = open_ground(near.map(func(area): return area.outline), rect, merged)
 	var open_floors = _floor_grid(near)
 	var covered_floors = _floor_grid(below)
 	var ceiling = -SLAB*scale
@@ -44,6 +38,19 @@ static func build(openings: Array, tunnels: Array, rect: Rect2, scale: float, ro
 	for edges in covers.outlines+covers.islands:
 		_add_walls(result.walls, edges, covered_floors, open_floors, rect, ceiling, null, room)
 	_add_steps(result.walls, near, open_floors, rect)
+	return result
+
+# Returns the triangles of a flat tile without the outlines, which may overlap
+static func open_ground(outlines: Array, rect: Rect2, merged = null) -> PackedVector2Array:
+	merged = _merge(outlines) if merged == null else merged
+	var corners = PackedVector2Array([ rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y) ])
+	var pieces = Geometry.polygon_pieces(corners, merged.outlines)
+	for island in merged.islands:
+		pieces.append_array(Geometry2D.intersect_polygons(island, corners))
+	var result = PackedVector2Array()
+	for piece in pieces:
+		for index in Geometry2D.triangulate_polygon(piece):
+			result.append(piece[index])
 	return result
 
 const CELL = 10.0

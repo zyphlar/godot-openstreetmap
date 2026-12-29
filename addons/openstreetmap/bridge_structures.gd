@@ -5,6 +5,7 @@ extends RefCounted
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Network = preload("res://addons/openstreetmap/road_network.gd")
+const Shores = preload("res://addons/openstreetmap/shores.gd")
 const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
 
 # Other values look like a plain beam bridge
@@ -586,7 +587,7 @@ static func _add_leg(builder, station, side, top, edge, size, kind = STEEL, is_o
 	var ground = builder.ground_at(Vector2(foot.x, foot.z))
 	var pier = { position = Vector2(foot.x, foot.z), direction = Vector2(station.normal.y, -station.normal.x), height = max(station.low-ground, builder.scale), width = size*builder.scale }
 	var is_blocked = builder.blocks_road.call(pier)
-	foot.y = max(ground, station.low-DECK*builder.scale) if is_blocked else ground
+	foot.y = max(ground, station.low-DECK*builder.scale) if is_blocked else ground-Shores.DEPTH*builder.scale
 	builder.add(foot, Vector3(foot.x, top, foot.z), size, station.normal, kind, !is_blocked)
 
 # Long arches rise above the deck, and short ones carry it from below

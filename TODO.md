@@ -17,9 +17,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Leave out lane lines for a stretch where a transition is too complex, because no lines look better than wrong ones.
 - Draw bike lanes and paths the way they're mapped, such as painted, buffered, separated by posts or curbs, or shared with cars or pedestrians.
 
-## Lower rivers
-- Draw rivers and other water at least a few inches below the ground around them, and lower the ground beneath. Many rivers are mapped with `layer=-1` and lie in a bed.
-
 ## Better parking
 - Make parking garages drivable. Aisles on an upper level (`layer` or `level`) lie on the ground now, and belong on their floor inside the building with ramps between the floors. Check first which garages are only mapped wrong.
 - Open underground garages. The entrance tunnel has to branch into the aisles with `layer=-1` and into the parking area around them, which needs a floor, walls and a ceiling.

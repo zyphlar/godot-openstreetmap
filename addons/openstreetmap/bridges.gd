@@ -6,6 +6,7 @@ const Terrain = preload("res://addons/openstreetmap/terrain.gd")
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
+const Shores = preload("res://addons/openstreetmap/shores.gd")
 const Structures = preload("res://addons/openstreetmap/bridge_structures.gd")
 
 @export var material : Material
@@ -245,6 +246,8 @@ static func add_curtain(surface, from: Vector3, to: Vector3, middle: Vector3, de
 	add_quad(surface, from, to, Vector3(to.x, wall_bottom(to.y+SINK*scale, deck, scale), to.z), Vector3(from.x, wall_bottom(from.y+SINK*scale, deck, scale), from.z), DECK_COLOR, outside)
 
 static func add_pier(surface, pier, scale: float):
+	# Piers reach down to the water, which lies lower than the ground
+	var foot = Vector3(0, -Shores.DEPTH*scale, 0)
 	var along = 0.5*Network.PIER_SIZE*scale*Vector3(pier.direction.x, 0, pier.direction.y)
 	var across = 0.5*pier.width*Vector3(-pier.direction.y, 0, pier.direction.x)
 	var center = Vector3(pier.position.x, 0, pier.position.y)
@@ -253,7 +256,7 @@ static func add_pier(surface, pier, scale: float):
 		for side in [ -1, 1 ]:
 			var a = center+side*axes[0]-axes[1]
 			var b = center+side*axes[0]+axes[1]
-			add_quad(surface, a, b, b+up, a+up, DECK_COLOR, side*axes[0].normalized())
+			add_quad(surface, a+foot, b+foot, b+up, a+up, DECK_COLOR, side*axes[0].normalized())
 
 static func add_beam(surface, beam):
 	var color = BEAM_COLORS[beam.kind]

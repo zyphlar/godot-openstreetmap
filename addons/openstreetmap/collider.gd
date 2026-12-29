@@ -40,11 +40,13 @@ func update_data(data):
 
 # Tiles call this outside the main thread, so it only returns the faces
 func build(data) -> Dictionary:
-	return { ground = ground_faces(data.road_network.ground, data.terrain), bridges = Bridges.collision_faces(data.road_network, data.terrain) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data) if walls else PackedVector3Array(), roofs = roof_faces(data.buildings) if walls else PackedVector3Array() }
+	return { ground = ground_faces(data.road_network, data.terrain), bridges = Bridges.collision_faces(data.road_network, data.terrain) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data) if walls else PackedVector3Array(), roofs = roof_faces(data.buildings) if walls else PackedVector3Array() }
 
-static func ground_faces(triangles: PackedVector2Array, terrain) -> PackedVector3Array:
-	var faces = PackedVector3Array()
-	if triangles.is_empty() and !terrain.grid.is_empty():
+# Returns no triangles for flat tiles without openings and water
+static func ground_faces(network: Dictionary, terrain) -> PackedVector3Array:
+	var triangles = network.ground
+	var faces = network.water_faces.duplicate()
+	if triangles.is_empty() and faces.is_empty() and !terrain.grid.is_empty():
 		return Terrain.ground_faces(terrain.grid, terrain.size)
 	for p in triangles:
 		faces.append(Vector3(p.x, 0, p.y))

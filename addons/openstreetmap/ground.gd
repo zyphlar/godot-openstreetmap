@@ -30,12 +30,12 @@ func show_built(built):
 # Tiles call this outside the main thread, so it only returns the mesh
 func build(data):
 	var size = osm.TILE_SIZE+0.1
+	var points = Collider.ground_faces(data.road_network, data.terrain)
 	if !data.terrain.grid.is_empty():
-		return build_hills(data.road_network.ground, data.terrain, size)
-	return null if data.road_network.ground.is_empty() else build_mesh(data.road_network.ground, size)
+		return build_hills(points, data.terrain, size)
+	return null if points.is_empty() else build_mesh(points, size)
 
-static func build_hills(triangles: PackedVector2Array, terrain, size: float) -> Mesh:
-	var points = Collider.ground_faces(triangles, terrain)
+static func build_hills(points: PackedVector3Array, terrain, size: float) -> Mesh:
 	var arrays = [ ]
 	arrays.resize(Mesh.ARRAY_MAX)
 	var normals = PackedVector3Array()
@@ -55,14 +55,14 @@ static func build_hills(triangles: PackedVector2Array, terrain, size: float) -> 
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return result
 
-static func build_mesh(triangles: PackedVector2Array, size: float) -> Mesh:
+static func build_mesh(points: PackedVector3Array, size: float) -> Mesh:
 	var surface = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for p in triangles:
+	for p in points:
 		surface.set_normal(Vector3.UP)
 		surface.set_tangent(Plane(1, 0, 0, 1))
-		surface.set_uv(p/size)
-		surface.add_vertex(Vector3(p.x-0.5*size, 0, p.y-0.5*size))
+		surface.set_uv(Vector2(p.x, p.z)/size)
+		surface.add_vertex(p-Vector3(0.5*size, 0, 0.5*size))
 	return surface.commit()
 
 func set_ground_texture(t):
