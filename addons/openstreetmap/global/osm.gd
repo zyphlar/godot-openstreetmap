@@ -472,6 +472,9 @@ func add_bridge_maps(map: Dictionary) -> Dictionary:
 			if !result.ways.has(id):
 				# Only helps to get junctions right, and the neighbor draws it
 				result.ways[id] = { id = id, refs = neighbor.ways[id].refs, tags = neighbor.ways[id].tags, is_foreign = true }
+	# Copies keep the maps as they are, because other threads read them too
+	for id in result.ways:
+		result.ways[id] = result.ways[id].merged({ cells = result.cells[id] })
 	return result
 
 # Returns the maps of the neighbors that are already there

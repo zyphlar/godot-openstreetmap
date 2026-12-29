@@ -18,6 +18,8 @@ const SECOND_ROUND = 0.5
 # How much the ground counts at the end of a bridge, where the pictures often show the valley already, and on the bridge itself. Ends count too when the road after them is on an unknown tile
 const END_WEIGHT = 0.15
 const SPAN_WEIGHT = 0.0002
+# Bridges that end this far below their highest end go on beyond the known tiles, in meters
+const LOW_END = 12.0
 # Samples that lie this close to a straight line are left out, in meters
 const TOLERANCE = 0.03
 const TRACK_WIDTH = 3.4
@@ -111,13 +113,41 @@ static func _solve(ways: Dictionary, nodes: Dictionary, scale: float, natural_at
 	var heights = PackedFloat32Array()
 	for index in range(count):
 		heights.append(natural_at.call(graph.points[index])/scale)
-	heights = _smooth(graph, heights, lengths, 1.0, func(index): return SPAN_WEIGHT if is_free[index] and graph.to[index].size() > 1 else END_WEIGHT if is_up[index] else 1.0)
+	var unknown = _find_unknown_ends(graph, heights, is_free)
+	heights = _smooth(graph, heights, lengths, 1.0, func(index): return SPAN_WEIGHT if is_free[index] and (graph.to[index].size() > 1 or unknown.has(index)) else END_WEIGHT if is_up[index] else 1.0)
 	_join_paths(graph, heights, ways, scale)
 	heights = _smooth(graph, heights, lengths, SECOND_ROUND, func(_index): return 1.0)
 	var result = { }
 	for id in graph.samples:
 		var samples = graph.samples[id]
 		result[id] = { distances = samples.distances, heights = PackedFloat32Array(Array(samples.indexes).map(func(index): return heights[index])) }
+	return result
+
+# Lists the places where a bridge seems to end far below its other ends. It goes on there on a tile that nobody here knows, and the water below doesn't count
+static func _find_unknown_ends(graph, heights: PackedFloat32Array, is_free: PackedByteArray) -> Dictionary:
+	var result = { }
+	var seen = { }
+	for start in range(heights.size()):
+		if !is_free[start] or graph.to[start].size() != 1 or seen.has(start):
+			continue
+		var ends = [ ]
+		var highest = -INF
+		var queue = [ start ]
+		seen[start] = true
+		while !queue.is_empty():
+			var index = queue.pop_back()
+			if !is_free[index] or graph.to[index].size() == 1:
+				highest = max(highest, heights[index])
+				ends.append(index)
+				if !is_free[index]:
+					continue
+			for other in graph.to[index]:
+				if !seen.has(other):
+					seen[other] = true
+					queue.append(other)
+		for index in ends:
+			if is_free[index] and heights[index] < highest-LOW_END:
+				result[index] = true
 	return result
 
 # Paths beside a road lie as high as the road, unless a wall or bank separates them

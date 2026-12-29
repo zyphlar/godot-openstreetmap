@@ -73,6 +73,8 @@ const PATH_CLEARANCE = 1.75
 const PATH_SHIFT = 0.12
 # Cells of the grid that finds the raised roads at a point
 const CELL = 12.0
+# Stands for all tiles that a way crosses
+const EVERYWHERE = Vector2i.MAX
 # Lower ends of a bridge rest on walls, and higher ones on piers
 const WALL_HEIGHT = 2.4
 
@@ -365,10 +367,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 	var separate = sidewalk == "separate" or tags.get("sidewalk:both", "") == "separate"
 	var has_sidewalk = [ lanes[0].type == Lanes.SIDEWALK, lanes[-1].type == Lanes.SIDEWALK ]
 	var has_curb = separate or (level == ROAD and surface != "unpaved" and !(kind in CURBLESS))
-	# Tiles only know the ways that have a node inside of them
-	var tiles = { }
-	for ref in refs:
-		tiles[_tile_of(nodes[ref], network.tile_size)] = true
+	var tiles = tiles_of(way, refs, nodes, network.tile_size)
 	roads.append({
 		refs = refs,
 		is_foreign = way.get("is_foreign", false),
@@ -796,6 +795,21 @@ static func _add_controls(piece, node_tags, crossing_ways, junctions, ends, clai
 		elif control == "stop" and !piece.is_inner:
 			piece.signs.append({ kind = control, position = position, forward = forward })
 
+# Lists the tiles that know a way. Some sources only send ways with a node inside of a tile, and others send all that cross it, which shows in the neighbors
+static func tiles_of(way: Dictionary, refs: Array, nodes: Dictionary, tile_size: float) -> Dictionary:
+	var result = { }
+	for ref in refs:
+		result[_tile_of(nodes[ref], tile_size)] = true
+	var cells = way.get("cells", 0)
+	for i in range(Elevation.CELLS.size()):
+		if cells & (1 << i) != 0 and !result.has(Elevation.CELLS[i]):
+			result[Elevation.CELLS[i]] = true
+			result[EVERYWHERE] = true
+	return result
+
+static func is_known_in(tiles: Dictionary, tile: Vector2i) -> bool:
+	return tiles.has(tile) or tiles.has(EVERYWHERE)
+
 static func _tile_of(point: Vector2, tile_size: float) -> Vector2i:
 	return Vector2i((point/tile_size).floor())
 
@@ -865,7 +879,7 @@ static func _add_stations(piece, rect, scale):
 		if !piece.s.is_empty():
 			# The tile where a segment starts also draws it across tiles that don't know the way
 			var tile = _tile_of(0.5*(position+piece.positions[-1]), rect.size.x)
-			var is_owner = !piece.is_foreign and (tile == Vector2i.ZERO or (!piece.tiles.has(tile) and _tile_of(points[vertex], rect.size.x) == Vector2i.ZERO))
+			var is_owner = !piece.is_foreign and (tile == Vector2i.ZERO or (!is_known_in(piece.tiles, tile) and _tile_of(points[vertex], rect.size.x) == Vector2i.ZERO))
 			piece.visible.append(1 if is_owner else 0)
 		piece.s.append(s)
 		piece.positions.append(position)

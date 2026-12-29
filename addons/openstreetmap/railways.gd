@@ -48,9 +48,8 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 				refs.append(ref)
 		if refs.size() < 2:
 			continue
-		var tiles = { }
+		var tiles = Network.tiles_of(way, refs, nodes, rect.size.x)
 		for ref in refs:
-			tiles[Network._tile_of(nodes[ref], rect.size.x)] = true
 			uses[ref] = uses.get(ref, 0)+1
 		var elevation = elevations.get(way.get("id", ""))
 		var half = 0.5*WIDTH*scale
