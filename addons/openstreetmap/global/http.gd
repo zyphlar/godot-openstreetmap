@@ -277,7 +277,7 @@ func put(answer: Dictionary):
 		write(answer.file, answer.data)
 	else:
 		DirAccess.rename_absolute(answer.file+NEW, answer.file)
-	if is_picture_file(answer.file):
+	if is_picture_file(answer.file) and !answer.file.get_file().begins_with(osm.GROUND_PREFIX):
 		osm.Terrain.forget()
 
 # Elevation pictures stay as they are, and all other files get compressed

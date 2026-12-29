@@ -152,7 +152,7 @@ Turn on `openstreetmap/terrain` in the project settings (with Advanced Settings 
 - Bridges reach smoothly from one side of a valley to the other, and tunnels run through a hill.
 - Buildings stand level, and their walls reach down to the lowest ground around them.
 - `ground_at` and `height_at` of the map node return the height of the ground and of the top road at a place.
-- Simple ground from the same pictures continues the hills for a few kilometers around the loaded tiles. `horizon.gd` draws it, and `draw_horizon` of the map node turns it off. Cameras need a far distance of about 6000 to show all of it. Without terrain, `flat_horizon.gd` draws flat land and continues rivers and the sea.
+- `horizon.gd` continues the ground for a few kilometers around the loaded tiles, with the same hills and with pictures of the ground from above, which show woods, water, roads and buildings. The map server draws those pictures and serves them at `/ground`, and older servers only get plain land. `draw_horizon` of the map node turns it off. Cameras need a far distance of about 6000 to show all of it. Without terrain, `flat_horizon.gd` draws flat land with the same pictures, and rivers and the sea go straight on beyond them.
 - Tiles convert again when this changes, and places take two to three times as long to load.
 
 ## Known limits

@@ -1,14 +1,19 @@
 extends MeshInstance3D
 
-# Continues the hills around the loaded tiles with simple ground from the same elevation pictures. The map node adds one of these when openstreetmap/terrain is on
+# Continues the hills around the loaded tiles with simple ground from the same elevation pictures, and colors it with pictures of the ground from above. The map node adds one of these when openstreetmap/terrain is on
 
 const Terrain = preload("res://addons/openstreetmap/terrain.gd")
+const Browser = preload("res://addons/openstreetmap/scripts/browser.gd")
 const SHADER = preload("res://addons/openstreetmap/materials/horizon.gdshader")
 
 # Pictures in each direction from the one in the center
 const RINGS = 1
 # Cells across a picture
 const CELLS = 32
+# Pixels across a picture of the ground, and phones use half of them
+const GROUND_PIXELS = 512
+# Seconds between two updates while pictures still arrive
+const PAUSE = 2.0
 const LAND = Color(0.4, 0.48, 0.28)
 const ROCK = Color(0.45, 0.4, 0.32)
 const WATER = Color(0.15, 0.68, 0.95)
@@ -20,10 +25,12 @@ const OVERLAP = 6.0
 const VIEW_DISTANCE = 6000.0
 
 var map
-# The picture in the center, and those that the mesh shows
+# The picture in the center, and those that the mesh and its colors show
 var place = null
 var shown = [ ]
+var shown_ground = [ ]
 var job = null
+var pause = 0.0
 
 func _init():
 	name = "Horizon"
@@ -33,7 +40,12 @@ func _init():
 
 # Lists the pictures that this device still has to download
 func missing_downloads() -> Array:
-	return places_around(center_place()).filter(func(p): return !FileAccess.file_exists(Terrain.picture_file(p.x, p.y))).map(func(p): return { url = osm.picture_url(p), file = Terrain.picture_file(p.x, p.y) })
+	var places = places_around(center_place())
+	var result = [ ]
+	if osm.terrain:
+		result = places.map(func(p): return { url = osm.picture_url(p), file = Terrain.picture_file(p.x, p.y) })
+	result.append_array(places.map(func(p): return { url = osm.ground_url(p), file = osm.ground_file(p) }))
+	return result.filter(func(picture): return !FileAccess.file_exists(picture.file))
 
 func center_place() -> Vector2i:
 	return Vector2i(map.x, map.y)/Terrain.TILES
@@ -50,10 +62,15 @@ func update():
 	if map.x == null:
 		return
 	update_position()
-	var stored = places_around(center_place()).filter(func(p): return FileAccess.file_exists(Terrain.picture_file(p.x, p.y)))
-	if job != null or (place == center_place() and stored == shown):
+	var places = places_around(center_place())
+	var stored = places.filter(func(p): return FileAccess.file_exists(Terrain.picture_file(p.x, p.y))) if osm.terrain else [ ]
+	var ground = places.filter(func(p): return FileAccess.file_exists(osm.ground_file(p)))
+	if job != null or (place == center_place() and stored == shown and ground == shown_ground):
 		return
-	job = { place = center_place(), stored = stored }
+	if place == center_place() and pause > 0.0 and ground.size() < places.size():
+		return
+	pause = PAUSE
+	job = { place = center_place(), stored = stored, ground = ground, pixels = GROUND_PIXELS/(2 if Browser.is_on_phone() else 1) }
 	if OS.has_feature("nothreads"):
 		build(job)
 		job.task = -1
@@ -61,24 +78,71 @@ func update():
 		job.task = osm.start_job(build.bind(job))
 
 func update_position():
+	set_uncovered(Rect2(osm.TILE_SIZE*(Vector2(map.x-map.size, map.y-map.size)-map.reference_position), osm.TILE_SIZE*(2*map.size+1)*Vector2.ONE))
 	if place != null:
-		position = osm.TILE_SIZE*Vector3(Terrain.TILES*(place.x-RINGS)-map.reference_position.x, 0, Terrain.TILES*(place.y-RINGS)-map.reference_position.y)
-	var from = osm.TILE_SIZE*(Vector2(map.x-map.size, map.y-map.size)-map.reference_position)+OVERLAP*Vector2.ONE
-	var to = osm.TILE_SIZE*(Vector2(map.x+map.size+1, map.y+map.size+1)-map.reference_position)-OVERLAP*Vector2.ONE
-	material_override.set_shader_parameter("tiles", Vector4(from.x, from.y, to.x, to.y))
+		var area = picture_area(place)
+		position = Vector3(area.position.x, 0, area.position.y)
+		set_picture_area(area)
 
-func _process(_delta):
-	if job == null or (job.task != -1 and osm.is_running(job.task)):
+func set_picture_area(area: Rect2):
+	material_override.set_shader_parameter("picture_area", Vector4(area.position.x, area.position.y, area.size.x, area.size.y))
+
+# Pass the place of the loaded tiles in the scene
+func set_uncovered(square: Rect2):
+	var inner = square.grow(-OVERLAP)
+	material_override.set_shader_parameter("tiles", Vector4(inner.position.x, inner.position.y, inner.end.x, inner.end.y))
+
+# Returns the place of all pictures together in the scene
+func picture_area(middle: Vector2i) -> Rect2:
+	return Rect2(osm.TILE_SIZE*(Vector2(Terrain.TILES*(middle-RINGS*Vector2i.ONE))-map.reference_position), osm.TILE_SIZE*Terrain.TILES*(2*RINGS+1)*Vector2.ONE)
+
+func _process(delta):
+	pause -= delta
+	if job == null:
+		if pause <= 0.0 and pause+delta > 0.0:
+			update()
+		return
+	if job.task != -1 and osm.is_running(job.task):
 		return
 	place = job.place
 	shown = job.stored
-	mesh = job.mesh
+	shown_ground = job.ground
+	show_result(job)
 	job = null
 	# The center may have moved on in the meantime
 	update()
 
+func show_result(result: Dictionary):
+	mesh = result.mesh
+	if result.image != null:
+		material_override.set_shader_parameter("ground", ImageTexture.create_from_image(result.image))
+
 # Runs outside the main thread
 static func build(target: Dictionary):
+	target.image = join_ground(target)
+	build_mesh(target)
+
+# Returns all pictures of the ground as one, or null without any
+static func join_ground(target: Dictionary):
+	if target.ground.is_empty():
+		return null
+	var result = Image.create_empty((2*RINGS+1)*target.pixels, (2*RINGS+1)*target.pixels, false, Image.FORMAT_RGB8)
+	result.fill(LAND)
+	for p in target.ground:
+		var image = Image.new()
+		if image.load_png_from_buffer(FileAccess.get_file_as_bytes(osm.ground_file(p))) != OK:
+			continue
+		image.convert(Image.FORMAT_RGB8)
+		if image.get_width() != target.pixels:
+			image.resize(target.pixels, target.pixels, Image.INTERPOLATE_BILINEAR)
+		result.blit_rect(image, Rect2i(Vector2i.ZERO, target.pixels*Vector2i.ONE), target.pixels*(p-target.place+RINGS*Vector2i.ONE))
+	result.generate_mipmaps()
+	return result
+
+static func build_mesh(target: Dictionary):
+	target.mesh = null
+	if target.stored.is_empty():
+		return
 	var wide = (2*RINGS+1)*CELLS+1
 	var cell = Terrain.TILES*osm.TILE_SIZE/CELLS
 	var corner = target.place-RINGS*Vector2i.ONE
@@ -104,14 +168,16 @@ static func build(target: Dictionary):
 			var down = points[i+wide*int(row < wide-1)]-points[i-wide*int(row > 0)]
 			var normal = down.cross(across).normalized()
 			normals.append(normal)
-			colors.append(WATER if is_wet[i] else LAND.lerp(ROCK, smoothstep(0.1, 0.4, 1.0-normal.y)))
+			var color = WATER if is_wet[i] else LAND.lerp(ROCK, smoothstep(0.1, 0.4, 1.0-normal.y))
+			# Tells the shader to use this color where there's no picture of the ground
+			color.a = float(target.ground.has(corner+Vector2i(mini(column, wide-2), mini(row, wide-2))/CELLS))
+			colors.append(color)
 	var indexes = PackedInt32Array()
 	for row in range(wide-1):
 		for column in range(wide-1):
 			if images.has(corner+Vector2i(column, row)/CELLS):
 				var i = row*wide+column
 				indexes.append_array([ i, i+1, i+wide+1, i, i+wide+1, i+wide ])
-	target.mesh = null
 	if indexes.is_empty():
 		return
 	var arrays = [ ]

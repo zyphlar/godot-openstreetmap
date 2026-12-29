@@ -1,5 +1,6 @@
 // Cuts regions out of Geofabrik extracts, and tiles for the game out of regions
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -41,6 +42,14 @@ constexpr const char* HIGHWAY_TAGS[] = {"highway", "oneway", "junction:ref", "ma
 // Bridges need to know their towers from this many tiles away, and what the game reads of them
 constexpr int TOWER_REACH = HIGHWAY_REACH;
 constexpr const char* TOWER_TAGS[] = {"height", "building", "building:part", "building:colour", "colour"};
+
+// Pictures of the ground cover as much as the elevation pictures, and the game shows them far away
+constexpr int PICTURE_ZOOM = 14;
+constexpr int PICTURE_TILES = 1 << (TILE_ZOOM - PICTURE_ZOOM);
+constexpr int PICTURE_PIXELS = 512;
+// Later ones cover the earlier ones
+enum Ground : uint8_t { LAND, FIELD, SAND, GRASS, WOOD, PAVED, WATER, SMALL_ROAD, ROAD, ROOF, DARK_ROOF, RED_ROOF, GROUND_COUNT };
+constexpr uint8_t GROUND_COLORS[GROUND_COUNT][3] = {{102, 122, 71}, {139, 134, 84}, {190, 176, 132}, {92, 128, 60}, {52, 78, 40}, {120, 120, 116}, {60, 122, 158}, {128, 126, 122}, {88, 88, 90}, {158, 154, 148}, {112, 108, 106}, {138, 104, 90}};
 
 struct TooMuch {};
 
@@ -222,6 +231,185 @@ Point position(const osmium::Location& location) {
     return {n * (location.lon() / 360 + 0.5), n * (1 - std::asinh(std::tan(location.lat() * M_PI / 180)) / M_PI) * 0.5};
 }
 
+const char* tag(const osmium::OSMObject& object, const char* key) {
+    return object.tags().get_value_by_key(key, "");
+}
+
+bool is_any(const char* value, std::initializer_list<const char*> list) {
+    return std::any_of(list.begin(), list.end(), [&](const char* other) { return !std::strcmp(value, other); });
+}
+
+// Returns LAND for areas that look like everything around them
+Ground area_ground(const osmium::OSMObject& object) {
+    if (is_any(tag(object, "location"), {"underground"}) || is_any(tag(object, "tunnel"), {"yes", "culvert"})) {
+        return LAND;
+    }
+    const char* building = tag(object, "building");
+    if (*building && std::strcmp(building, "no")) {
+        return std::array{ROOF, DARK_ROOF, DARK_ROOF, RED_ROOF}[object.id() % 4];
+    }
+    const char *natural = tag(object, "natural"), *landuse = tag(object, "landuse"), *leisure = tag(object, "leisure"), *amenity = tag(object, "amenity");
+    if (is_any(natural, {"water", "bay"}) || is_any(tag(object, "waterway"), {"riverbank", "dock"}) || is_any(landuse, {"reservoir", "basin"}) || is_any(leisure, {"swimming_pool"})) {
+        return WATER;
+    }
+    if (is_any(natural, {"wood", "scrub"}) || is_any(landuse, {"forest"})) {
+        return WOOD;
+    }
+    if (is_any(natural, {"beach", "sand", "bare_rock", "scree", "shingle"}) || is_any(landuse, {"quarry"})) {
+        return SAND;
+    }
+    if (is_any(landuse, {"farmland", "orchard", "vineyard"})) {
+        return FIELD;
+    }
+    if (is_any(natural, {"grassland", "wetland"}) || is_any(landuse, {"grass", "meadow", "recreation_ground", "cemetery", "village_green"}) || is_any(leisure, {"park", "garden", "golf_course", "pitch"})) {
+        return GRASS;
+    }
+    return is_any(amenity, {"parking"}) || is_any(tag(object, "aeroway"), {"apron"}) ? PAVED : LAND;
+}
+
+// Returns the width of a road in meters, or 0 for ways that nobody sees from far away
+double road_width(const osmium::Way& way) {
+    static const std::map<std::string, double> widths{{"motorway", 14}, {"trunk", 13}, {"primary", 13}, {"secondary", 12}, {"tertiary", 10}, {"residential", 8}, {"unclassified", 7}, {"living_street", 7}, {"motorway_link", 7}, {"trunk_link", 7}, {"primary_link", 7}, {"service", 4}};
+    if (is_any(tag(way, "tunnel"), {"yes", "building_passage"})) {
+        return 0;
+    }
+    const char* aeroway = tag(way, "aeroway");
+    if (is_any(aeroway, {"runway", "taxiway"}) && !way.is_closed()) {
+        return std::strcmp(aeroway, "runway") ? 18 : 45;
+    }
+    if (is_any(tag(way, "railway"), {"rail", "light_rail"})) {
+        return 4;
+    }
+    const auto found = widths.find(tag(way, "highway"));
+    return found == widths.end() || is_any(tag(way, "area"), {"yes"}) ? 0 : found->second;
+}
+
+using Lines = std::vector<std::pair<Point, Point>>;
+
+// A square of ground, with points in tiles
+class Picture {
+    int left, top;
+    std::vector<uint8_t> pixels = std::vector<uint8_t>(PICTURE_PIXELS * PICTURE_PIXELS, LAND);
+    static constexpr double SCALE = double(PICTURE_PIXELS) / PICTURE_TILES;
+
+    void set(int x, int y, Ground ground) {
+        auto& pixel = pixels[y * PICTURE_PIXELS + x];
+        pixel = std::max(pixel, static_cast<uint8_t>(ground));
+    }
+
+    void fill_row(int y, double from, double to, Ground ground) {
+        const int end = std::min<double>(PICTURE_PIXELS, std::ceil(to - 0.5));
+        for (int x = std::max(0.0, std::ceil(from - 0.5)); x < end; x++) {
+            set(x, y, ground);
+        }
+    }
+
+    static void add_big_endian(std::string& out, uint32_t value) {
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            out += static_cast<char>(value >> shift);
+        }
+    }
+
+    static void add_chunk(std::string& out, const std::string& content) {
+        add_big_endian(out, content.size() - 4);
+        out += content;
+        add_big_endian(out, crc32(0, reinterpret_cast<const Bytef*>(content.data()), content.size()));
+    }
+
+public:
+    // Places are tiles of the zoom level of the pictures
+    Picture(int x, int y) : left(x * PICTURE_TILES), top(y * PICTURE_TILES) {}
+
+    void fill(const Lines& lines, Ground ground) {
+        static std::vector<std::vector<double>> rows{PICTURE_PIXELS};
+        int first = PICTURE_PIXELS, last = -1;
+        for (const auto& [a, b] : lines) {
+            const double ay = (a.y - top) * SCALE, by = (b.y - top) * SCALE;
+            const int end = std::min<double>(PICTURE_PIXELS, std::ceil(std::max(ay, by) - 0.5));
+            for (int y = std::max(0.0, std::ceil(std::min(ay, by) - 0.5)); y < end; y++) {
+                first = std::min(first, y);
+                last = std::max(last, y);
+                rows[y].push_back(((a.x - left) + (y + 0.5 - ay) / (by - ay) * (b.x - a.x)) * SCALE);
+            }
+        }
+        for (int y = first; y <= last; y++) {
+            auto& crossings = rows[y];
+            std::sort(crossings.begin(), crossings.end());
+            for (size_t i = 0; i + 1 < crossings.size(); i += 2) {
+                fill_row(y, crossings[i], crossings[i + 1], ground);
+            }
+            crossings.clear();
+        }
+    }
+
+    // The width is in tiles
+    void draw_line(const Lines& lines, double width, Ground ground) {
+        const double reach = std::max(0.6, 0.5 * width * SCALE);
+        for (const auto& [a, b] : lines) {
+            const double ax = (a.x - left) * SCALE, ay = (a.y - top) * SCALE, dx = (b.x - a.x) * SCALE, dy = (b.y - a.y) * SCALE, length = dx * dx + dy * dy;
+            const int bottom = std::min<double>(PICTURE_PIXELS - 1, std::max(ay, ay + dy) + reach), right = std::min<double>(PICTURE_PIXELS - 1, std::max(ax, ax + dx) + reach);
+            for (int y = std::max(0.0, std::min(ay, ay + dy) - reach); y <= bottom; y++) {
+                for (int x = std::max(0.0, std::min(ax, ax + dx) - reach); x <= right; x++) {
+                    const double px = x + 0.5 - ax, py = y + 0.5 - ay, along = length > 0 ? std::clamp((px * dx + py * dy) / length, 0.0, 1.0) : 0;
+                    if (std::hypot(px - along * dx, py - along * dy) <= reach) {
+                        set(x, y, ground);
+                    }
+                }
+            }
+        }
+    }
+
+    // Asks once for each part of a row between two coastlines
+    template <typename Function>
+    void fill_sea(const Lines& coast, Function&& is_sea) {
+        for (int y = 0; y < PICTURE_PIXELS; y++) {
+            const double place = top + (y + 0.5) / SCALE;
+            std::vector<double> borders{0, PICTURE_PIXELS};
+            for (const auto& [a, b] : coast) {
+                if ((a.y > place) != (b.y > place)) {
+                    const double x = (a.x + (place - a.y) / (b.y - a.y) * (b.x - a.x) - left) * SCALE;
+                    if (x > 0 && x < PICTURE_PIXELS) {
+                        borders.push_back(x);
+                    }
+                }
+            }
+            std::sort(borders.begin(), borders.end());
+            for (size_t i = 0; i + 1 < borders.size(); i++) {
+                if (borders[i + 1] - borders[i] > 0.01 && is_sea({left + 0.5 * (borders[i] + borders[i + 1]) / SCALE, place})) {
+                    fill_row(y, borders[i], borders[i + 1], WATER);
+                }
+            }
+        }
+    }
+
+    void write(const std::string& path) const {
+        std::string rows;
+        for (int y = 0; y < PICTURE_PIXELS; y++) {
+            rows += '\0';
+            rows.append(pixels.begin() + y * PICTURE_PIXELS, pixels.begin() + (y + 1) * PICTURE_PIXELS);
+        }
+        uLongf size = compressBound(rows.size());
+        std::string packed(size, '\0');
+        if (compress2(reinterpret_cast<Bytef*>(packed.data()), &size, reinterpret_cast<const Bytef*>(rows.data()), rows.size(), 6) != Z_OK) {
+            throw std::runtime_error{"can't pack " + path};
+        }
+        packed.resize(size);
+        std::string out = "\x89PNG\r\n\x1a\n", header = "IHDR";
+        add_big_endian(header, PICTURE_PIXELS);
+        add_big_endian(header, PICTURE_PIXELS);
+        // One byte for each pixel, which is a number in the palette
+        header += std::string{"\x08\x03\x00\x00\x00", 5};
+        add_chunk(out, header);
+        add_chunk(out, "PLTE" + std::string{reinterpret_cast<const char*>(GROUND_COLORS), sizeof GROUND_COLORS});
+        add_chunk(out, "IDAT" + packed);
+        add_chunk(out, "IEND");
+        std::ofstream file{path, std::ios::binary};
+        if (!file.write(out.data(), out.size()) || !file.flush()) {
+            throw std::runtime_error{"can't write " + path};
+        }
+    }
+};
+
 // Neighboring extracts repeat objects at their border, and the first copy of each counts
 struct Store {
     osmium::memory::Buffer buffer{1 << 20, osmium::memory::Buffer::auto_grow::yes};
@@ -262,7 +450,8 @@ class Map {
     // The outline of a lake, wood or other area, which tiles in the middle of it don't know from their own ways
     struct Outline {
         std::string tags;
-        std::vector<std::pair<Point, Point>> lines;
+        Ground ground = LAND;
+        Lines lines;
         // Nodes where a way starts or ends without another one, which only broken outlines keep
         std::set<int64_t> open_ends;
         size_t missing = 0;
@@ -450,6 +639,7 @@ class Map {
             }
             Outline outline;
             outline.tags = describe_area(relation);
+            outline.ground = area_ground(relation);
             for (const auto& member : relation.members()) {
                 if (member.type() == item_type::way) {
                     outline.missing++;
@@ -474,6 +664,7 @@ class Map {
             // Smaller ones have no tile in their middle
             if (outline.right - outline.left > 1 && outline.bottom - outline.top > 1) {
                 outline.tags = describe_area(way);
+                outline.ground = area_ground(way);
                 outlines.push_back(std::move(outline));
             }
         }
@@ -534,6 +725,88 @@ class Map {
             }
         }
         return out + (is_sea({static_cast<double>(tile.first), static_cast<double>(tile.second)}) ? "<sea/>" : "");
+    }
+
+    Lines find_lines(const osmium::Way& way) const {
+        Lines result;
+        const osmium::Location* last = nullptr;
+        for (const auto& ref : way.nodes()) {
+            const auto* location = find_location(ref.ref());
+            if (last && location) {
+                result.emplace_back(position(*last), position(*location));
+            }
+            last = location;
+        }
+        return result;
+    }
+
+    // Draws a picture for each part of the wanted tiles, which have to start at the border of one
+    void draw_pictures(const Tiles& wanted, const std::string& folder) const {
+        std::map<Tile, Picture> pictures;
+        for (int x = wanted.x / PICTURE_TILES; x < (wanted.x + wanted.width) / PICTURE_TILES; x++) {
+            for (int y = wanted.y / PICTURE_TILES; y < (wanted.y + wanted.height) / PICTURE_TILES; y++) {
+                pictures.emplace(Tile{x, y}, Picture{x, y});
+            }
+        }
+        // Draws everything on those pictures that it reaches
+        const auto draw = [&](const Lines& lines, double margin, auto&& function) {
+            double left = HUGE_VAL, top = HUGE_VAL, right = -HUGE_VAL, bottom = -HUGE_VAL;
+            for (const auto& [a, b] : lines) {
+                left = std::min({left, a.x, b.x}), top = std::min({top, a.y, b.y}), right = std::max({right, a.x, b.x}), bottom = std::max({bottom, a.y, b.y});
+            }
+            for (auto& [place, picture] : pictures) {
+                if (right + margin > place.first * PICTURE_TILES && bottom + margin > place.second * PICTURE_TILES && left - margin < (place.first + 1) * PICTURE_TILES && top - margin < (place.second + 1) * PICTURE_TILES) {
+                    function(picture);
+                }
+            }
+        };
+        const auto fill = [&](const Lines& lines, Ground ground) {
+            if (ground != LAND) {
+                draw(lines, 0, [&](Picture& picture) { picture.fill(lines, ground); });
+            }
+        };
+        const double latitude = std::atan(std::sinh(M_PI * (1 - 2 * (wanted.y + 0.5 * wanted.height) / (1 << TILE_ZOOM))));
+        const double meter = (1 << TILE_ZOOM) / (40075017 * std::cos(latitude));
+        for (const auto& outline : outlines) {
+            if (outline.missing == 0 && outline.open_ends.empty()) {
+                fill(outline.lines, outline.ground);
+            }
+        }
+        for (const auto& [id, offset] : ways.offsets) {
+            const auto& way = ways.buffer.get<osmium::Way>(offset);
+            const auto lines = find_lines(way);
+            if (way.is_closed() && lines.size() > 2) {
+                fill(lines, area_ground(way));
+            }
+            if (const double width = meter * road_width(way)) {
+                draw(lines, width, [&](Picture& picture) { picture.draw_line(lines, width, width < 5 * meter ? SMALL_ROAD : ROAD); });
+            }
+        }
+        for (const auto& [id, offset] : relations.offsets) {
+            const auto& relation = relations.buffer.get<osmium::Relation>(offset);
+            if (is_area(relation) || !relation.tags().has_key("building")) {
+                continue;
+            }
+            Lines lines;
+            bool is_whole = true;
+            for (const auto& member : relation.members()) {
+                if (member.type() == item_type::way) {
+                    const auto* way = ways.find<osmium::Way>(member.ref());
+                    is_whole = is_whole && way;
+                    if (way) {
+                        const auto part = find_lines(*way);
+                        lines.insert(lines.end(), part.begin(), part.end());
+                    }
+                }
+            }
+            if (is_whole) {
+                fill(lines, area_ground(relation));
+            }
+        }
+        for (auto& [place, picture] : pictures) {
+            picture.fill_sea(coast, [&](const Point& point) { return is_sea(point); });
+            picture.write(folder + "/ground_" + std::to_string(place.first) + "_" + std::to_string(place.second) + ".png");
+        }
     }
 
     // -- output
@@ -800,6 +1073,7 @@ public:
             const bool has_highway = std::any_of(own.begin(), own.end(), [&](int64_t id) { return is_highway(*ways.find<osmium::Way>(id)); });
             write_elements(folder + "/" + std::to_string(tile.first) + "_" + std::to_string(tile.second) + ".osm.gz", content.nodes, content.ways, content.relations, (has_highway ? describe_highways(tile) : "") + describe_surroundings(tile));
         }
+        draw_pictures(wanted, folder);
         write_areas(folder, areas);
     }
 

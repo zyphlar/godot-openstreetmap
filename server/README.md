@@ -124,6 +124,7 @@ The Overpass server in the `server` folder of overpass-turbo works with the same
 - `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with the sum of 1 for literal buildings, 2 for pitched houses and 4 for hills, such as `53-3`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
 - `/elevation/14/<x>/<y>.png` is an elevation picture of zoom level 14 in the Terrarium format, when `MAP_HILLS` is on.
+- `/ground/14/<x>/<y>.png` shows woods, water, roads and buildings of the same place from above, for the ground beyond the loaded tiles. `cut_map.cpp` draws it together with the tiles, and places in regions that aren't ready have none.
 
 Tiles of a region that isn't ready, and areas that may be in it, get status 503 with JSON such as `{"region": "Oregon", "seconds": 42}`, and the list of finished tiles has the same under `preparing`. A region that can't be prepared has a `problem` with a text for the player.
 

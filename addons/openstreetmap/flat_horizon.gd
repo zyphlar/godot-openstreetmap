@@ -1,6 +1,6 @@
 extends "res://addons/openstreetmap/horizon.gd"
 
-# Continues the ground around the loaded tiles when openstreetmap/terrain is off. Rivers and the sea go straight on from the edge
+# Continues the ground around the loaded tiles when openstreetmap/terrain is off. Rivers and the sea go straight on from the edge of the pictures, and without pictures from the edge of the tiles
 
 # Places to look for water along the edge of a tile
 const SAMPLES = 12
@@ -12,23 +12,31 @@ var waited = 0.0
 # Whether each place along the edge is water, for every side
 var edges = [ ]
 var square = Rect2()
-
-func missing_downloads() -> Array:
-	return [ ]
+# The center of the pictures that the material has
+var ground_place = null
 
 func update():
-	if map.x != null:
-		waited = INTERVAL
+	super()
+	waited = INTERVAL
 
 # The mesh moves together with its water
 func update_position():
 	pass
 
+# Keeps what it shows until all pictures are there
+func show_result(result: Dictionary):
+	if result.image != null and result.ground.size() == places_around(place).size():
+		material_override.set_shader_parameter("ground", ImageTexture.create_from_image(result.image))
+		ground_place = result.place
+
 func _process(delta):
+	super(delta)
 	waited += delta
 	if waited < INTERVAL or map.x == null:
 		return
 	waited = 0.0
+	if ground_place != null and show_ground():
+		return
 	var corner = osm.TILE_SIZE*(Vector2(map.x-map.size, map.y-map.size)-map.reference_position)
 	var new_square = Rect2(corner, osm.TILE_SIZE*(2*map.size+1)*Vector2.ONE)
 	var tiles = { }
@@ -43,8 +51,22 @@ func _process(delta):
 	square = new_square
 	mesh = build_strips(edges)
 	position = Vector3(square.position.x, -FLAT_SINK, square.position.y)
-	var inner = square.grow(-OVERLAP)
-	material_override.set_shader_parameter("tiles", Vector4(inner.position.x, inner.position.y, inner.end.x, inner.end.y))
+	set_uncovered(square)
+
+# False when the pictures don't reach around the loaded tiles
+func show_ground() -> bool:
+	var area = picture_area(ground_place)
+	var loaded = Rect2(osm.TILE_SIZE*(Vector2(map.x-map.size, map.y-map.size)-map.reference_position), osm.TILE_SIZE*(2*map.size+1)*Vector2.ONE)
+	if !area.encloses(loaded):
+		return false
+	if edges != [ area ]:
+		edges = [ area ]
+		mesh = PlaneMesh.new()
+		mesh.size = area.size+2*VIEW_DISTANCE*Vector2.ONE
+		position = Vector3(area.get_center().x, -FLAT_SINK, area.get_center().y)
+		set_picture_area(area)
+	set_uncovered(loaded)
+	return true
 
 # Returns the north, east, south and west side of a square of tiles, or nothing while one of them is missing
 static func find_water(tiles: Dictionary, width: int) -> Array:
@@ -74,7 +96,7 @@ static func build_strips(sides: Array) -> ArrayMesh:
 		var b = rect.end
 		for p in [ a, Vector2(b.x, a.y), b, a, b, Vector2(a.x, b.y) ]:
 			points.append(Vector3(p.x, 0, p.y))
-			colors.append(WATER if is_wet else LAND)
+			colors.append(Color(WATER if is_wet else LAND, 0.0))
 	for side in range(4):
 		var from = 0
 		for i in range(1, sides[side].size()+1):

@@ -16,11 +16,13 @@ import re
 import shutil
 import signal
 import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -65,7 +67,7 @@ TILE_ZOOM = 16
 # Blocks have this many tiles on each side
 SPLIT = 8
 # Raise this when cut_map.cpp changes what it writes, and the server cuts all blocks again
-BLOCK_FORMAT = 4
+BLOCK_FORMAT = 5
 REGION_TILES = 1 << (TILE_ZOOM - REGION_ZOOM)
 # Regions get prepared before visitors reach them, at this many tiles from their border
 TILES_AHEAD = 6
@@ -80,6 +82,8 @@ FINISHED_LIST_PATH = re.compile(r"/tiles/(\d{1,4}-\d)/%d/(\d{1,5})/(\d{1,5})/([0
 FINISHED_FILE = "tile.twm.gz"
 # Devices that convert their own tiles ask for elevation pictures
 PICTURE_PATH = re.compile(r"/elevation/%d/(\d{1,5})/(\d{1,5})\.png" % elevation.PICTURE_ZOOM)
+# Shows the ground of the same place from above
+GROUND_PATH = re.compile(r"/ground/%d/(\d{1,5})/(\d{1,5})\.png" % elevation.PICTURE_ZOOM)
 TILES_PER_PICTURE = 1 << (TILE_ZOOM - elevation.PICTURE_ZOOM)
 # Long bridges may need more pictures than those around their tile, up to this many
 MAX_PICTURES = 40
@@ -297,6 +301,16 @@ class Cache:
 EMPTY_MAP = gzip.compress(b'<osm version="0.6" generator="godot-openstreetmap map server"></osm>')
 
 
+def make_plain_picture(size, color):
+    """Returns a PNG file with a single color."""
+    chunks = [(b"IHDR", struct.pack(">IIBBBBB", size, size, 1, 3, 0, 0, 0)), (b"PLTE", bytes(color)), (b"IDAT", zlib.compress(bytes((size // 8 + 1) * size), 9)), (b"IEND", b"")]
+    return elevation.PNG + b"".join(struct.pack(">I", len(content)) + type + content + struct.pack(">I", zlib.crc32(type + content)) for type, content in chunks)
+
+
+# The size and the color of water in cut_map.cpp
+EMPTY_GROUND = make_plain_picture(512, (60, 122, 158))
+
+
 class Maps:
     """Cuts blocks of tiles out of prepared regions, one at a time."""
 
@@ -375,6 +389,18 @@ class Maps:
             self.take_block(visitor)
             return self.cut(source, self.find_missing_blocks(x, y), file)
 
+    def get_ground(self, x, y, visitor):
+        """Returns a picture of the ground from above, or None while its region isn't prepared."""
+        x, y, file = x * TILES_PER_PICTURE, y * TILES_PER_PICTURE, "ground_%d_%d.png" % (x, y)
+        found = self.cache.read(self.block_name(x // SPLIT, y // SPLIT), file)
+        if found:
+            return found[0]
+        if not self.is_ready(x, y):
+            return None
+        self.get_tile(x, y, visitor)
+        found = self.cache.read(self.block_name(x // SPLIT, y // SPLIT), file)
+        return found[0] if found else None
+
     @staticmethod
     def block_name(x, y):
         return "block%d_%d_%d" % (BLOCK_FORMAT, x, y)
@@ -449,6 +475,9 @@ class Maps:
                     for x, y in blocks:
                         for i in range(SPLIT * SPLIT):
                             (folder / ("%d_%d.osm.gz" % (x * SPLIT + i % SPLIT, y * SPLIT + i // SPLIT))).write_bytes(EMPTY_MAP)
+                        pictures = SPLIT // TILES_PER_PICTURE
+                        for i in range(pictures * pictures):
+                            (folder / ("ground_%d_%d.png" % (x * pictures + i % pictures, y * pictures + i // pictures))).write_bytes(EMPTY_GROUND)
             data = (folder / wanted).read_bytes() if (folder / wanted).exists() else None
             folders = {block: self.cache.new_folder(self.block_name(*block)) for block in blocks}
             for path in list(folder.iterdir()):
@@ -459,6 +488,9 @@ class Maps:
                     path.rename(moved / "area.osm.gz")
                     if not self.cache.adopt(area, moved):
                         shutil.rmtree(moved)
+                elif path.name.startswith("ground_"):
+                    x, y = (int(number) * TILES_PER_PICTURE // SPLIT for number in path.stem.split("_")[1:])
+                    path.rename(folders[x, y] / path.name)
                 else:
                     x, y = map(int, path.name.split(".")[0].split("_"))
                     path.rename(folders[x // SPLIT, y // SPLIT] / path.name)
@@ -778,7 +810,7 @@ class Handler(BaseHTTPRequestHandler):
             status = {"regions": len(cache.names("region_")), "tiles": tiles, "waiting": len(self.server.finished.orders), "waiting_regions": len(regions.waiting) + (regions.running is not None), "megabytes": cache.total // 1000000, "megabytes_of_extracts": regions.extracts.total() // 1000000}
             return self.answer(200, json.dumps(status).encode(), "application/json")
         tile, area = TILE_PATH.fullmatch(path), AREA_PATH.fullmatch(path)
-        picture = PICTURE_PATH.fullmatch(path)
+        picture, ground = PICTURE_PATH.fullmatch(path), GROUND_PATH.fullmatch(path)
         finished, finished_list = FINISHED_PATH.fullmatch(path), FINISHED_LIST_PATH.fullmatch(path)
         try:
             wait = self.server.requests.take(self.visitor())
@@ -790,6 +822,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.server.maps.get_area(area[1], self.visitor())
             elif picture and self.server.finished.has_hills and max(map(int, picture.groups())) < 1 << elevation.PICTURE_ZOOM:
                 data = self.server.maps.pictures.get(*map(int, picture.groups()), self.visitor())
+            elif ground and max(map(int, ground.groups())) < 1 << elevation.PICTURE_ZOOM:
+                data = self.server.maps.get_ground(*map(int, ground.groups()), self.visitor())
             elif finished_list and finished_list[1] == self.server.finished.format:
                 x, y, rings = map(int, finished_list.groups()[1:])
                 preparing = self.server.maps.look_ahead(x, y, self.visitor())
@@ -805,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(refusal.status, json.dumps(refusal.details).encode(), "application/json", headers)
             log("refused a request, %s" % refusal)
             return self.answer(refusal.status, b"Try again later\n", headers=headers)
-        self.answer(200, data, "image/png" if picture else "application/gzip", {"Cache-Control": "public, max-age=%d" % BROWSER_AGE})
+        self.answer(200, data, "image/png" if picture or ground else "application/gzip", {"Cache-Control": "public, max-age=%d" % BROWSER_AGE})
 
     def visitor(self):
         address = self.client_address[0]

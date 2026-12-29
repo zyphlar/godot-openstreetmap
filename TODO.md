@@ -8,13 +8,9 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Ramps that leave a road at another height still overlap it with a step of up to 0.2 meters at a few places, such as along Barbur Boulevard in Portland.
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
-- Distant hills are a single color without woods, roads or buildings.
 
 ## Smaller freeway signs
 - Draw signs for advised speeds on ramps, services such as hospitals and lodging, and streets that cross above a freeway, where OSM has them.
-
-## Better flying
-- The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
 
 ## Better parking
 - Open garages on slopes. `garages.gd` leaves them closed where the ground below falls more than `MAX_DROP`, and they need a level ground floor cut into the hill.

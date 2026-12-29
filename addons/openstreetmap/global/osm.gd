@@ -408,6 +408,7 @@ func forget_maps(files: Array, is_changed: bool = true):
 func map_file(x: int, y: int) -> String:
 	return "user://tiles3d/osm/tile_"+str(ZOOM)+"_"+str(x)+"_"+str(y)+".osm"
 
+const GROUND_PREFIX = "ground_"
 const STORAGE = [ "user://tiles3d/twm", "user://tiles3d/osm", "user://tiles3d/dem" ]
 
 func stored_files() -> Array:
@@ -449,6 +450,13 @@ func area_url(id: String) -> String:
 
 func picture_url(place: Vector2i) -> String:
 	return map_server.path_join("elevation/"+Terrain.picture_name(place.x, place.y).replace("_", "/"))
+
+# Shows the ground from above in the area of an elevation picture
+func ground_url(place: Vector2i) -> String:
+	return map_server.path_join("ground/"+Terrain.picture_name(place.x, place.y).replace("_", "/"))
+
+func ground_file(place: Vector2i) -> String:
+	return "user://tiles3d/dem/"+GROUND_PREFIX+Terrain.picture_name(place.x, place.y)
 
 func area_file(id: String) -> String:
 	return "user://tiles3d/osm/area_"+id+".osm"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests the map server against a made up Geofabrik server. Build cut-map as README.md explains, and run this with MAP_CUTTER=./cut-map python3 test_map_server.py."""
 
+import collections
 import gzip
 import hashlib
 import json
@@ -14,6 +15,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zlib
 import xml.etree.ElementTree as ElementTree
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -273,6 +275,33 @@ class MapServerTest(unittest.TestCase):
         self.assertEqual(sorted((tower[2] for tower in towers), key=len), [{}, {"height": "225"}])
         lat, lon = [float(text.split('"')[1]) for text in place(X + 3.5, Y + 0.5).split()]
         self.assertTrue(any(abs(tower[0] - lat) < 1e-4 and abs(tower[1] - lon) < 1e-4 for tower in towers))
+
+    def ground(self, x, y):
+        """Returns the color of the ground in the middle of a tile."""
+        status, data = self.get("/ground/14/%d/%d.png" % (x // 4, y // 4))[:2]
+        self.assertEqual((status, data[:8]), (200, elevation.PNG))
+        chunks, start = {}, 8
+        while start < len(data):
+            size = int.from_bytes(data[start : start + 4], "big")
+            chunks[data[start + 4 : start + 8]] = data[start + 8 : start + 8 + size]
+            start += size + 12
+        size = int.from_bytes(chunks[b"IHDR"][:4], "big")
+        pixel = zlib.decompress(chunks[b"IDAT"])[(size + 1) * ((y % 4 * 2 + 1) * size // 8) + 1 + (x % 4 * 2 + 1) * size // 8]
+        return tuple(chunks[b"PLTE"][3 * pixel : 3 * pixel + 3])
+
+    def test_draws_the_ground_from_above(self):
+        water, road, land = (60, 122, 158), (88, 88, 90), (102, 122, 71)
+        corners = [(X + 2.1, Y + 0.1), (X + 2.9, Y + 0.1), (X + 2.9, Y + 0.9), (X + 2.1, Y + 0.9)]
+        nodes = "".join(f'<node id="{30 + i}" {place(*corner)}/>' for i, corner in enumerate(corners))
+        nodes += f'<node id="40" {place(X + 0.5, Y + 1.5)}/><node id="41" {place(X + 1.5, Y + 1.5)}/>'
+        ways = '<way id="31">' + "".join(f'<nd ref="{id}"/>' for id in (30, 31, 32, 33, 30)) + '<tag k="natural" v="water"/></way><way id="32"><nd ref="40"/><nd ref="41"/><tag k="highway" v="primary"/></way>'
+        self.start()
+        self.geofabrik.body = make_extract(make_map(nodes, ways))
+        self.assertEqual(self.ask("/ground/14/%d/%d.png" % (X // 4, Y // 4))[0], 404)
+        self.assertEqual(self.server.maps.regions.waiting, collections.deque())
+        self.ask(self.path())
+        self.wait_for_regions()
+        self.assertEqual([self.ground(X + 2, Y), self.ground(X + 1, Y + 1), self.ground(X, Y + 2)], [water, road, land])
 
     def test_tells_how_long_a_region_takes(self):
         self.start()
