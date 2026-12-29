@@ -13,10 +13,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Better flying
 - The ground beyond the loaded tiles has no roads, woods or lakes, and rivers go straight on. Flying shows that, and simple pictures of more distant tiles would help.
 
-## Better roads
-- Leave out lane lines for a stretch where a transition is too complex, because no lines look better than wrong ones.
-- Draw bike lanes and paths the way they're mapped, such as painted, buffered, separated by posts or curbs, or shared with cars or pedestrians.
-
 ## Better parking
 - Make parking garages drivable. Aisles on an upper level (`layer` or `level`) lie on the ground now, and belong on their floor inside the building with ramps between the floors. Check first which garages are only mapped wrong.
 - Open underground garages. The entrance tunnel has to branch into the aisles with `layer=-1` and into the parking area around them, which needs a floor, walls and a ceiling.

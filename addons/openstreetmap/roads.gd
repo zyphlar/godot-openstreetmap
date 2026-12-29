@@ -49,6 +49,13 @@ const SERVICE_LAYERS = { "unpaved": 0.0205, "paving": 0.0212, "concrete": 0.022,
 const RAMP_LAYERS = { "unpaved": 0.0252, "paving": 0.0256, "concrete": 0.026, "asphalt": 0.0264 }
 const ROAD_LAYERS = { "unpaved": 0.027, "paving": 0.0277, "concrete": 0.0284, "asphalt": 0.03 }
 const BIKE_LANE_LAYER = 0.032
+# Barriers beside bike lanes, in meters
+const BARRIER_WIDTH = 0.3
+const POST_HEIGHT = 0.9
+const POST_SPACING = 4.0
+# Lane lines stop where they would move sideways by more than this per meter, and need this many meters to start again
+const MAX_SWERVE = 0.15
+const MIN_LINE = 6.0
 const JUNCTION_LAYERS = { "unpaved": 0.0273, "paving": 0.028, "concrete": 0.0288, "asphalt": 0.034 }
 const MARKING_LAYER = 0.04
 const BRIDGE_LAYER = 0.046
@@ -337,9 +344,12 @@ func add_piece(piece):
 	else:
 		height = bridge+(PATH_LAYER if is_bike_path(piece) else FOOTWAY_LAYERS[piece.surface]+piece.order*FOOTWAY_STEP)
 	var color = SURFACES[piece.surface]
-	if is_bike_path(piece):
-		color = BIKE_PATH
-	elif piece.level == Network.PATH and piece.surface == "concrete":
+	if is_bike_path(piece) and !is_shared_path(piece):
+		# People walk on a part of their own on some paths
+		for i in range(first, last):
+			add_strip(piece, start, end, i, 0.0, i+1, 0.0, SIDEWALK if piece.lanes[i].type == Lanes.FOOTWAY else BIKE_PATH)
+		return
+	if piece.level == Network.PATH and piece.surface == "concrete":
 		color = SIDEWALK
 	add_strip(piece, start, end, first, 0.0, last, 0.0, color)
 
@@ -347,17 +357,26 @@ func add_piece(piece):
 func is_bike_path(piece) -> bool:
 	return piece.level == Network.PATH and piece.is_cycleway and piece.surface != "unpaved"
 
+# True for paths where bicycles and people mix
+func is_shared_path(piece) -> bool:
+	return !piece.lanes.any(func(lane): return lane.type == Lanes.BIKING)
+
 func add_bike_path_markings(piece, center_color: Color):
 	var spacing = 40.0*scale_factor
 	var s = 3.0*scale_factor
-	var is_two_way = piece.lanes.size() == 1 or piece.lanes[0].forward != piece.lanes[-1].forward
+	var bike_lanes = range(piece.lanes.size()).filter(func(i): return piece.lanes[i].type != Lanes.FOOTWAY)
+	if bike_lanes.is_empty():
+		bike_lanes = [ 0 ]
+	var is_two_way = piece.lanes.size() == 1 or piece.lanes[bike_lanes[0]].forward != piece.lanes[bike_lanes[-1]].forward
 	while is_two_way and s < piece.length:
 		var to = min(s+1.0*scale_factor, piece.length)
 		if Network.is_visible_at(piece, s):
-			var middle = 0.5*(edge_offset(piece, 0, s)+edge_offset(piece, piece.lanes.size(), s))
+			var middle = 0.5*(edge_offset(piece, bike_lanes[0], s)+edge_offset(piece, bike_lanes[-1]+1, s))
 			add_line(Network.point_at(piece, s, middle), Network.point_at(piece, to, middle), 0.1*scale_factor, center_color)
 		s += 3.0*scale_factor
 	for i in range(piece.lanes.size()):
+		if i > 0 and (piece.lanes[i].type == Lanes.FOOTWAY) != (piece.lanes[i-1].type == Lanes.FOOTWAY):
+			add_edge_line(piece, i, 0.0, WHITE, 0.0, piece.length, 0.0, 0.0, LINE_WIDTH, false)
 		if piece.lanes.size() > 1 and piece.lanes[i].type == Lanes.BIKING:
 			s = 6.0*scale_factor
 			while s < piece.length-3.0*scale_factor:
@@ -378,13 +397,13 @@ func curb_gaps(gaps: Array, end: float) -> Array:
 	return result
 
 # Draws a vertical quad that can be seen from both sides
-func add_face(a: Vector2, b: Vector2, raise_a: float, raise_b: float, top: float):
+func add_face(a: Vector2, b: Vector2, raise_a: float, raise_b: float, top: float, color = CURB_FACE):
 	var corners = [ Vector3(a.x, height+raise_a, a.y), Vector3(b.x, height+raise_b, b.y), Vector3(b.x, height+raise_b+top, b.y), Vector3(a.x, height+raise_a+top, a.y) ]
 	bend_kinds.append_array([ Terrain.STIFF, Terrain.STIFF, Terrain.STIFF, Terrain.STIFF ] if is_bridge else [ Terrain.BENDS, Terrain.BENDS, Terrain.MIRRORED, Terrain.MIRRORED ])
 	for i in [ 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 ]:
 		vertices.append(corners[i])
 		uvs.append(Vector2.ZERO)
-		colors.append(CURB_FACE)
+		colors.append(color)
 		sort_layers.append(Vector2.ZERO)
 
 func add_curb_faces(piece, from: float, to: float, edge: int, outer: int, side: float, top: float):
@@ -403,6 +422,45 @@ func add_curb_faces(piece, from: float, to: float, edge: int, outer: int, side: 
 		# The back shows behind the sidewalk, or behind the curb without one
 		var back = behind if edge == outer else 0.0
 		add_face(lane_edge(piece, i, outer, s0, back), lane_edge(piece, i, outer, s1, back), h0, h1, top)
+
+# Stands a low curb or a row of posts in the buffer beside a bike lane, and leaves room at driveways and crossings. Cars can drive over both
+func add_barrier(piece, lane: int, start: float, end: float):
+	var barrier = piece.lanes[lane].barrier
+	if barrier == "":
+		return
+	var marking_height = height
+	var side = 1 if 2*lane+1 > piece.roadway.x+piece.roadway.y else 0
+	var from = start+scale_factor
+	for gap in curb_gaps(piece.curb_gaps[side]+piece.gaps, end-scale_factor):
+		var to = min(gap.x, end-scale_factor)
+		if barrier == "curb" and to-from > scale_factor:
+			for i in range(piece.s.size()-1):
+				var s0 = max(from, piece.s[i])
+				var s1 = min(to, piece.s[i+1])
+				if s1 <= s0 or !piece.visible[i]:
+					continue
+				var middle0 = lerp(piece.bounds[i][lane], piece.bounds[i][lane+1], 0.5)-piece.bounds[i][lane]
+				var h0 = Network.height_at(piece, s0, piece.bounds[i][lane]+middle0)
+				var h1 = Network.height_at(piece, s1, piece.bounds[i+1][lane]+middle0)
+				is_bridge = piece.is_raised and !Network.is_low(piece, i)
+				for across in [ middle0-0.5*BARRIER_WIDTH*scale_factor, middle0+0.5*BARRIER_WIDTH*scale_factor ]:
+					add_face(lane_edge(piece, i, lane, s0, across), lane_edge(piece, i, lane, s1, across), h0, h1, CURB_HEIGHT*scale_factor)
+				height = marking_height+CURB_HEIGHT*scale_factor
+				add_strip(piece, s0, s1, lane, middle0-0.5*BARRIER_WIDTH*scale_factor, lane, middle0+0.5*BARRIER_WIDTH*scale_factor, CURB)
+				height = marking_height
+		elif barrier == "posts":
+			var s = from+scale_factor
+			while s < to:
+				var i = clampi(piece.s.bsearch(s)-1, 0, piece.s.size()-2)
+				if piece.visible[i]:
+					var h = Network.height_at(piece, s, 0.5*(piece.bounds[i][lane]+piece.bounds[i][lane+1]))
+					is_bridge = piece.is_raised and !Network.is_low(piece, i)
+					var transform = lane_transform(piece, lane, s)
+					for k in range(4):
+						var corner = Vector2(0.05, 0.05).rotated(0.5*PI*k)
+						add_face(transform*corner, transform*corner.orthogonal(), h, h, POST_HEIGHT*scale_factor, WHITE)
+				s += POST_SPACING*scale_factor
+		from = gap.y
 
 # Returns a point on a lane edge between two neighboring stations
 func lane_edge(piece, i: int, edge: int, s: float, extra: float) -> Vector2:
@@ -455,12 +513,34 @@ func marked_ranges(piece, from: float, to: float) -> Array:
 		ranges.append(Vector2(from, to))
 	return ranges
 
+# Leaves out the stretches where a lane edge swerves, and the scraps of line between them
+func calm_ranges(piece, edge: int, from: float, to: float) -> Array:
+	var ranges = [ ]
+	var start = from
+	for i in range(piece.s.size()-1):
+		if piece.s[i+1] <= from or piece.s[i] >= to:
+			continue
+		var length = piece.s[i+1]-piece.s[i]
+		if length > 0 and abs(piece.bounds[i+1][edge]-piece.bounds[i][edge]) > MAX_SWERVE*length:
+			ranges.append(Vector2(start, piece.s[i]))
+			start = piece.s[i+1]
+	if ranges.is_empty():
+		return [ Vector2(from, to) ]
+	ranges.append(Vector2(start, to))
+	return ranges.filter(func(r): return r.y-r.x > MIN_LINE*scale_factor)
+
 # Draws along a lane edge, and a dash of zero makes the line solid
 func add_edge_line(piece, edge: int, offset: float, color: Color, from: float, to: float, dash = 0.0, gap = 0.0, width = LINE_WIDTH, needs_width = true):
 	offset *= scale_factor
 	var half = 0.5*width*scale_factor
 	var inner = edge > 0 and edge < piece.lanes.size() and needs_width
-	for r in marked_ranges(piece, from, to):
+	var ranges = marked_ranges(piece, from, to)
+	if edge > piece.roadway.x and edge < piece.roadway.y:
+		var calm = [ ]
+		for r in ranges:
+			calm.append_array(calm_ranges(piece, edge, r.x, r.y))
+		ranges = calm
+	for r in ranges:
 		if dash == 0:
 			add_strip(piece, r.x, r.y, edge, offset-half, edge, offset+half, color, inner)
 			continue
@@ -479,6 +559,10 @@ func add_markings(piece, drive_on_left: bool, yellow_center: bool):
 		add_crossing(piece, crossing)
 	for stop in piece.stops:
 		add_stop_line(piece, stop)
+	for i in range(first, last):
+		if lanes[i].is_shared:
+			for s in range(int(start+12*scale_factor), int(end-8*scale_factor), int(70*scale_factor)):
+				add_sharrow(piece, i, s)
 	if !piece.painted:
 		return
 	var center_color = YELLOW if yellow_center else WHITE
@@ -510,7 +594,8 @@ func add_markings(piece, drive_on_left: bool, yellow_center: bool):
 		elif lane.type == Lanes.BUFFER:
 			for s in range(int(start+2*scale_factor), int(end-2*scale_factor), int(3*scale_factor)):
 				add_line(lane_point(piece, i, s, 0.0), lane_point(piece, i, s+scale_factor, 1.0), 0.15*scale_factor, WHITE)
-		elif !lane.turns.is_empty():
+			add_barrier(piece, i, start, end)
+		if !lane.turns.is_empty() and lane.type != Lanes.PARKING:
 			for distance in [ 10.0, 32.0 ]:
 				if end-start > (distance+6.0)*scale_factor:
 					var s = end-distance*scale_factor if lane.forward else start+distance*scale_factor
@@ -522,7 +607,7 @@ func add_lane_divider(piece, edge, a, b, start, end, center_color, yellow_center
 	if a.type == Lanes.SHOULDER or b.type == Lanes.SHOULDER:
 		return
 	elif a.type == Lanes.BUFFER or b.type == Lanes.BUFFER:
-		add_edge_line(piece, edge, 0.0, WHITE, start, end)
+		add_edge_line(piece, edge, 0.0, WHITE, start, end, 0.0, 0.0, LINE_WIDTH, false)
 	elif a.type == Lanes.BIKING and b.type == Lanes.BIKING:
 		add_edge_line(piece, edge, 0.0, center_color, start, end, 1.0, 2.0)
 	elif a.type == Lanes.BIKING or b.type == Lanes.BIKING:
@@ -634,6 +719,16 @@ func add_shape(shape, transform: Transform2D, mirror: float):
 			points.append(transform*Vector2(polygon[i]*mirror, polygon[i+1]))
 		for i in range(1, points.size()-1):
 			add_triangle(points[0], points[i], points[i+1], WHITE)
+
+# A bicycle below two chevrons marks lanes that bicycles share with cars
+func add_sharrow(piece, lane: int, s: float):
+	if !Network.is_visible_at(piece, s):
+		return
+	add_bike(piece, lane, s)
+	var transform = lane_transform(piece, lane, s)
+	for ahead in [ 2.6, 3.3 ]:
+		for side in [ -1, 1 ]:
+			add_line(transform*Vector2(side*0.5, ahead), transform*Vector2(-side*0.04, ahead+0.5), 0.14*scale_factor, WHITE)
 
 func add_bike(piece, lane: int, s: float):
 	if !Network.is_visible_at(piece, s):

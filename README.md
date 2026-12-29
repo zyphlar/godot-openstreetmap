@@ -77,7 +77,7 @@ Buildings follow the [Simple 3D Buildings](https://wiki.openstreetmap.org/wiki/S
 - `buildings.tscn` draws the result.
 
 ## Roads
-Roads show their real lanes, with center lines, lane lines, turn arrows, bike lanes, parking, stop lines, crossings, curbs and sidewalks. Bike lanes and cycleways are green. Paved streets get raised curbs that drop at crossings and driveways, except for motorways and trunk roads without sidewalks. Lanes come from tags such as `lanes`, `turn:lanes`, `cycleway`, `parking:lane`, `sidewalk` and `placement`. Extra lanes taper in where two ways with different lane counts meet, and markings stop at junctions and crossings.
+Roads show their real lanes, with center lines, lane lines, turn arrows, bike lanes, parking, stop lines, crossings, curbs and sidewalks. Bike lanes and cycleways are green. Mapped buffers get hatching, `cycleway=track` and `separation` add a low curb or posts, `shared_lane` puts bicycles and arrows on the outer lane, and paths with `segregated=yes` have a separate side for people. Lane lines stop where lanes shift too abruptly, which `MAX_SWERVE` in `roads.gd` sets. Paved streets get raised curbs that drop at crossings and driveways, except for motorways and trunk roads without sidewalks. Lanes come from tags such as `lanes`, `turn:lanes`, `cycleway`, `parking:lane`, `sidewalk` and `placement`. Extra lanes taper in where two ways with different lane counts meet, and markings stop at junctions and crossings.
 
 - `thirdparty/osm2lanes/lanes.gd` turns the tags of a way into lanes. It's a GDScript port of [osm2lanes](https://github.com/a-b-street/osm2streets) by the A/B Street contributors, under the Apache License 2.0.
 - `road_network.gd` cuts ways into pieces and junctions when a tile is converted.

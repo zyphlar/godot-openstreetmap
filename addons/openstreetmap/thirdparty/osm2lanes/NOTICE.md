@@ -12,3 +12,5 @@ Copyright A/B Street contributors. Licensed under the Apache License 2.0, see [L
 - Highways, ramps and single-lane one-way roads get shoulders, and there are always two car widths of room.
 - Turn lanes are ordered correctly when driving on the left.
 - Railways aren't handled.
+- Bike lanes get a buffer from `buffer`, `separation` and `track`, which knows its barrier, and `shared_lane` marks the outer driving lane.
+- Paths with `segregated=yes` have separate lanes for bicycles and people, and cycleways that people may walk on are shared.

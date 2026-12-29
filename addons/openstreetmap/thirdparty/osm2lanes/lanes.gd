@@ -7,7 +7,14 @@ enum { DRIVING, PARKING, SIDEWALK, SHOULDER, BIKING, BUS, SHARED_LEFT_TURN, CONS
 const PARKING_ORIENTATIONS = [ "parallel", "diagonal", "perpendicular" ]
 const SEPARATIONS = [ "bollard", "vertical_panel", "kerb", "separation_kerb", "planter", "tree_row", "grass_verge", "guard_rail", "jersey_barrier", "railing", "barred_area", "dashed_line", "solid_line" ]
 
-# Every lane has a type, a forward flag, a width in meters, a list of turns and a parking orientation
+# Separations of bike lanes that stand in the way of cars, and what they look like
+const BARRIERS = {
+	"bollard": "posts", "flex_post": "posts", "vertical_panel": "posts", "kerb": "curb", "separation_kerb": "curb", "planter": "curb", "tree_row": "curb",
+	"grass_verge": "curb", "guard_rail": "curb", "jersey_barrier": "curb", "railing": "curb", "bump": "curb", "structure": "curb",
+}
+const SHARED_LANES = [ "shared_lane" ]
+
+# Every lane has a type, a forward flag, a width in meters, a list of turns and a parking orientation. Buffers beside bike lanes have a barrier, and lanes with a painted bicycle for everyone are shared
 static func parse(tags: Dictionary, drive_on_left: bool) -> Array:
 	var sides = _non_motorized_road(tags)
 	if sides != null:
@@ -34,7 +41,7 @@ static func is_roadway(lane: Dictionary) -> bool:
 	return lane.type != SIDEWALK and lane.type != FOOTWAY
 
 static func _lane(type: int, forward: bool) -> Dictionary:
-	return { type = type, forward = forward, width = 0.0, turns = [ ], orientation = "" }
+	return { type = type, forward = forward, width = 0.0, turns = [ ], orientation = "", barrier = "", is_shared = false }
 
 static func _is(tags, key, values) -> bool:
 	return tags.has(key) and tags[key] in values
@@ -54,12 +61,12 @@ static func _non_motorized_road(tags):
 	var forward = [ ]
 	var backward = [ ]
 	if _is(tags, "highway", [ "cycleway" ]):
-		if _is(tags, "segregated", [ "no" ]):
+		if !_is(tags, "segregated", [ "yes" ]) and (_is(tags, "segregated", [ "no" ]) or _is(tags, "foot", [ "designated", "yes" ])):
 			forward.append(_lane(SHARED_USE, true))
 		else:
-			forward.append(_lane(BIKING, true))
-			if !_is(tags, "oneway", [ "yes" ]):
-				backward.append(_lane(BIKING, false))
+			_add_bike_path(forward, backward, tags)
+	elif _is(tags, "highway", [ "footway", "path", "pedestrian" ]) and _is(tags, "segregated", [ "yes" ]) and _is(tags, "bicycle", [ "designated" ]):
+		_add_bike_path(forward, backward, tags)
 	elif _is(tags, "highway", [ "footway" ]) and _is(tags, "footway", [ "crossing", "sidewalk" ]):
 		forward.append(_lane(SIDEWALK, true))
 	elif _is(tags, "highway", [ "footway", "path", "pedestrian", "steps", "track" ]):
@@ -67,6 +74,14 @@ static func _non_motorized_road(tags):
 	if forward.is_empty():
 		return null
 	return { forward = forward, backward = backward, oneway = false, driving_lane = DRIVING }
+
+# Paths with separate sides for bicycles and people get both
+static func _add_bike_path(forward: Array, backward: Array, tags: Dictionary):
+	forward.append(_lane(BIKING, true))
+	if !_is(tags, "oneway", [ "yes" ]):
+		backward.append(_lane(BIKING, false))
+	if _is(tags, "segregated", [ "yes" ]):
+		forward.append(_lane(FOOTWAY, true))
 
 static func _create_driving_lanes(tags, drive_on_left) -> Dictionary:
 	var oneway = _is(tags, "oneway", [ "yes", "reversible", "-1" ]) or _is(tags, "junction", [ "roundabout", "circular" ]) or _is(tags, "highway", [ "motorway" ])
@@ -204,6 +219,51 @@ static func _add_bike_lanes(sides, tags, drive_on_left):
 	_add_buffer(forward, tags.get("cycleway:right:separation:left", ""), true, 0)
 	_add_buffer(backward, tags.get("cycleway:left:separation:left", ""), false, 0)
 	_add_buffer(forward, tags.get("cycleway:left:separation:right", ""), true, 1)
+	_separate(forward, tags, "left" if drive_on_left else "right")
+	_separate(backward, tags, "right" if drive_on_left else "left")
+
+# Puts a buffer between a bike lane and the cars, or marks the lane that bicycles share with them. This isn't part of the original
+static func _separate(side: Array, tags: Dictionary, name: String):
+	var get_tag = func(part, where = name):
+		for key in [ "cycleway:"+where+part, "cycleway:both"+part, "cycleway"+part ]:
+			if tags.has(key):
+				return tags[key]
+		return ""
+	var first = -1
+	for i in range(side.size()):
+		if side[i].type == BIKING:
+			first = i
+			break
+	if first < 0:
+		for i in range(side.size()-1, -1, -1):
+			if get_tag.call("") in SHARED_LANES and side[i].type == DRIVING:
+				side[i].is_shared = true
+				return
+		return
+	# One-way streets can have the bike lane on the other side
+	var is_inside = first == 0
+	var where = name if !is_inside else "left" if name == "right" else "right"
+	var last = first
+	while last < side.size()-1 and side[last+1].type == BIKING:
+		last += 1
+	if is_inside and last == side.size()-1:
+		return
+	var barrier = ""
+	for part in [ ":separation:"+("right" if where == "left" else "left"), ":separation:both", ":separation" ]:
+		if barrier == "":
+			barrier = BARRIERS.get(get_tag.call(part, where), "")
+	if barrier == "" and get_tag.call("", where) in [ "track", "opposite_track" ]:
+		barrier = "curb"
+	var place = last+1 if is_inside else first
+	var beside = side[place] if is_inside else side[first-1] if first > 0 else null
+	if beside != null and beside.type == BUFFER:
+		beside.barrier = barrier
+		return
+	var buffer = get_tag.call(":buffer", where)
+	if barrier != "" or !(buffer in [ "", "no", "none", "0" ]):
+		side.insert(place, _lane(BUFFER, side[first].forward))
+		side[place].barrier = barrier
+		side[place].width = clamp(float(buffer), 0.5, 2.0) if buffer.is_valid_float() else 0.9
 
 static func _add_buffer(side, separation, forward, offset):
 	if separation in SEPARATIONS:
@@ -294,8 +354,10 @@ static func _apply_width(lanes, tags) -> Array:
 					lane.width = max(lane.width, 3.5)
 			PARKING:
 				lane.width = { parallel = 2.4, diagonal = 5.0, perpendicular = 5.2 }[lane.orientation]
-			BIKING, BUFFER:
+			BIKING:
 				lane.width = 1.5
+			BUFFER:
+				lane.width = lane.width if lane.width > 0 else 0.9
 			SIDEWALK:
 				lane.width = 1.8
 			SHOULDER:
