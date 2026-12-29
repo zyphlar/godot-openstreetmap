@@ -12,6 +12,8 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - People stop dead at the edge of the service road in front of the parked biplane at the airport in Honolulu (21.321339, -157.91447) and have to jump over it. The edge is only 9 centimeters high, and vehicles roll over it. `person.gd` has no way to climb steps, and the round end of its capsule probably meets such an edge at just over the 45 degrees that still count as a floor. Let people step up at least as high as a curb, everywhere.
 
 ## Flight controls
-- Biplane: use W and S (or another common pair) for the throttle, and the arrow keys for pitch and roll. Today the up and down keys change the speed, and W/S or space/shift climb and descend, which is the other way around. The throttle should stay where the player leaves it, and the HUD could show it.
-- Helicopter: keep W and S for the height, and use the arrow keys to fly forward, back, left and right. Today left and right turn it, and it can't fly sideways, so turning needs keys of its own such as A and D.
-- Decide whether the down key lifts the nose like a real control stick. Then match the touch controls, gamepad sticks and the README, because they share `get_climb` in `aircraft.gd` and the actions `climb` and `descend`.
+Keep the simple turning with the camera behind the aircraft. The goal is only to keep other controls, such as the throttle, off the keys that steer.
+
+- Biplane: W and S (or another common pair) change the speed. The arrow keys steer: left and right turn and bank as they do today, and up and down point the nose up or down. Today it's the other way around, with the speed on the up and down keys and the climb on W/S and space/shift.
+- Helicopter: W and S change the height, and the arrow keys fly forward and back and turn. The keyboard already works this way.
+- Give the touch controls and gamepads the same split. On touch screens the biplane's joystick should steer and climb, and its two buttons should change the speed. Update the README too.
