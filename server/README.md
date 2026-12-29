@@ -77,7 +77,7 @@ Finished tiles share `MAP_CACHE_MB` with the maps. A dense city center takes abo
 
 Ask for a place once to have it ready before anyone visits, with its tile numbers and up to 8 rings around it:
 ```sh
-curl http://127.0.0.1:8016/tiles/51-3/16/32745/21794/3.json
+curl http://127.0.0.1:8016/tiles/52-3/16/32745/21794/3.json
 ```
 
 ## Hills
@@ -121,7 +121,7 @@ The Overpass server in the `server` folder of overpass-turbo works with the same
 ## Paths
 - `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML. Tiles with a motorway or trunk road also have a `highways` element, with all of those roads in about 2 kilometers as JSON.
 - `/area/<relation>.osm.gz` has a complete multipolygon, such as a river, when it touches a stored region.
-- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with the sum of 1 for literal buildings, 2 for pitched houses and 4 for hills, such as `51-3`.
+- `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with the sum of 1 for literal buildings, 2 for pitched houses and 4 for hills, such as `52-3`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
 - `/elevation/14/<x>/<y>.png` is an elevation picture of zoom level 14 in the Terrarium format, when `MAP_HILLS` is on.
 

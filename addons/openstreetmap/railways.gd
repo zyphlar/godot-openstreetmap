@@ -52,7 +52,7 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 		var elevation = elevations.get(way.get("id", ""))
 		var half = 0.5*WIDTH*scale
 		var road = {
-			is_foreign = way.get("is_foreign", false), tiles = tiles, level = LEVEL, crossing = "", elevation = elevation, is_raised = elevation != null, is_bridge = elevation != null and elevation.is_bridge, is_sunken = false,
+			is_foreign = way.get("is_foreign", false), tiles = tiles, level = LEVEL, crossing = "", elevation = elevation, is_raised = elevation != null, is_bridge = elevation != null and (elevation.is_bridge or Network.Elevation.is_rail_bridge(way.tags)), is_sunken = false,
 			lanes = [ { type = "track", forward = true, width = WIDTH, turns = [ ] } ], bounds = PackedFloat32Array([ -half, half ]), kind = way.tags.railway, layer = 0, speed = _speed_of(way.tags),
 			is_main = way.tags.get("usage", "") in MAIN_USES and !way.tags.has("service") and way.tags.railway in [ "rail", "light_rail" ],
 		}

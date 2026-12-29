@@ -28,6 +28,8 @@ const MAX_PATH_STEP = 4.0
 const STATION = 7.0
 # Roads that go down farther than this open the ground, in meters
 const MAX_SINK = 0.3
+# Tracks follow the ground or street, unless it falls away below them. They get support between these two heights, in meters
+const RAIL_GAPS = [ 0.3, 0.9 ]
 # Neighboring tiles have to know the heights this far beyond their border
 const MARGIN = 60.0
 
@@ -208,7 +210,8 @@ static func add_supports(elevations: Dictionary, ways: Dictionary, nodes: Dictio
 	var area = Rect2(Vector2.ZERO, size*Vector2.ONE).grow(MARGIN*scale)
 	for id in profiles:
 		var way = ways[id]
-		if is_track(way.tags) or !Elevation._box(way, nodes).intersects(area, true):
+		var is_rail = is_track(way.tags)
+		if !Elevation._box(way, nodes).intersects(area, true):
 			continue
 		var known = elevations.get(id)
 		var profile = profiles[id]
@@ -216,6 +219,7 @@ static func add_supports(elevations: Dictionary, ways: Dictionary, nodes: Dictio
 			continue
 		var result = { distances = PackedFloat32Array(), heights = PackedFloat32Array(), grounds = PackedFloat32Array(), supports = PackedFloat32Array(), is_bridge = false, is_dug = known != null and Array(known.heights).min() < -MAX_SINK }
 		var distance = 0.0
+		var is_needed = !is_rail
 		for i in range(way.refs.size()):
 			var is_last = i == way.refs.size()-1
 			var from = nodes[way.refs[i]]
@@ -226,11 +230,16 @@ static func add_supports(elevations: Dictionary, ways: Dictionary, nodes: Dictio
 				var at = distance+length*j/count
 				var ground = terrain.drawn_at(from.lerp(to, float(j)/count))/scale
 				result.distances.append(at)
-				result.heights.append(smooth_height_at(profile, at)+(Elevation.height_at(known, at) if known != null else 0.0)-ground)
+				var height = smooth_height_at(profile, at)-ground
+				if is_rail:
+					is_needed = is_needed or height > RAIL_GAPS[1]
+					height *= smoothstep(RAIL_GAPS[0], RAIL_GAPS[1], height)
+				result.heights.append(height+(Elevation.height_at(known, at) if known != null else 0.0))
 				result.grounds.append(ground)
 				result.supports.append(1.0)
 			distance += length
-		elevations[id] = result
+		if is_needed:
+			elevations[id] = result
 
 # Returns the height between two samples on a curve without bends
 static func smooth_height_at(profile: Dictionary, distance: float) -> float:
