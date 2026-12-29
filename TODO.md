@@ -8,6 +8,3 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Ramps that leave a road at another height still overlap it with a step of up to 0.2 meters at a few places, such as along Barbur Boulevard in Portland.
 - Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
-
-## Better parking
-- Open underground garages that have a tunnel of their own from the street, because only those beside a street tunnel have a room now.

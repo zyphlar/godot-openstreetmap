@@ -82,7 +82,8 @@ static func is_road_tunnel(tags: Dictionary) -> bool:
 
 # Returns how deep every road tunnel runs that is short enough to draw, by way id, and zero for those on the ground
 static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float, terrain = null) -> Dictionary:
-	var waiting = ways.values().filter(func(way): return is_road_tunnel(way.tags) and way.refs.size() > 1)
+	var garages = _underground_parking(ways, nodes)
+	var waiting = ways.values().filter(func(way): return way.refs.size() > 1 and (is_road_tunnel(way.tags) or _leads_underground(way, garages, nodes)))
 	var result = { }
 	# Streets that go from a tunnel straight onto a bridge have no room for a ramp
 	var bridge_ends = { }
@@ -107,6 +108,13 @@ static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float, ter
 			for way in chain:
 				result[way.id] = depth
 	return result
+
+static func _underground_parking(ways: Dictionary, nodes: Dictionary) -> Array:
+	return ways.values().filter(func(way): return way.tags.get("amenity", "") == "parking" and way.tags.get("parking", "") == "underground" and way.refs.size() > 3 and way.refs[0] == way.refs[-1]).map(func(way): return PackedVector2Array(way.refs.map(func(ref): return nodes[ref])))
+
+# Service tunnels often belong to private garages that nobody mapped, and only those into a mapped one get drawn
+static func _leads_underground(way: Dictionary, garages: Array, nodes: Dictionary) -> bool:
+	return !garages.is_empty() and way.tags.get("highway", "") == "service" and way.tags.get("tunnel", "no") == "yes" and garages.any(func(outline): return way.refs.any(func(ref): return Geometry2D.is_point_in_polygon(nodes[ref], outline)))
 
 # Returns how far a hill reaches above a straight line between the ends of a way, in meters
 static func _hill_above(way: Dictionary, nodes: Dictionary, terrain, scale: float) -> float:
