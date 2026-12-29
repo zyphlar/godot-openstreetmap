@@ -174,10 +174,11 @@ This project is under the [MIT License](LICENSE), copyright 2017 Rodolphe Suescu
 | `thirdparty/osm2lanes` | [osm2streets](https://github.com/a-b-street/osm2streets) by the A/B Street contributors | [Apache 2.0](addons/openstreetmap/thirdparty/osm2lanes/LICENSE), [changes](addons/openstreetmap/thirdparty/osm2lanes/NOTICE.md) |
 | `thirdparty/osm2world` and part of `building_parts.gd` | [OSM2World](https://github.com/tordanik/OSM2World) by the OSM2World contributors | [MIT](addons/openstreetmap/thirdparty/osm2world/LICENSE), [changes](addons/openstreetmap/thirdparty/osm2world/NOTICE.md) |
 | Trees and plants in `car/objects/foliage` | [Low-poly foliage](https://www.blendswap.com/blend/7131) by EugeneKiver | CC0 1.0 |
+| The person in `openstreetmap_demos/person` | [Animated Human](https://opengameart.org/content/animated-human-low-poly) by Quaternius | CC0 1.0 |
 | Textures named `Marek*`, `600px-Marek*` and `DE19F1FreisingDoor*` | [OSM Texture Library](https://wiki.openstreetmap.org/wiki/Texture_Library) by Marek Strassenburg-Kleciak | Public domain |
 | `ca-certificates.crt` | [Mozilla](https://wiki.mozilla.org/CA), extracted by the curl project | MPL 2.0 |
 
-Anything you publish with this addon has to show "© OpenStreetMap contributors". The source of the other textures, such as the numbered ones in `car/materials`, isn't recorded in this repository.
+Anything you publish with this addon has to show "© OpenStreetMap contributors". The source of the car in `car/car_base.tscn`, the fountain, the post box, the zombie and the other textures, such as the numbered ones in `car/materials`, isn't recorded in this repository.
 
 ### Elevation
 Hills come from [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md), which Mapzen made and Amazon hosts. Anything you publish with hills has to show these credits or a link to them, and games may do that in their menu like the demos:
