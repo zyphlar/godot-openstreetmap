@@ -236,8 +236,9 @@ static func _add_cutting_wall(surface, wall, scale: float):
 	if _has_parapet(wall, scale):
 		_add_parapet(surface, from, to, side, scale)
 
+# Walls that end above the ground lie across a street where it comes up
 static func _has_parapet(wall, scale: float) -> bool:
-	return max(wall.tops[0], wall.tops[1]) > -0.001 and min(wall.bottoms[0], wall.bottoms[1]) < (-0.9*Cuttings.SLAB if wall.is_partial else -OPEN_HEIGHT)*scale
+	return max(wall.bottoms[0], wall.bottoms[1]) < 0 and max(wall.tops[0], wall.tops[1]) > -0.001 and min(wall.bottoms[0], wall.bottoms[1]) < (-0.9*Cuttings.SLAB if wall.is_partial else -OPEN_HEIGHT)*scale
 
 static func _at(p: Vector3, height: float) -> Vector3:
 	return Vector3(p.x, height, p.z)

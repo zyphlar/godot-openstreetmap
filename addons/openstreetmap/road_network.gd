@@ -1587,6 +1587,7 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 				# Piers that would block a road move on to the next free place
 				if !structures.spans.any(func(span): return Geometry2D.is_point_in_polygon(pier.position, span)) and !_blocks_road(pier, pieces, areas, network.junctions, scale):
 					next_pier = piece.s[i+1]+PIER_SPACING*scale
+					pier.height -= _rise_around(terrain, pier)
 					network.piers.append(pier)
 	for junction in network.junctions:
 		if junction.is_raised:
@@ -1604,6 +1605,13 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 
 	for junction in network.junctions:
 		junction.erase("pieces")
+
+# Returns how much higher the ground is at the sides of a pier than below its middle, because both ends of its top follow the ground
+static func _rise_around(terrain, pier) -> float:
+	if terrain == null:
+		return 0.0
+	var across = 0.5*pier.width*Vector2(-pier.direction.y, pier.direction.x)
+	return max(0.0, terrain.drawn_at(pier.position+across)-terrain.drawn_at(pier.position), terrain.drawn_at(pier.position-across)-terrain.drawn_at(pier.position))
 
 # Tells whether somebody could fall down beside the edge of a road, because the side toward a hill needs no railing
 static func _has_drop(terrain, edge: Vector2, height: float, outside: Vector2, scale: float) -> bool:

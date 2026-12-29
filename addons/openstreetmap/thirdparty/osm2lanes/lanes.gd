@@ -313,12 +313,13 @@ static func _add_wide_shoulders(sides, tags):
 	if sides.driving_lane != DRIVING or !(is_fast or highway.ends_with("_link") or is_narrow):
 		return
 	var outer = 2.4 if highway == "motorway" else 1.8
-	if sides.forward[-1].type == DRIVING:
+	# Reversible roads may only have lanes on one side
+	if !sides.forward.is_empty() and sides.forward[-1].type == DRIVING:
 		sides.forward.append(_shoulder(true, outer))
 	if sides.oneway:
-		if sides.forward[0].type == DRIVING:
+		if !sides.forward.is_empty() and sides.forward[0].type == DRIVING:
 			sides.forward.push_front(_shoulder(true, 0.8))
-	elif sides.backward[-1].type == DRIVING:
+	elif !sides.backward.is_empty() and sides.backward[-1].type == DRIVING:
 		sides.backward.append(_shoulder(false, outer))
 
 static func _shoulder(forward: bool, width: float) -> Dictionary:

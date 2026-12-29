@@ -173,7 +173,7 @@ static func _add_faces(walls: Array, a: Vector2, b: Vector2, length: float, side
 
 static func _add_wall(walls, from, to, first, last, side):
 	if max(first[1]-first[0], last[1]-last[0]) > 0.01:
-		walls.append({ from = from, to = to, bottoms = [ first[0], last[0] ], tops = [ first[1], last[1] ], side = side, is_partial = first[2] })
+		walls.append({ from = from, to = to, bottoms = [ min(first[0], first[1]), min(last[0], last[1]) ], tops = [ first[1], last[1] ], side = side, is_partial = first[2] })
 
 static func _center(points: PackedVector2Array) -> Vector2:
 	var result = Vector2.ZERO
