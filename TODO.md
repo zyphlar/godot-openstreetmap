@@ -5,5 +5,5 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 - Load even faster. Tiles that a device converts itself still take 0.4 seconds each for their meshes on a fast computer, and `ready_meshes.gd` only helps with finished tiles.
 - Bridges and ramps that overlap at different heights still have a step of up to 0.25 meters at a few places, such as the west end of the Hawthorne Bridge in Portland.
-- Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels.
+- Road tunnels longer than 420 meters stay hidden, and so do all railway tunnels. The branch `long-tunnels` has a map server that marks complete tunnels with `tunnel:complete`, and `short_tunnels` in `elevation.gd` still has to let those through when a hill lies above them.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
