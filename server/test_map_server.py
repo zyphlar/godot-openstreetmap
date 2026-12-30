@@ -25,6 +25,7 @@ import geofabrik
 import map_server
 
 CUTTER = os.environ.get("MAP_CUTTER", "cut-map")
+DRAWER = os.environ.get("MAP_DRAWER", "draw-map")
 X, Y = 11649, 23653
 REGION = X // map_server.REGION_TILES, Y // map_server.REGION_TILES
 # Tiles from here to the east are in another region
@@ -169,7 +170,7 @@ class MapServerTest(unittest.TestCase):
         self.geofabrik.extracts = [("west", -130, 40, -110, 50)]
         self.geofabrik.picture = 200, elevation.PNG + b"heights"
         self.run_server(self.geofabrik)
-        self.settings = map_server.read_settings({"MAP_PORT": "0", "MAP_CUTTER": CUTTER, "MAP_CACHE": self.folder.name + "/cache", "MAP_MIN_FREE_MB": "0", **{key: str(value) for key, value in settings.items()}})
+        self.settings = map_server.read_settings({"MAP_PORT": "0", "MAP_CUTTER": CUTTER, "MAP_DRAWER": DRAWER, "MAP_CACHE": self.folder.name + "/cache", "MAP_MIN_FREE_MB": "0", **{key: str(value) for key, value in settings.items()}})
         self.settings["MAP_INDEX_URL"] = "http://127.0.0.1:%d/index.json" % self.geofabrik.server_address[1]
         self.settings["MAP_ELEVATION_URL"] = "http://127.0.0.1:%d/elevation/{z}/{x}/{y}.png" % self.geofabrik.server_address[1]
         self.server = map_server.Server(self.settings)
@@ -312,6 +313,95 @@ class MapServerTest(unittest.TestCase):
         self.ask(self.path())
         self.wait_for_regions()
         self.assertEqual([self.ground(X + 2, Y), self.ground(X + 1, Y + 1), self.ground(X, Y + 2)], [water, road, land])
+
+    # -- wide maps
+
+    def start_wide_map(self, **settings):
+        """Has a lake with 20 by 20 tiles, a town and an airport."""
+        self.start(**settings)
+        corners = [(X, Y), (X + 20, Y), (X + 20, Y + 20), (X, Y + 20)]
+        nodes = "".join(f'<node id="{30 + i}" {place(*corner)}/>' for i, corner in enumerate(corners))
+        nodes += f'<node id="40" {place(X + 0.5, Y + 0.5)}><tag k="place" v="town"/><tag k="name" v="A &quot;B&quot;"/><tag k="population" v="1200"/></node>'
+        lines = "".join(f'<nd ref="{id}"/>' for id in (30, 31, 32, 33, 30))
+        ways = f'<way id="31">{lines}<tag k="natural" v="water"/></way><way id="32">{lines}<tag k="aeroway" v="aerodrome"/><tag k="iata" v="ABC"/></way>'
+        self.geofabrik.body = make_extract(make_map(nodes, ways))
+
+    def wide(self, x, y, zoom=12):
+        """Returns the color at the middle of a tile, once the picture is ready."""
+        shift = map_server.TILE_ZOOM - zoom
+        for _ in range(500):
+            status, data, headers = self.ask("/map/%d/%d/%d.png" % (zoom, x >> shift, y >> shift))
+            if status != 503:
+                break
+            time.sleep(0.02)
+        if status != 200:
+            return status
+        self.assertEqual(headers["Content-Type"], "image/png")
+        size = int.from_bytes(data[41 - 8:41 - 4], "big")
+        rows = zlib.decompress(data[41:41 + size])
+        column, row = (int((value % (1 << shift) + 0.5) / (1 << shift) * 512) for value in (x, y))
+        return tuple(rows[row * (512 * 3 + 1) + 1 + column * 3:][:3])
+
+    @unittest.skipUnless(shutil.which(DRAWER), "set MAP_DRAWER to the program made from draw_map.cpp")
+    def test_draws_wide_maps_around_stored_regions(self):
+        self.start_wide_map()
+        water, land = (140, 189, 230), (212, 207, 194)
+        self.assertEqual(self.wide(X + 5, Y + 5), 404)
+        self.assertEqual(self.geofabrik.downloads, [])
+        self.assertEqual(self.tile()[0], 200)
+        self.wait_for_regions()
+        self.assertEqual([self.wide(X + 10, Y + 10), self.wide(X + 10, Y + 10, 8), self.wide(X + 40, Y + 10)], [water, water, land])
+        # The extract also covers the neighbors
+        self.assertEqual(self.wide(X + 256, Y), land)
+        places = json.loads(self.ask("/map/8/%d/%d.json" % (X >> 8, Y >> 8))[1])
+        self.assertEqual([place[:3] for place in places], [['A "B"', "town", 1200], ["ABC", "airport", 0]])
+        self.assertAlmostEqual(places[0][3], tile_corner(X, Y + 0.5)[1], 4)
+        self.assertEqual(self.geofabrik.downloads, ["/west.pbf"])
+        self.assertEqual([self.ask(path)[0] for path in ("/map/9/90/184.png", "/map/10/182/369.json", "/map/8/256/1.png")], [404] * 3)
+
+    @unittest.skipUnless(shutil.which(DRAWER), "set MAP_DRAWER to the program made from draw_map.cpp")
+    def test_wide_maps_grow_with_new_extracts(self):
+        self.start_wide_map()
+        middle = tile_corner(NEXT_X + 5, Y)[0]
+        self.geofabrik.extracts = [("west", -130, 40, middle, 50), ("east", middle, 40, -110, 50)]
+        self.assertEqual(self.tile()[0], 200)
+        self.wait_for_regions()
+        self.assertNotIsInstance(self.wide(X, Y), int)
+        cache, name = self.server.maps.cache, self.server.maps.wide_maps.name((X >> 8, Y >> 8))
+        self.assertEqual(json.loads(cache.read(name, "extracts.json")[0]), ["west"])
+        self.assertEqual(self.tile(NEXT_X)[0], 200)
+        self.wait_for_regions()
+        for _ in range(500):
+            # The old picture stays until the new one is ready
+            self.assertNotIsInstance(self.wide(X, Y), int)
+            if json.loads(cache.read(name, "extracts.json")[0]) == ["east", "west"]:
+                return
+            time.sleep(0.02)
+        self.fail("nobody drew the area again")
+
+    @unittest.skipUnless(shutil.which(DRAWER), "set MAP_DRAWER to the program made from draw_map.cpp")
+    def test_limits_new_wide_maps(self):
+        self.start_wide_map(MAP_NEW_WIDE_MAPS_PER_HOUR=1)
+        self.assertEqual(self.tile()[0], 200)
+        self.wait_for_regions()
+        # The area of the region doesn't count
+        self.assertEqual([self.wide(x, Y) == 429 for x in (X, X + 256, X - 256, X)], [False, False, True, False])
+
+    @unittest.skipUnless(shutil.which(DRAWER), "set MAP_DRAWER to the program made from draw_map.cpp")
+    def test_new_regions_interrupt_wide_maps(self):
+        slow = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
+        self.addCleanup(os.unlink, slow.name)
+        with slow:
+            slow.write("#!/bin/sh\n[ -e %s.done ] && exec %s \"$@\"\nexec sleep 60\n" % (slow.name, shutil.which(DRAWER)))
+        os.chmod(slow.name, 0o755)
+        self.start_wide_map(MAP_DRAWER=slow.name)
+        self.assertEqual(self.tile()[0], 200)
+        self.assertEqual(self.ask("/map/8/%d/%d.png" % (X >> 8, Y >> 8))[0], 503)
+        self.assertEqual(self.tile(NEXT_X)[0], 200)
+        open(slow.name + ".done", "w").close()
+        self.addCleanup(os.unlink, slow.name + ".done")
+        self.assertEqual(self.tile(NEXT_X + 64)[0], 200)
+        self.assertNotIsInstance(self.wide(X, Y), int)
 
     def test_tells_how_long_a_region_takes(self):
         self.start()

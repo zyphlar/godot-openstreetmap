@@ -22,6 +22,8 @@
 #include <osmium/visitor.hpp>
 #include <zlib.h>
 
+#include "picture.hpp"
+
 using osmium::item_type;
 
 constexpr int TILE_ZOOM = 16;
@@ -240,14 +242,6 @@ Point position(const osmium::Location& location) {
     return {n * (location.lon() / 360 + 0.5), n * (1 - std::asinh(std::tan(location.lat() * M_PI / 180)) / M_PI) * 0.5};
 }
 
-const char* tag(const osmium::OSMObject& object, const char* key) {
-    return object.tags().get_value_by_key(key, "");
-}
-
-bool is_any(const char* value, std::initializer_list<const char*> list) {
-    return std::any_of(list.begin(), list.end(), [&](const char* other) { return !std::strcmp(value, other); });
-}
-
 // Returns LAND for areas that look like everything around them
 Ground area_ground(const osmium::OSMObject& object) {
     if (is_any(tag(object, "location"), {"underground"}) || is_any(tag(object, "tunnel"), {"yes", "culvert"})) {
@@ -311,18 +305,6 @@ class Picture {
         for (int x = std::max(0.0, std::ceil(from - 0.5)); x < end; x++) {
             set(x, y, ground);
         }
-    }
-
-    static void add_big_endian(std::string& out, uint32_t value) {
-        for (int shift = 24; shift >= 0; shift -= 8) {
-            out += static_cast<char>(value >> shift);
-        }
-    }
-
-    static void add_chunk(std::string& out, const std::string& content) {
-        add_big_endian(out, content.size() - 4);
-        out += content;
-        add_big_endian(out, crc32(0, reinterpret_cast<const Bytef*>(content.data()), content.size()));
     }
 
 public:
@@ -397,25 +379,7 @@ public:
             rows += '\0';
             rows.append(pixels.begin() + y * PICTURE_PIXELS, pixels.begin() + (y + 1) * PICTURE_PIXELS);
         }
-        uLongf size = compressBound(rows.size());
-        std::string packed(size, '\0');
-        if (compress2(reinterpret_cast<Bytef*>(packed.data()), &size, reinterpret_cast<const Bytef*>(rows.data()), rows.size(), 6) != Z_OK) {
-            throw std::runtime_error{"can't pack " + path};
-        }
-        packed.resize(size);
-        std::string out = "\x89PNG\r\n\x1a\n", header = "IHDR";
-        add_big_endian(header, PICTURE_PIXELS);
-        add_big_endian(header, PICTURE_PIXELS);
-        // One byte for each pixel, which is a number in the palette
-        header += std::string{"\x08\x03\x00\x00\x00", 5};
-        add_chunk(out, header);
-        add_chunk(out, "PLTE" + std::string{reinterpret_cast<const char*>(GROUND_COLORS), sizeof GROUND_COLORS});
-        add_chunk(out, "IDAT" + packed);
-        add_chunk(out, "IEND");
-        std::ofstream file{path, std::ios::binary};
-        if (!file.write(out.data(), out.size()) || !file.flush()) {
-            throw std::runtime_error{"can't write " + path};
-        }
+        write_png(path, PICTURE_PIXELS, PICTURE_PIXELS, rows, std::string{reinterpret_cast<const char*>(GROUND_COLORS), sizeof GROUND_COLORS});
     }
 };
 

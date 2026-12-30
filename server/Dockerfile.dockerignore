@@ -3,6 +3,8 @@
 !server/geofabrik.py
 !server/extracts.py
 !server/elevation.py
-!server/cut_map.cpp
+!server/wide_maps.py
+!server/*.cpp
+!server/*.hpp
 !server/converter
 !addons/openstreetmap

@@ -29,6 +29,7 @@ from pathlib import Path
 import elevation
 import extracts
 import geofabrik
+import wide_maps
 from geofabrik import REGION_ZOOM, Refused
 
 SETTINGS = {
@@ -45,6 +46,7 @@ SETTINGS = {
     "MAP_VISITOR_REGIONS_PER_DAY": (30, "regions to prepare for each visitor on a day"),
     "MAP_NEW_REGIONS_PER_DAY": (100, "regions to prepare for all visitors together"),
     "MAP_NEW_BLOCKS_PER_HOUR": (300, "blocks of tiles to cut out of the regions for each visitor"),
+    "MAP_NEW_WIDE_MAPS_PER_HOUR": (30, "wide maps to draw for each visitor"),
     "MAP_MAX_EXTRACT_MB": (1500, "larger extracts from Geofabrik don't get downloaded"),
     "MAP_MAX_NODES": (15000000, "largest region to prepare, and a dense metro area has about this many nodes"),
     "MAP_MAX_CONNECTIONS": (64, "connections at the same time"),
@@ -58,6 +60,7 @@ SETTINGS = {
     "MAP_ELEVATION_URL": ("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", "source of the elevation pictures"),
     "MAP_NEW_PICTURES_PER_HOUR": (600, "elevation pictures to download for each visitor"),
     "MAP_CUTTER": ("cut-map", "the program made from cut_map.cpp"),
+    "MAP_DRAWER": ("draw-map", "the program made from draw_map.cpp, and without it the game has no wide maps"),
     "MAP_INDEX_URL": (extracts.INDEX_URL, "list of the extracts"),
     "MAP_USER_AGENT": ("godot-openstreetmap-map-server", "name for Geofabrik, and adding a way to contact you is polite"),
 }
@@ -329,6 +332,8 @@ class Maps:
         # Called with a region that visitors may already wait for
         self.when_ready = lambda region: None
         self.regions = geofabrik.Regions(settings, self.cache, self.take_region, log, self.welcome)
+        self.new_wide_maps = RateLimit(settings["MAP_NEW_WIDE_MAPS_PER_HOUR"], 3600)
+        self.wide_maps = wide_maps.WideMaps(settings, self.cache, self.regions, self.take_wide_map, log)
         if not shutil.which(settings["MAP_CUTTER"]):
             log("the program %s is missing, see README.md" % settings["MAP_CUTTER"])
 
@@ -342,6 +347,7 @@ class Maps:
 
     def welcome(self, region, is_renewed):
         """Removes what came from the last version of a region, and lets others use the new one."""
+        self.wide_maps.welcome(region)
         blocks = REGION_TILES // SPLIT
         names = [self.block_name(region[0] * blocks + i, region[1] * blocks + j) for i in range(blocks) for j in range(blocks)]
         # The thread that prepares regions can't wait for a method that asks for others
@@ -441,6 +447,11 @@ class Maps:
         wait = self.new_blocks.take(visitor)
         if wait > 0:
             raise Refused(429, wait, "too many new blocks for one visitor")
+
+    def take_wide_map(self, visitor):
+        wait = self.new_wide_maps.take(visitor)
+        if wait > 0:
+            raise Refused(429, wait, "too many new wide maps for one visitor")
 
     def take_picture(self, visitor):
         wait = self.new_pictures.take(visitor)
@@ -811,6 +822,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, json.dumps(status).encode(), "application/json")
         tile, area = TILE_PATH.fullmatch(path), AREA_PATH.fullmatch(path)
         picture, ground = PICTURE_PATH.fullmatch(path), GROUND_PATH.fullmatch(path)
+        wide = wide_maps.PATH.fullmatch(path)
         finished, finished_list = FINISHED_PATH.fullmatch(path), FINISHED_LIST_PATH.fullmatch(path)
         try:
             wait = self.server.requests.take(self.visitor())
@@ -824,6 +836,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.server.maps.pictures.get(*map(int, picture.groups()), self.visitor())
             elif ground and max(map(int, ground.groups())) < 1 << elevation.PICTURE_ZOOM:
                 data = self.server.maps.get_ground(*map(int, ground.groups()), self.visitor())
+            elif wide:
+                data = self.server.maps.wide_maps.get(*map(int, wide.groups()[:3]), wide[4], self.visitor())
             elif finished_list and finished_list[1] == self.server.finished.format:
                 x, y, rings = map(int, finished_list.groups()[1:])
                 preparing = self.server.maps.look_ahead(x, y, self.visitor())
@@ -839,7 +853,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(refusal.status, json.dumps(refusal.details).encode(), "application/json", headers)
             log("refused a request, %s" % refusal)
             return self.answer(refusal.status, b"Try again later\n", headers=headers)
-        self.answer(200, data, "image/png" if picture or ground else "application/gzip", {"Cache-Control": "public, max-age=%d" % BROWSER_AGE})
+        self.answer(200, data, "image/png" if picture or ground or (wide and wide[4] == "png") else "application/json" if wide else "application/gzip", {"Cache-Control": "public, max-age=%d" % BROWSER_AGE})
 
     def visitor(self):
         address = self.client_address[0]

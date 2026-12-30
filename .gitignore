@@ -9,5 +9,6 @@
 # Settings of this installation
 .env
 
-# Built from server/cut_map.cpp
+# Built from the programs in server
 server/cut-map
+server/draw-map

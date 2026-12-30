@@ -6,14 +6,14 @@ RUN python3 -m zipfile -e /godot.zip / && install -m 755 /Godot_v4.8-stable_linu
 
 FROM debian:trixie-slim AS cutter
 RUN apt-get update && apt-get install -y --no-install-recommends g++ libosmium2-dev zlib1g-dev
-COPY server/cut_map.cpp /
-RUN g++ -std=c++17 -O2 -o /cut-map /cut_map.cpp -lz -lpthread && strip /cut-map
+COPY server/cut_map.cpp server/draw_map.cpp server/picture.hpp /
+RUN for name in cut draw; do g++ -std=c++17 -O2 -s -o /$name-map /${name}_map.cpp -lz -lpthread || exit 1; done
 
 FROM python:3.13-slim-trixie
 RUN useradd -u 1000 maps && install -d -o maps /cache /extracts
 COPY --from=godot /usr/local/bin/godot /usr/local/bin/godot
-COPY --from=cutter /cut-map /usr/local/bin/cut-map
-COPY server/map_server.py server/geofabrik.py server/extracts.py server/elevation.py /app/
+COPY --from=cutter /cut-map /draw-map /usr/local/bin/
+COPY server/map_server.py server/geofabrik.py server/extracts.py server/elevation.py server/wide_maps.py /app/
 COPY server/converter /app/converter
 COPY addons/openstreetmap /app/addons/openstreetmap
 USER maps

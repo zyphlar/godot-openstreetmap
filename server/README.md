@@ -5,7 +5,7 @@ That takes about a minute for a new state and 10 to 30 seconds for another regio
 
 It can also convert tiles for the game, which is most of the work of loading a place. The server does that once with Godot, and phones only download the finished tile. That's optional, and the game converts every tile itself that the server hasn't finished.
 
-The server needs Python 3.9 or newer without other packages, and `cut-map`, a small program that comes with it. The converter also needs the Godot editor for Linux with the version of the project, but no graphics card or screen.
+The server needs Python 3.9 or newer without other packages, and `cut-map` and `draw-map`, two small programs that come with it. The converter also needs the Godot editor for Linux with the version of the project, but no graphics card or screen.
 
 ## Try it on your own computer
 ```sh
@@ -14,20 +14,21 @@ docker compose -f server/compose.yaml up --build
 ```
 Then copy `env.example` in the main folder to `.env`, which points the game to this server.
 
-Without Docker, build `cut-map` first. The headers come from `libosmium2-dev` on Debian and Ubuntu, and `libosmium` on others.
+Without Docker, build both programs first. The headers come from `libosmium2-dev` on Debian and Ubuntu, and `libosmium` on others.
 ```sh
 sudo apt install g++ libosmium2-dev zlib1g-dev
 g++ -std=c++17 -O2 -o server/cut-map server/cut_map.cpp -lz -lpthread
-MAP_CUTTER=server/cut-map python3 server/map_server.py
+g++ -std=c++17 -O2 -o server/draw-map server/draw_map.cpp -lz -lpthread
+MAP_CUTTER=server/cut-map MAP_DRAWER=server/draw-map python3 server/map_server.py
 ```
 Add `MAP_GODOT=/path/to/godot` in front of the command to convert tiles as well.
 
 ## Install it
 Copy `env.example` in this folder to `.env` and change it first. Git ignores `.env`, and it's the place for everything that belongs to your installation. Behind a reverse proxy, set `MAP_TRUST_PROXY=1`. Then pick one of these and add the reverse proxy below.
 
-**With systemd**, after building `cut-map` as above
+**With systemd**, after building both programs as above
 ```sh
-sudo install -D -t /opt/godot-osm-maps map_server.py geofabrik.py extracts.py elevation.py cut-map
+sudo install -D -t /opt/godot-osm-maps map_server.py geofabrik.py extracts.py elevation.py wide_maps.py cut-map draw-map
 sudo cp -r converter /opt/godot-osm-maps/
 sudo mkdir -p /opt/godot-osm-maps/addons
 sudo cp -r ../addons/openstreetmap /opt/godot-osm-maps/addons/
@@ -36,7 +37,7 @@ sudo install -m 644 godot-osm-maps.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now godot-osm-maps
 ```
-Set `MAP_CUTTER=/opt/godot-osm-maps/cut-map` in `.env`. Set `MAP_GODOT` to the Godot editor to convert tiles, and put it in a place that every user can read, such as `/opt/godot-osm-maps/godot`. Export templates don't work.
+Set `MAP_CUTTER=/opt/godot-osm-maps/cut-map` and `MAP_DRAWER=/opt/godot-osm-maps/draw-map` in `.env`. Set `MAP_GODOT` to the Godot editor to convert tiles, and put it in a place that every user can read, such as `/opt/godot-osm-maps/godot`. Export templates don't work.
 
 **With Docker**
 ```sh
@@ -85,6 +86,9 @@ Set `MAP_HILLS=1` when the game has `openstreetmap/terrain` turned on, and `0` w
 
 Devices that convert their own tiles get the same pictures from this server. `MAP_ELEVATION_URL` can name another source of Terrarium pictures.
 
+## Wide maps
+The large map of the game shows about a hundred kilometers around every stored region, and people can jump anywhere on it. `draw_map.cpp` draws these pictures from the extracts that the server has anyway, once for everyone, and `wide_maps.py` keeps them for as long as other maps. The area of a new region gets drawn right after it, and one takes up to 30 seconds, 400 MB of memory and 10 MB on the disk. New regions interrupt that. A neighboring area appears when one of its extracts is stored.
+
 ## Limits
 Change these in `.env` or with environment variables. `python3 map_server.py --help` lists all of them.
 
@@ -99,6 +103,7 @@ Change these in `.env` or with environment variables. `python3 map_server.py --h
 | `MAP_NEW_BLOCKS_PER_HOUR` | 300 | Your processor, from a single visitor. A block has 8 by 8 tiles, and up to four of them get cut together, which takes a few seconds in a city and counts once. |
 | `MAP_MAX_EXTRACT_MB` | 1500 | Your disk. Only a few countries without smaller extracts are larger. |
 | `MAP_MAX_NODES` | 15000000 | Your memory. Paris needs about 350 MB. |
+| `MAP_NEW_WIDE_MAPS_PER_HOUR` | 30 | Your processor, from a single visitor who scans the large map. |
 | `MAP_CONVERTERS` | 0 | Your processor and memory. Every converter keeps one core busy while tiles wait, and 0 means one for each core up to 2. |
 | `MAP_TILES_PER_HOUR` | 1500 | Your processor, from a single visitor. Devices convert the tiles above this number. |
 | `MAP_TILES_PER_DAY` | 15000 | Your processor, from all visitors together. |
@@ -125,16 +130,17 @@ The Overpass server in the `server` folder of overpass-turbo works with the same
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.
 - `/elevation/14/<x>/<y>.png` is an elevation picture of zoom level 14 in the Terrarium format, when `MAP_HILLS` is on.
 - `/ground/14/<x>/<y>.png` shows woods, water, roads and buildings of the same place from above, for the ground beyond the loaded tiles. `cut_map.cpp` draws it together with the tiles, and places in regions that aren't ready have none.
+- `/map/<zoom>/<x>/<y>.png` is a part of a wide map, with zoom level 8, 10 or 12 and 512 by 512 pixels. `/map/8/<x>/<y>.json` lists the towns and airports in it with their kind, population, latitude and longitude. Both get status 503 while the server draws them, and 404 where it has no extract.
 
 Tiles of a region that isn't ready, and areas that may be in it, get status 503 with JSON such as `{"region": "Oregon", "seconds": 42}`, and the list of finished tiles has the same under `preparing`. A region that can't be prepared has a `problem` with a text for the player.
 
 ## Test it
 ```sh
-MAP_CUTTER=./cut-map python3 test_map_server.py
+MAP_CUTTER=./cut-map MAP_DRAWER=./draw-map python3 test_map_server.py
 python3 test_extracts.py
 ```
 
 ## Credits
-`cut_map.cpp` reads the extracts with [libosmium](https://osmcode.org/libosmium/) and [protozero](https://github.com/mapbox/protozero), under the Boost Software License and the BSD License. [Geofabrik](https://download.geofabrik.de/) offers the extracts for free.
+`cut_map.cpp` and `draw_map.cpp` read the extracts with [libosmium](https://osmcode.org/libosmium/) and [protozero](https://github.com/mapbox/protozero), under the Boost Software License and the BSD License. [Geofabrik](https://download.geofabrik.de/) offers the extracts for free.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. The elevation pictures have [their own credits](../README.md#elevation).

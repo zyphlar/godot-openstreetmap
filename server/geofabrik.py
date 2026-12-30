@@ -105,6 +105,15 @@ class Extracts:
         return result
 
 
+def tile_box(zoom, place, margin):
+    """Returns south, west, north and east."""
+    n = 1 << zoom
+    latitude = lambda y: math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * min(max(y, 0), n) / n))))
+    longitude = lambda x: min(max(x, 0), n) / n * 360 - 180
+    x, y = place
+    return latitude(y + 1 + margin), longitude(x - margin), latitude(y - margin), longitude(x + 1 + margin)
+
+
 def overlap(a, b):
     return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
 
@@ -152,6 +161,8 @@ class Regions:
         self.extracts = ExtractStore(folder, settings["MAP_EXTRACTS_MB"] * megabyte, settings["MAP_MIN_FREE_MB"] * megabyte, settings["MAP_MAX_EXTRACT_MB"] * megabyte, self.max_age, settings["MAP_USER_AGENT"], settings["MAP_INDEX_URL"], log)
         self.condition = threading.Condition()
         self.waiting = collections.deque()
+        # Functions that run while no region waits
+        self.spare_work = collections.deque()
         self.running = None
         # The time of the next try and the reason, by place
         self.failures = {}
@@ -161,7 +172,8 @@ class Regions:
         self.index = None
         self.index_time = 0
         self.is_open = True
-        threading.Thread(target=self.work, daemon=True).start()
+        self.worker = threading.Thread(target=self.work, daemon=True)
+        self.worker.start()
 
     @staticmethod
     def name(place):
@@ -202,6 +214,11 @@ class Regions:
             self.condition.notify_all()
             return job
 
+    def add_spare_work(self, work):
+        with self.condition:
+            self.spare_work.append(work)
+            self.condition.notify_all()
+
     def is_expected(self, place):
         with self.condition:
             return any(job and job.place == place for job in [self.running, *self.waiting])
@@ -225,10 +242,17 @@ class Regions:
     def work(self):
         while self.is_open:
             with self.condition:
-                self.condition.wait_for(lambda: self.waiting or not self.is_open)
+                self.condition.wait_for(lambda: self.waiting or self.spare_work or not self.is_open)
                 if not self.is_open:
                     break
-                job = self.running = self.waiting.popleft()
+                job = self.running = self.waiting.popleft() if self.waiting else None
+                work = None if job else self.spare_work.popleft()
+            if work:
+                try:
+                    work()
+                except Exception as error:
+                    self.log("failed to do spare work, %s, %s" % (type(error).__name__, error))
+                continue
             start = time.monotonic()
             pause, reason = FAILURE_PAUSE, None
             try:
@@ -252,6 +276,8 @@ class Regions:
         with self.condition:
             self.is_open = False
             self.condition.notify_all()
+        # Wide maps stop right away, but nobody waits for a long download
+        self.worker.join(2)
 
     # -- steps
 
@@ -314,11 +340,7 @@ class Regions:
     @staticmethod
     def box(place, margin):
         """Returns south, west, north and east."""
-        n = 1 << REGION_ZOOM
-        latitude = lambda y: math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * min(max(y, 0), n) / n))))
-        longitude = lambda x: min(max(x, 0), n) / n * 360 - 180
-        x, y = place
-        return latitude(y + 1 + margin), longitude(x - margin), latitude(y - margin), longitude(x + 1 + margin)
+        return tile_box(REGION_ZOOM, place, margin)
 
     def load_index(self):
         """Returns the list of extracts, and keeps it in memory because reading it takes a second."""
