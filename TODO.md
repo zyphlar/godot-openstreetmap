@@ -44,6 +44,10 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Render bollards. `barriers.gd` has a model for them, so check where mapped ones are still missing.
 - Render farmland and the other major types of land use.
 
+## Highway barricades
+- Avoid spotty barricades where the land barely rises to the level of the road. `bridges.gd` decides for every short piece on its own, by whether the road is more than `OPEN_HEIGHT` (0.5 meters) above the ground. Use hysteresis, with a higher limit to start a barricade and a lower one to end it, and leave out short gaps and short pieces. Neighboring tiles have to agree at their border.
+- Always have barricades on motorways, whatever the height of the land beside them. Leave them open where ramps join and leave.
+
 ## Business names
 - Display the name and type of a business on its building.
 - Merge a POI with its building when it's the only POI inside, so that the building gets its name and type. `building_kinds.gd` and `landmarks.gd` already read these tags from the building itself.
