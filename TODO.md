@@ -4,7 +4,7 @@
 
 ## Easier browsing and loading new spots
 
-1. Jumping from the large map starts again in the car. Consider keeping the current vehicle.
+1. Jumping from the large map starts again in the car. Keep the current vehicle instead, at a sane height above the ground, so that aircraft arrive in the air above hills and buildings.
 2. When loading a new location from the main menu, provide more detailed status/progress info
 3. Consider the wide map in the main menu as well, to pick a place there. It only shows areas around regions that the server has.
 
@@ -14,6 +14,8 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Load even faster. Tiles that a device converts itself still take 0.4 seconds each for their meshes on a fast computer, and `ready_meshes.gd` only helps with finished tiles.
 - Bridges and ramps that overlap at different heights still have a step of up to 0.25 meters at a few places, such as the west end of the Hawthorne Bridge in Portland.
 - Road tunnels longer than 420 meters stay hidden unless a hill of at least 15 meters lies above them, because the streets above a flat one would have to rise. All railway tunnels stay hidden.
+- Avoid dips at tunnels. Place the entry where the road is still flat and in line with the tunnel, even when that moves it away from its mapped place.
+- Flatten the lakes that still have waves of up to 50 feet, and the beaches with sand dunes of 50 feet. `level_ground.gd` only levels the sea and airfields so far.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 
 ## Flight controls
@@ -22,6 +24,25 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Loading in flight
 - Keep the picture of the ground from above visible until a tile is ready. Over new areas the land turns into plain brown ground at first, which looks worse than the simple picture, above all from a plane. `horizon.gdshader` hides the simple ground below the whole square of tiles, also below those that are still empty, so it needs to know which tiles are drawn. `show_data` in `tile3d.gd` also shows the ground of a tile several frames before `generate_ground_texture` gives it colors. Swap both at once, or fade from one to the other.
 - Show more gently that tiles are on their way, such as a small symbol on the minimap or a faint outline or shimmer on the tiles themselves. It could tell apart whether the server prepares a place, the download runs or the game builds the tile. Today there's only the text "Loading map, 3 of 9", and only while the tile below the player is missing.
+
+## World regions
+- Add basic biomes for the whole world, with their own kinds of trees and colors of ground and grass.
+- Add basic cultures, where the average building looks a little different and traffic behaves differently. `LEFT_DRIVING_REGIONS` in `osm.gd` already tells where people drive on the left.
+
+## Water
+- Let a car sink slowly in water, and put it back on the closest safe land afterwards.
+- Put usable boats at some of the mapped docks and piers, at random like the bicycles at bike racks.
+- Let people swim.
+
+## Indoor areas and access
+- Make elevators work, and indoor areas in general. That includes doors to everything that people can use, such as elevators, stairs, rooms and buildings with indoor mapping, and parking garages.
+- Find out why the parking garage at Honolulu airport (HNL) is stacked so high. Its tags may be wrong.
+- Make stairs passable where they aren't, such as at the Lagoon Drive station of the Skyline trains near HNL, and at many entrances to elevated walkways in Portland.
+
+## Land use and barriers
+- Show gates as real gates that are held open. `barriers.gd` only leaves a gap for them today.
+- Render bollards. `barriers.gd` has a model for them, so check where mapped ones are still missing.
+- Render farmland and the other major types of land use.
 
 ## Business names
 - Display the name and type of a business on its building.
