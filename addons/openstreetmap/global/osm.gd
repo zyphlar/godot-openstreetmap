@@ -409,7 +409,7 @@ func map_file(x: int, y: int) -> String:
 	return "user://tiles3d/osm/tile_"+str(ZOOM)+"_"+str(x)+"_"+str(y)+".osm"
 
 const GROUND_PREFIX = "ground_"
-const STORAGE = [ "user://tiles3d/twm", "user://tiles3d/osm", "user://tiles3d/dem" ]
+const STORAGE = [ "user://tiles3d/twm", "user://tiles3d/osm", "user://tiles3d/dem", "user://tiles3d/map" ]
 
 func stored_files() -> Array:
 	var files = [ ]

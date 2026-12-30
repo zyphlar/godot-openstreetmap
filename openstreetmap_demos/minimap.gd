@@ -6,6 +6,7 @@ extends Control
 const DrawGround = preload("res://addons/openstreetmap/draw_ground.gd")
 const SignNames = preload("res://addons/openstreetmap/sign_names.gd")
 const Locations = preload("res://openstreetmap_demos/locations.gd")
+const WideMap = preload("res://openstreetmap_demos/wide_map.gd")
 const Tile3D = preload("res://addons/openstreetmap/scripts/tile3d.gd")
 
 # Pixels across the small map, and how many units of the scene it shows
@@ -22,7 +23,9 @@ const MOVE_LIMIT = 0.7
 const INTERVAL = 0.5
 # Units across the large map
 const MIN_RANGE = 150.0
-const MAX_RANGE = 4000.0
+const MAX_RANGE = 200000.0
+# Tiles and their streets only appear up to this range, and wide maps show the rest
+const TILE_RANGE = 9000.0
 # The large map leaves this share of the screen free on every side, and a tap there closes it
 const MARGIN = 0.13
 const WHEEL_ZOOM = 0.85
@@ -35,6 +38,9 @@ const KEPT_ON_PHONES = 50
 # Seconds between two new tiles, which take a moment each
 const TILE_INTERVAL = 0.05
 const NAME_SIZE = 13
+# Size of the text and importance of places on the large map, where one level more counts like ten times as many people
+const PLACE_KINDS = { city = [ 17, 6.0 ], town = [ 14, 4.5 ], airport = [ 13, 5.0 ], suburb = [ 12, 3.5 ], village = [ 12, 3.5 ], hamlet = [ 11, 2.0 ] }
+const AIRPORT = Color(0.36, 0.25, 0.6)
 const NAME_COLOR = Color(0.2, 0.2, 0.22)
 # Names may be longer than their piece of street by this factor, and equal ones keep this distance in pixels
 const NAME_OVERHANG = 1.5
@@ -106,6 +112,9 @@ var damaged = { }
 var names = [ ]
 var viewport : SubViewport
 var world : Node2D
+var wide_map : WideMap
+# Towns and airports of the large map, with their place on it
+var place_names = [ ]
 var colors : ShaderMaterial
 var press = null
 # Place of the scene that a drag holds under the pointer, or null until the pointer moves
@@ -133,7 +142,14 @@ func _ready():
 	land.color = LAND
 	land.set_anchors_preset(PRESET_FULL_RECT)
 	viewport.add_child(land)
+	wide_map = WideMap.new()
+	wide_map.physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF
+	wide_map.hide()
+	wide_map.changed.connect(func(): shown_range = 0.0)
+	viewport.add_child(wide_map)
 	world = Node2D.new()
+	# Wide maps have several layers below this one
+	world.z_index = WideMap.LEVELS.size()
 	# Smooth movement would shift a picture that gets drawn only once
 	world.physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF
 	colors = ShaderMaterial.new()
@@ -198,6 +214,11 @@ func get_player() -> Vector2:
 func get_center() -> Vector2:
 	return place if is_large and place != null else get_player()
 
+# Returns the part of the scene on the large map
+func get_view() -> Rect2:
+	var reach = large_range*Vector2(1.0, size.y/size.x)
+	return Rect2(get_center()-0.5*reach, reach)
+
 func get_range() -> float:
 	return large_range if is_large else PICTURE_RANGE
 
@@ -212,16 +233,22 @@ func _process(delta):
 	if waited > INTERVAL:
 		waited = 0.0
 		has_moved = update_tiles() or has_moved
-		if is_large and job == null:
+		if is_large and job == null and large_range < TILE_RANGE:
 			read_stored_tile()
+	if is_large:
+		wide_map.show_view(get_view(), large_range/size.x)
 	if has_moved:
 		shown_center = center
 		shown_range = get_range()
 		var pixels = viewport.size.x/shown_range
 		world.transform = Transform2D(0.0, pixels*Vector2.ONE, 0.0, 0.5*Vector2(viewport.size)-pixels*center)
+		world.visible = shown_range < TILE_RANGE
+		wide_map.visible = is_large
+		wide_map.transform = world.transform
 		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 		if is_large:
-			place_names()
+			place_town_names()
+			place_street_names()
 	queue_redraw()
 
 # Returns whether the picture needs an update
@@ -230,6 +257,7 @@ func update_tiles() -> bool:
 	# Another city starts over
 	if reference != map.reference_position:
 		reference = map.reference_position
+		wide_map.set_reference(reference)
 		for place_of in pictures.keys():
 			remove_picture(place_of)
 		is_changed = true
@@ -318,9 +346,39 @@ func remove_picture(key: Vector2i):
 	pictures[key].queue_free()
 	pictures.erase(key)
 
+# Large towns get their name first
+func place_town_names():
+	place_names.clear()
+	var font = get_theme_default_font()
+	var found = [ ]
+	var area = Rect2(Vector2.ZERO, size).grow(-10)
+	for list in wide_map.places.values():
+		for place_data in list:
+			var kind = PLACE_KINDS.get(place_data[1])
+			if kind == null:
+				continue
+			var at = to_screen(osm.TILE_SIZE*(osm.pos2tile(place_data[4], place_data[3])-reference))
+			if area.has_point(at):
+				found.append({ name = place_data[0], at = at, size = kind[0], order = kind[1]+0.3*log(1.0+place_data[2])/log(10), color = AIRPORT if place_data[1] == "airport" else NAME_COLOR })
+	found.sort_custom(func(a, b): return a.order > b.order)
+	var taken = [ ]
+	for entry in found:
+		# Small places wait until the map is close enough
+		if entry.order < 1.5+0.9*log(shown_range/2000.0)/log(3.0):
+			break
+		var text = font.get_string_size(entry.name, HORIZONTAL_ALIGNMENT_LEFT, -1, entry.size)
+		var box = Rect2(entry.at-0.5*text, text).grow(6)
+		if !area.encloses(box) or taken.any(func(other): return other.intersects(box)):
+			continue
+		taken.append(box)
+		entry.start = entry.at+Vector2(-0.5*text.x, 0.36*entry.size)
+		place_names.append(entry)
+
 # Wide and long streets get their name first
-func place_names():
+func place_street_names():
 	names.clear()
+	if shown_range >= TILE_RANGE:
+		return
 	var pixels = size.x/shown_range
 	var font = get_theme_default_font()
 	var area = Rect2(Vector2.ZERO, size).grow(-20)
@@ -365,6 +423,12 @@ func _draw():
 			draw_string_outline(get_theme_default_font(), start, street.name, HORIZONTAL_ALIGNMENT_LEFT, -1, NAME_SIZE, 4, Color(1, 1, 1, 0.8))
 			draw_string(get_theme_default_font(), start, street.name, HORIZONTAL_ALIGNMENT_LEFT, -1, NAME_SIZE, NAME_COLOR)
 		draw_set_transform(Vector2.ZERO)
+		for entry in place_names:
+			draw_string_outline(get_theme_default_font(), entry.start, entry.name, HORIZONTAL_ALIGNMENT_LEFT, -1, entry.size, 6, Color(1, 1, 1, 0.85))
+			draw_string(get_theme_default_font(), entry.start, entry.name, HORIZONTAL_ALIGNMENT_LEFT, -1, entry.size, entry.color)
+		if wide_map.is_drawing(get_view()):
+			draw_string_outline(get_theme_default_font(), Vector2(12, size.y-12), "Drawing the map of this area...", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 6, Color(1, 1, 1, 0.85))
+			draw_string(get_theme_default_font(), Vector2(12, size.y-12), "Drawing the map of this area...", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, NAME_COLOR)
 		draw_rect(Rect2(Vector2.ZERO, size), FRAME, false, 4.0)
 	else:
 		# The top of the small map is where the camera looks
@@ -382,7 +446,7 @@ func _draw():
 		draw_circle(at, 6.0, PLAYER, true, -1.0, true)
 		target_button.position = (at+Vector2(-0.5*target_button.size.x, 14)).clamp(Vector2.ZERO, size-target_button.size)
 	var turn = 0.0 if is_large else get_heading()
-	for vehicle in get_tree().get_nodes_in_group("vehicles"):
+	for vehicle in get_tree().get_nodes_in_group("vehicles") if !is_large or shown_range < TILE_RANGE else [ ]:
 		var at = to_screen(Vector2(vehicle.position.x, vehicle.position.z))
 		if vehicle != driver.body and (Rect2(Vector2.ZERO, size).grow(-8).has_point(at) if is_large else at.distance_to(0.5*size) < 0.5*size.x-8):
 			var radius = 2.5 if vehicle.is_in_group("bicycles") else 4.5

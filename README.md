@@ -18,7 +18,7 @@ Open the project in Godot 4.8 and run it, then choose a place in the menu. Tiles
 - **Trains**: some sidings, spurs and yards have a train. Get in at the locomotive, use the up and down keys for the speed, and hold space for the horn. Left and right choose the track at the next switch, and crossings close when the train comes
 - **Flying**: airports have a biplane and a helicopter, and helipads have a helicopter. In the biplane W and S change the speed, left and right turn, down lifts the nose and up lowers it. In the helicopter W and S climb and descend, and the arrow keys turn and fly forward and back. Space and shift work like W and S. The biplane needs a few seconds on the runway first
 - **Other cars**: one of ten parking lots has a car to drive
-- **Map**: M, a click or a tap opens the small map in the corner, which shows the parked vehicles too. Drag it to move and use the wheel or two fingers to zoom. It has street names and keeps the places that you passed
+- **Map**: M, a click or a tap opens the small map in the corner, which shows the parked vehicles too. Drag it to move and use the wheel or two fingers to zoom. It has street names and keeps the places that you passed. Zoom out to see about a hundred kilometers around, which needs a map server that draws [wide maps](server/README.md#wide-maps). Choose a place with a click and press "Go here" to start there
 
 The top speed of the car is 75 mph, which `MAX_SPEED` in `vehicle.gd` sets.
 

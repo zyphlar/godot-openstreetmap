@@ -4,9 +4,9 @@
 
 ## Easier browsing and loading new spots
 
-1. Examine how hard it is to prerender images of a wide surrounding area (county-level) so that the in-game map is more browseable; is there computation savings by rendering a bitmap in-game map?
-2. Jumping from the large map starts again in the car. Consider keeping the current vehicle, and showing places on the map that aren't stored yet, see #1
-3. When loading a new location from the main menu, provide more detailed status/progress info 
+1. Jumping from the large map starts again in the car. Consider keeping the current vehicle.
+2. When loading a new location from the main menu, provide more detailed status/progress info
+3. Consider the wide map in the main menu as well, to pick a place there. It only shows areas around regions that the server has.
 
 ## Finish the elevation prototype
 Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The README explains them, and `terrain.gd` explains how heights work. The map server needs `MAP_HILLS=1`. San Francisco and the West Hills in Portland are good places to test.
