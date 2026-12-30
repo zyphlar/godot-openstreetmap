@@ -346,6 +346,16 @@ func remove_picture(key: Vector2i):
 	pictures[key].queue_free()
 	pictures.erase(key)
 
+# Browsers only have the font of the game, which lacks many scripts. Returns an empty text for names that it can't write
+func get_written_name(text: String, font: Font) -> String:
+	# The okina of Hawaiian names looks like this quote
+	text = text.replace(char(0x2BB), char(0x2018))
+	if OS.has_feature("web"):
+		for i in range(text.length()):
+			if !font.has_char(text.unicode_at(i)):
+				return ""
+	return text
+
 # Large towns get their name first
 func place_town_names():
 	place_names.clear()
@@ -358,8 +368,9 @@ func place_town_names():
 			if kind == null:
 				continue
 			var at = to_screen(osm.TILE_SIZE*(osm.pos2tile(place_data[4], place_data[3])-reference))
-			if area.has_point(at):
-				found.append({ name = place_data[0], at = at, size = kind[0], order = kind[1]+0.3*log(1.0+place_data[2])/log(10), color = AIRPORT if place_data[1] == "airport" else NAME_COLOR })
+			var written = get_written_name(place_data[0], font)
+			if area.has_point(at) and written != "":
+				found.append({ name = written, at = at, size = kind[0], order = kind[1]+0.3*log(1.0+place_data[2])/log(10), color = AIRPORT if place_data[1] == "airport" else NAME_COLOR })
 	found.sort_custom(func(a, b): return a.order > b.order)
 	var taken = [ ]
 	for entry in found:
