@@ -6,7 +6,7 @@
 
 1. Jumping from the large map starts again in the car. Keep the current vehicle instead, at a sane height above the ground, so that aircraft arrive in the air above hills and buildings.
 2. When loading a new location from the main menu, provide more detailed status/progress info
-3. Consider the wide map in the main menu as well, to pick a place there. It only shows areas around regions that the server has.
+3. Pick destinations anywhere in the world on a slippy map with online OSM tiles in the main menu. The default cities are highlighted there and easy to click. The tiles need credit and have to follow the usage policy of their server. The wide maps of our own server only show areas around stored regions.
 
 ## Finish the elevation prototype
 Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The README explains them, and `terrain.gd` explains how heights work. The map server needs `MAP_HILLS=1`. San Francisco and the West Hills in Portland are good places to test.
@@ -20,6 +20,17 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Flight controls
 - Show the throttle of the biplane on the HUD.
+- Find out why people and planes seem less nimble when they turn left than when they turn right, with the joystick straight to the side (90 degrees). The code treats both sides the same at first sight, so look at the touch stick too, whose left side is close to the edge of the screen.
+- Put a private jet with a higher top speed next to each biplane.
+- Put hang gliders on the tallest points in about 100 kilometers.
+
+## People
+- Add the sound of footsteps.
+- Give the player a random race, gender and clothing.
+
+## Trains
+- Stop at stations and open the doors, so that the player can board and get off.
+- Give passenger cars windows to look through, and let people take control when they're near the locomotive.
 
 ## Loading in flight
 - Keep the picture of the ground from above visible until a tile is ready. Over new areas the land turns into plain brown ground at first, which looks worse than the simple picture, above all from a plane. `horizon.gdshader` hides the simple ground below the whole square of tiles, also below those that are still empty, so it needs to know which tiles are drawn. `show_data` in `tile3d.gd` also shows the ground of a tile several frames before `generate_ground_texture` gives it colors. Swap both at once, or fade from one to the other.
@@ -43,6 +54,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Show gates as real gates that are held open. `barriers.gd` only leaves a gap for them today.
 - Render bollards. `barriers.gd` has a model for them, so check where mapped ones are still missing.
 - Render farmland and the other major types of land use.
+- Color roads without a mapped surface halfway between dark asphalt and gray concrete, so that people can tell an assumed surface from a mapped one. `surface_of` in `road_network.gd` returns asphalt for them today.
 
 ## Highway barricades
 - Avoid spotty barricades where the land barely rises to the level of the road. `bridges.gd` decides for every short piece on its own, by whether the road is more than `OPEN_HEIGHT` (0.5 meters) above the ground. Use hysteresis, with a higher limit to start a barricade and a lower one to end it, and leave out short gaps and short pieces. Neighboring tiles have to agree at their border.
