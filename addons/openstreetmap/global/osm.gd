@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 54
+const TWM_VERSION = 55
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -607,6 +607,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var highways = AdvanceSigns.parse(map.highways, func(lon, lat): return pos_in_tile(lon, lat, x, y))
 	highways.uses_miles = highways.uses_miles or AdvanceSigns.MILES_AREA.has_point(position)
 	var network = RoadNetwork.build(roads, bridge_map.nodes, map.node_tags, rect, scale, drives_on_left(position.x, position.y), elevations, Areas.creek_strips(bridge_map.ways, bridge_map.nodes, rect, scale), tunnels, buildings, bridges, highways, railways, hills, bridge_map.ways)
+	network.stops = Railways.find_stops(map, rect)
 	for list in [ trees, rocks, post_boxes, fountains ]:
 		for i in range(list.size()-1, -1, -1):
 			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):

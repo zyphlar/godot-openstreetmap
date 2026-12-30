@@ -46,9 +46,24 @@ const HEARING_DISTANCE = 260.0
 # Locomotives blow their horn this many seconds before a crossing
 const HORN_SECONDS = 6.0
 const RED = 4.0
+# Cars that people can ride in
+const PASSENGER_CARS = [ "coach", "tram" ]
+const STATION_SECONDS = 20.0
+const STATION_BRAKING = 2.0
+# Stations are often mapped beside the track, and several stops this close along it are the same one
+const STATION_REACH = 45.0
+const STATION_SPACING = 130.0
+const SCHEDULED = "scheduled_trains"
 const WHITE = 0.0
 
 var route : Route = null
+# Places of the nose where the train stops at a station, and the last one that it left
+var stops = [ ]
+var last_stop = -INF
+# Seconds that it still stands at a station
+var dwell = 0.0
+# The node that carries the player on this train. It needs is_driven
+var seat = null
 var kind = ""
 # Models from the front to the back, with their distance behind the nose and their colors
 var cars = [ ]
@@ -80,6 +95,7 @@ var random = RandomNumberGenerator.new()
 
 func _ready():
 	random.randomize()
+	add_to_group(SCHEDULED)
 	pause = first_pause
 	for model in Models.CARS:
 		meshes[model] = add_mesh(Models.make(model, material), MAX_CARS)
@@ -150,6 +166,7 @@ func start_train():
 			route = option
 			kind = rail.kind
 			make_train(rail)
+			find_stops()
 			return
 
 # Freight yards and sidings are for the players
@@ -164,13 +181,16 @@ func make_train(rail):
 	length = 0.0
 	unseen = 0.0
 	var tint = [ 4, 5, 6, 1, 8 ][random.randi()%5]
-	for model in Models.compose(rail.kind, random):
+	for model in Models.compose(rail.kind, random, near_stops(route.points).size() > 0):
 		var size = Models.CARS[model][0]*scale_factor
 		var colors = [ 0, 4, 5, 13, 3, 6, 8, 2 ]
 		cars.append({ model = model, at = length, size = size, is_flipped = Models.CARS[model][3] and !cars.is_empty(), custom = Color(0, tint if Models.CARS[model][4] else colors[random.randi()%colors.size()], -1, 0) })
 		length += size+Models.COUPLING*scale_factor
 	# The crossings at the start close in time as well
 	head = -cruising_speed*WARNING
+	stops = [ ]
+	last_stop = -INF
+	dwell = 0.0
 
 func remove_train():
 	route = null
@@ -181,6 +201,48 @@ func remove_train():
 	cars = [ ]
 	pause = random.randf_range(pause_min, pause_max)*(1.0 if kind == "rail" else passenger_factor)
 
+func has_passenger() -> bool:
+	return is_instance_valid(seat) and seat.is_driven
+
+func carries_people() -> bool:
+	return cars.any(func(car): return car.model in PASSENGER_CARS)
+
+# Tells whether the doors are open
+func is_boarding() -> bool:
+	return route != null and dwell > 0.0 and carries_people()
+
+# Lists the distances along some points that are next to a station
+func near_stops(points: PackedVector3Array) -> Array:
+	var found = [ ]
+	for tile in get_parent().loaded_tiles():
+		for stop in tile.data.road_network.get("stops", [ ]):
+			var place = Vector2(tile.position.x, tile.position.z)+stop
+			var best = STATION_REACH
+			var at = -1.0
+			var along = 0.0
+			for i in range(points.size()-1):
+				var from = Vector2(points[i].x, points[i].z)
+				var to = Vector2(points[i+1].x, points[i+1].z)
+				var closest = Geometry2D.get_closest_point_to_segment(place, from, to)
+				if closest.distance_to(place) < best:
+					best = closest.distance_to(place)
+					at = along+from.distance_to(closest)
+				along += points[i].distance_to(points[i+1])
+			if at >= 0.0:
+				found.append(at)
+	found.sort()
+	return found
+
+# The middle of the train stops at the station
+func find_stops():
+	if !carries_people():
+		return
+	for at in near_stops(route.points):
+		var nose = at+0.5*length
+		if nose < route.length() and nose > head+20.0 and !stops.any(func(stop): return abs(stop-nose) < STATION_SPACING) and abs(last_stop-nose) > STATION_SPACING:
+			stops.append(nose)
+	stops.sort()
+
 # Goes on over tracks that the route doesn't have yet
 func extend_route(option: Route, wanted_length: float):
 	option.extend(get_parent().loaded_tiles(), wanted_length, func(rail): return is_used(rail) and !option.visited.has(rail.id))
@@ -189,13 +251,28 @@ func move_train(delta):
 	# Tiles that load meanwhile make the route longer
 	if head > route.length()-300.0 and Engine.get_process_frames()%30 == 0:
 		extend_route(route, route.length()+osm.TILE_SIZE)
+		find_stops()
+	if dwell > 0.0:
+		dwell -= delta
+		speed = 0.0
+		return
 	var limit = min(cruising_speed, find_gap())
+	if has_passenger():
+		# Waits for more track instead of leaving the map with somebody on board
+		limit = min(limit, sqrt(2.0*STATION_BRAKING*max(0.0, route.length()-head-5.0)))
+	if !stops.is_empty():
+		var rest = stops[0]-head
+		if rest < 1.0:
+			last_stop = stops.pop_front()
+			dwell = STATION_SECONDS
+		else:
+			limit = min(limit, max(1.5, sqrt(2.0*STATION_BRAKING*rest)))
 	waited = waited+delta if limit < 0.5 else 0.0
 	hurry = HURRY_SECONDS if waited > PATIENCE else hurry-delta
 	speed = move_toward(speed, limit, (1.4*BRAKING if limit < speed else ACCELERATION)*delta)
 	head += speed*delta
 	unseen = 0.0 if head < 0.0 or cars.any(func(car): return car.get("is_visible", true)) else unseen+delta
-	if head-length > route.length() or unseen > 10.0:
+	if (head-length > route.length() or unseen > 10.0) and !has_passenger():
 		remove_train()
 
 # Returns the speed that still allows a stop before players, and before the cars and people on tracks in a street

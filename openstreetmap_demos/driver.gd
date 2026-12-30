@@ -6,6 +6,7 @@ extends Node
 signal changed
 
 const Person = preload("res://openstreetmap_demos/person/person.tscn")
+const PassengerSeat = preload("res://openstreetmap_demos/train/passenger_seat.gd")
 const VEHICLES = "vehicles"
 # Distance to the middle of a vehicle that a person can get into
 const REACH = 5.0
@@ -21,6 +22,10 @@ var body = null
 
 func _ready():
 	control(scene.get_node("Car"))
+	var seat = PassengerSeat.new()
+	seat.map = scene.map
+	seat.add_to_group(VEHICLES)
+	scene.add_child.call_deferred(seat)
 
 func is_walking() -> bool:
 	return body is CharacterBody3D

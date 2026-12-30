@@ -34,6 +34,16 @@ const STREET_LENGTH = 40.0
 const MIN_ANGLE = 0.25
 const MAX_ARM = 11.0
 
+# Lists the places in a tile where passenger trains stop, which are on or beside a track
+static func find_stops(map: Dictionary, rect: Rect2) -> PackedVector2Array:
+	var result = PackedVector2Array()
+	for id in map.node_tags:
+		var tags = map.node_tags[id]
+		var is_stop = tags.get("railway", "") in [ "stop", "tram_stop", "station", "halt" ] or (tags.get("public_transport", "") == "stop_position" and [ "train", "tram", "light_rail", "subway", "monorail" ].any(func(key): return tags.get(key, "") == "yes"))
+		if is_stop and map.nodes.has(id) and rect.has_point(map.nodes[id]):
+			result.append(map.nodes[id])
+	return result
+
 # Returns a piece for every track, with embedded set for the segments that lie on a road
 static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, road_pieces: Array, rect: Rect2, scale: float, terrain = null) -> Array:
 	var pieces = [ ]

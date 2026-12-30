@@ -19,7 +19,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 
 ## Flight controls
-- Show the throttle of the biplane on the HUD.
+- The up/down controls separate from the D-pad should look llike what they do (throttle, elevation, etc)
 - Find out why people and planes seem less nimble when they turn left than when they turn right, with the joystick straight to the side (90 degrees). The code treats both sides the same at first sight, so look at the touch stick too, whose left side is close to the edge of the screen.
 - Put a private jet with a higher top speed next to each biplane.
 - Put hang gliders on the tallest points in about 100 kilometers.
@@ -29,36 +29,43 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Give the player a random race, gender and clothing.
 
 ## Bicycles
+- Make the bicycle more agile at low speeds. It's fine at full speed but from a stop it has a huge turning radius and laggy camera.
 - Spin the wheels. The bicycle is a single mesh from `traffic_models.gd`, so the wheels need meshes of their own.
 - Show the player on the bicycle. `bicycle.gd` uses the cyclist of the traffic today, who looks like somebody else.
 - Raise the camera or lower the cyclist, so that people can see straight ahead.
 - Get over obstacles of up to 9 inches (23 centimeters). `step_up` in `person.gd` already does something similar for people on foot.
 
 ## Trains
-- Stop at stations and open the doors, so that the player can board and get off.
+- Render stations and platforms. Open the doors of trains there, and show the player inside. Today people only board and get off.
 - Give passenger cars windows to look through, and let people take control when they're near the locomotive.
 
 ## Loading in flight
 - Keep the picture of the ground from above visible until a tile is ready. Over new areas the land turns into plain brown ground at first, which looks worse than the simple picture, above all from a plane. `horizon.gdshader` hides the simple ground below the whole square of tiles, also below those that are still empty, so it needs to know which tiles are drawn. `show_data` in `tile3d.gd` also shows the ground of a tile several frames before `generate_ground_texture` gives it colors. Swap both at once, or fade from one to the other.
 - Show more gently that tiles are on their way, such as a small symbol on the minimap or a faint outline or shimmer on the tiles themselves. It could tell apart whether the server prepares a place, the download runs or the game builds the tile. Today there's only the text "Loading map, 3 of 9", and only while the tile below the player is missing.
 
+## Automobiles
+- Add buses, and articulated semis / buses. Randomize the type of drivable cars found in parking lots. Always ensure all assets for this project are made from scripts which are saved in the repo.
+- Add ATVs where off-road tracks and paths meet roads or parking lots in mapped natural parks (not city parks)
+
 ## World regions
-- Add basic biomes for the whole world, with their own kinds of trees and colors of ground and grass.
-- Add basic cultures, where the average building looks a little different and traffic behaves differently. `LEFT_DRIVING_REGIONS` in `osm.gd` already tells where people drive on the left.
+- Add basic biomes for the whole world, with their own kinds of trees and colors of ground and grass. Always honor if a type of vegetation is specified (Hawaii does have evergreen trees and San Francisco has a few palm trees!)
+- Add basic cultures, where various models look a little different and traffic behaves differently. `LEFT_DRIVING_REGIONS` in `osm.gd` already tells where people drive on the left.
 
 ## Water
 - Let a car sink slowly in water, and put it back on the closest safe land afterwards.
 - Put usable boats at some of the mapped docks and piers, at random like the bicycles at bike racks.
-- Let people swim.
+- Let the player swim.
 
 ## Indoor areas and access
-- Make elevators work, and indoor areas in general. That includes doors to everything that people can use, such as elevators, stairs, rooms and buildings with indoor mapping, and parking garages.
+- Make elevators work, and indoor areas in general. That includes doors to everything that people can use, such as elevators, stairs, rooms and buildings with indoor mapping, and parking garages, and transit.
 - Find out why the parking garage at Honolulu airport (HNL) is stacked so high. Its tags may be wrong.
-- Make stairs passable where they aren't, such as at the Lagoon Drive station of the Skyline trains near HNL, and at many entrances to elevated walkways in Portland.
+- Make stairs passable where they aren't, such as at the Lagoon Drive station of the Skyline trains near HNL, and at many entrances to elevated walkways in Portland, and Blackfriars Station in London.
 
 ## Land use and barriers
 - Show gates as real gates that are held open. `barriers.gd` only leaves a gap for them today.
+- Avoid rendering service roads quite so high; they practically float.
 - Render bollards. `barriers.gd` has a model for them, so check where mapped ones are still missing.
+- Render fountains mapped as areas (just resize the existing model)
 - Render farmland and the other major types of land use.
 - Color roads without a mapped surface halfway between dark asphalt and gray concrete, so that people can tell an assumed surface from a mapped one. `surface_of` in `road_network.gd` returns asphalt for them today.
 
