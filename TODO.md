@@ -1,5 +1,13 @@
 # TODO
 
+- Fix incomplete osm2world/osm2street/etc licensing info and remove blank godot-openstreetmap section
+
+## Easier browsing and loading new spots
+
+1. Examine how hard it is to prerender images of a wide surrounding area (county-level) so that the in-game map is more browseable; is there computation savings by rendering a bitmap in-game map?
+2. Jumping from the large map starts again in the car. Consider keeping the current vehicle, and showing places on the map that aren't stored yet, see #1
+3. When loading a new location from the main menu, provide more detailed status/progress info 
+
 ## Finish the elevation prototype
 Hills work behind the project setting `openstreetmap/terrain`, which is off by default. The README explains them, and `terrain.gd` explains how heights work. The map server needs `MAP_HILLS=1`. San Francisco and the West Hills in Portland are good places to test.
 
@@ -8,15 +16,8 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Road tunnels longer than 420 meters stay hidden unless a hill of at least 15 meters lies above them, because the streets above a flat one would have to rise. All railway tunnels stay hidden.
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 
-## Walking
-- People stop dead at the edge of the service road in front of the parked biplane at the airport in Honolulu (21.321339, -157.91447) and have to jump over it. The edge is only 9 centimeters high, and vehicles roll over it. `person.gd` has no way to climb steps, and the round end of its capsule probably meets such an edge at just over the 45 degrees that still count as a floor. Let people step up at least as high as a curb, everywhere.
-
 ## Flight controls
-Keep the simple turning with the camera behind the aircraft. The goal is only to keep other controls, such as the throttle, off the keys that steer.
-
-- Biplane: W and S (or another common pair) change the speed. The arrow keys steer: left and right turn and bank as they do today, and up and down point the nose up or down. Today it's the other way around, with the speed on the up and down keys and the climb on W/S and space/shift.
-- Helicopter: W and S change the height, and the arrow keys fly forward and back and turn. The keyboard already works this way.
-- Give the touch controls and gamepads the same split. On touch screens the biplane's joystick should steer and climb, and its two buttons should change the speed. Update the README too.
+- Show the throttle of the biplane on the HUD.
 
 ## Loading in flight
 - Keep the picture of the ground from above visible until a tile is ready. Over new areas the land turns into plain brown ground at first, which looks worse than the simple picture, above all from a plane. `horizon.gdshader` hides the simple ground below the whole square of tiles, also below those that are still empty, so it needs to know which tiles are drawn. `show_data` in `tile3d.gd` also shows the ground of a tile several frames before `generate_ground_texture` gives it colors. Swap both at once, or fade from one to the other.

@@ -5,6 +5,7 @@ extends Control
 
 const DrawGround = preload("res://addons/openstreetmap/draw_ground.gd")
 const SignNames = preload("res://addons/openstreetmap/sign_names.gd")
+const Locations = preload("res://openstreetmap_demos/locations.gd")
 const Tile3D = preload("res://addons/openstreetmap/scripts/tile3d.gd")
 
 # Pixels across the small map, and how many units of the scene it shows
@@ -110,6 +111,9 @@ var press = null
 # Place of the scene that a drag holds under the pointer, or null until the pointer moves
 var held = null
 var is_dragging = false
+# The place in the scene that somebody chose on the large map, and the button that starts there
+var target = null
+var target_button : Button
 var fingers = { }
 
 @onready var map = owner.get_node("../Map")
@@ -136,6 +140,7 @@ func _ready():
 	colors.shader = Shader.new()
 	colors.shader.code = COLORS
 	viewport.add_child(world)
+	add_target_button()
 	place_map()
 	get_viewport().size_changed.connect(place_map)
 
@@ -156,7 +161,29 @@ func place_map():
 		viewport.size = wanted
 	shown_range = 0.0
 
+func add_target_button():
+	target_button = Button.new()
+	target_button.text = "Go here"
+	target_button.hide()
+	target_button.pressed.connect(go_to_target)
+	add_child(target_button)
+
+func set_target(next):
+	target = next
+	target_button.visible = target != null
+	queue_redraw()
+
+# Starts again at the chosen place, where the car waits
+func go_to_target():
+	var tile = map.reference_position+target/osm.TILE_SIZE
+	var chosen = osm.tile2pos(tile.x, tile.y)
+	game_state.set_var(Locations.PLACE_VARIABLE, [ snappedf(chosen.y, 0.000001), snappedf(chosen.x, 0.000001) ])
+	game_state.write()
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
 func open(wants_large: bool):
+	set_target(null)
 	is_large = wants_large
 	place = null
 	fingers.clear()
@@ -349,6 +376,11 @@ func _draw():
 			uvs.append(0.5*Vector2.ONE+(get_player()-shown_center+0.5*SMALL_RANGE*offset.rotated(get_heading()))/PICTURE_RANGE)
 		draw_polygon(points, PackedColorArray([ Color.WHITE ]), uvs, viewport.get_texture())
 		draw_arc(0.5*size, 0.5*size.x, 0, TAU, CIRCLE, FRAME, 4.0, true)
+	if target != null:
+		var at = to_screen(target)
+		draw_circle(at, 8.0, Color.WHITE, true, -1.0, true)
+		draw_circle(at, 6.0, PLAYER, true, -1.0, true)
+		target_button.position = (at+Vector2(-0.5*target_button.size.x, 14)).clamp(Vector2.ZERO, size-target_button.size)
 	var turn = 0.0 if is_large else get_heading()
 	for vehicle in get_tree().get_nodes_in_group("vehicles"):
 		var at = to_screen(Vector2(vehicle.position.x, vehicle.position.z))
@@ -401,8 +433,10 @@ func _gui_input(event):
 			is_dragging = false
 		elif press != null:
 			press = null
-			if !is_dragging:
-				open(!is_large)
+			if !is_dragging and is_large:
+				set_target(to_scene(event.position))
+			elif !is_dragging:
+				open(true)
 	elif event is InputEventMouseButton and event.pressed and is_large and event.button_index in [ MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN ]:
 		# Touchpads send many small turns of the wheel
 		zoom(pow(WHEEL_ZOOM, clamp(event.factor, 0.0, 1.0)*(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)), event.position)

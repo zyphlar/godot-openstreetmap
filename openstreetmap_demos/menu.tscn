@@ -111,7 +111,7 @@ alignment = 1
 [node name="Map" type="LinkButton" parent="Center/VBoxContainer/Credits"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
-text = "© OpenStreetMap contributors"
+text = "Map Data: © OpenStreetMap Contributors"
 uri = "https://www.openstreetmap.org/copyright"
 
 [node name="Elevation" type="LinkButton" parent="Center/VBoxContainer/Credits"]

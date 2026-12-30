@@ -10,6 +10,8 @@ const LIMITS = { "Latitude": 85.0, "Longitude": 180.0 }
 const INVALID_COLOR = Color(1, 0.5, 0.45)
 
 var cities
+# Length of the text before the last change, because pasted text arrives at once
+var last_length = 0
 
 # Enter in one of the text boxes
 signal submitted
@@ -19,6 +21,8 @@ func _ready():
 	for c in cities:
 		$Country.add_item(c.country)
 	for field in [ $Latitude, $Longitude ]:
+		field.text_changed.connect(notice_paste)
+		field.focus_entered.connect(func(): last_length = field.text.length())
 		field.text_changed.connect(forget_city)
 		field.text_submitted.connect(func(_text): submitted.emit())
 	show_place(game_state.get_var(PLACE_VARIABLE, DEFAULT_PLACE))
@@ -66,6 +70,38 @@ func forget_city(_new_text):
 	$City.disabled = true
 	mark_fields()
 
+func notice_paste(text: String):
+	if abs(text.length()-last_length) > 1 or last_length == 0:
+		read_pair(text)
+	last_length = text.length()
+
+# Fills both boxes when somebody pastes a pair of coordinates or a map link into one of them
+func read_pair(text: String):
+	var pair = parse_pair(text)
+	if !pair.is_empty():
+		$Latitude.text = str(pair[0])
+		$Longitude.text = str(pair[1])
+
+# Understands pairs such as 21.32, -157.91 and 21°19'16"N 157°54'52"W, and links to common maps. Returns an empty list for anything else
+static func parse_pair(text: String) -> Array:
+	var number = "(-?\\d{1,3}(?:\\.\\d+)?)"
+	for pattern in [ "#map=[\\d.]+/%s/%s", "@%s,%s", "!3d%s!4d%s", "[?&](?:q|ll|query|mlat)=%s(?:,|%%2C|&mlon=)%s", "^\\s*(?:geo:)?[\\(\\[]?\\s*%s\\s*°?\\s*[,;\\s]\\s*%s\\s*°?\\s*[\\)\\]]?(?:[;?].*)?\\s*$" ]:
+		var found = RegEx.create_from_string(pattern % [ number, number ]).search(text)
+		if found != null:
+			return _checked_pair(found.get_string(1).to_float(), found.get_string(2).to_float())
+	var part = "(\\d{1,3}(?:\\.\\d+)?)\\s*°?\\s*(?:(\\d{1,2}(?:\\.\\d+)?)\\s*['′’]\\s*)?(?:(\\d{1,2}(?:\\.\\d+)?)\\s*(?:\"|″|”|'')\\s*)?"
+	var found = RegEx.create_from_string("^\\s*%s([NSns])[,;\\s]*%s([EWew])\\s*$" % [ part, part ]).search(text)
+	if found == null:
+		return [ ]
+	var result = [ ]
+	for i in [ 1, 5 ]:
+		var value = found.get_string(i).to_float()+found.get_string(i+1).to_float()/60.0+found.get_string(i+2).to_float()/3600.0
+		result.append(snappedf(-value if found.get_string(i+3).to_upper() in [ "S", "W" ] else value, 0.000001))
+	return _checked_pair(result[0], result[1])
+
+static func _checked_pair(latitude: float, longitude: float) -> Array:
+	return [ latitude, longitude ] if abs(latitude) <= LIMITS.Latitude and abs(longitude) <= LIMITS.Longitude else [ ]
+
 func is_valid(field: LineEdit) -> bool:
 	return field.text.strip_edges().is_valid_float() and abs(field.text.to_float()) <= LIMITS[field.name]
 
@@ -78,6 +114,9 @@ func mark_fields():
 
 # Call this before a demo starts, and it returns false when the coordinates need a correction
 func save_place() -> bool:
+	# Typed pairs stay in one box until now
+	for text in [ $Latitude.text, $Longitude.text ]:
+		read_pair(text)
 	for field in [ $Latitude, $Longitude ]:
 		if !is_valid(field):
 			field.edit.call_deferred()
