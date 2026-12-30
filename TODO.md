@@ -23,6 +23,11 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Keep the picture of the ground from above visible until a tile is ready. Over new areas the land turns into plain brown ground at first, which looks worse than the simple picture, above all from a plane. `horizon.gdshader` hides the simple ground below the whole square of tiles, also below those that are still empty, so it needs to know which tiles are drawn. `show_data` in `tile3d.gd` also shows the ground of a tile several frames before `generate_ground_texture` gives it colors. Swap both at once, or fade from one to the other.
 - Show more gently that tiles are on their way, such as a small symbol on the minimap or a faint outline or shimmer on the tiles themselves. It could tell apart whether the server prepares a place, the download runs or the game builds the tile. Today there's only the text "Loading map, 3 of 9", and only while the tile below the player is missing.
 
+## Business names
+- Display the name and type of a business on its building.
+- Merge a POI with its building when it's the only POI inside, so that the building gets its name and type. `building_kinds.gd` and `landmarks.gd` already read these tags from the building itself.
+- Support grounds as well, such as those of hospitals and schools, which can be closed ways or multipolygon relations. Their buildings often have no name or type of their own.
+
 ## Building levels
 - Stores with `building:levels=5` can end up with a single level. This happens when a `building:part` with the same height, such as a parking garage, covers only some of the building. `_add_remainder` in `building_parts.gd` then drops the height of the outline, because the height of a building may be that of its highest part. The rest should keep its mapped levels unless something shows that they only belong to the part. Towers above low buildings, such as capitols, still have to work.
 - Handle all level tags as the OSM wiki describes them:
