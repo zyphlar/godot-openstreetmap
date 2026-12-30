@@ -17,8 +17,8 @@ func _init():
 	collision_mask = 0
 	freeze = true
 	process_mode = Node.PROCESS_MODE_DISABLED
-	hide()
-	FollowCamera.add_to(self, Vector3(0, 3.0, 0), 13.0, 6.0)
+	# The camera stays above the roofs of the other cars
+	FollowCamera.add_to(self, Vector3(0, 4.0, 0), 15.0, 3.5).min_height = 3.0
 
 # Returns the distance to the closest open car, and a far one while no train waits
 func get_distance(point: Vector3) -> float:
