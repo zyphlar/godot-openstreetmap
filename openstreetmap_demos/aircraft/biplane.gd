@@ -34,9 +34,10 @@ func _physics_process(delta):
 	if !is_driven:
 		speed = 0.0
 		return
-	var drive = Input.get_axis("ui_down", "ui_up")
+	# The down key lifts the nose like a control stick
+	var drive = get_climb()
 	var turn = Input.get_axis("ui_right", "ui_left")
-	var climb = get_climb()
+	var climb = Input.get_axis("ui_up", "ui_down")
 	if position.y > MAX_HEIGHT:
 		climb = min(climb, 0.0)
 	var yaw = get_yaw()
