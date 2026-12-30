@@ -10,6 +10,8 @@ const GROUND_CONTROL = 10.0
 const AIR_CONTROL = 2.0
 # Sticks inside this range do nothing
 const DEAD_ZONE = 0.15
+# People step onto curbs and other edges up to this height without a jump, in units
+const STEP_HEIGHT = 0.45
 
 var map = null
 
@@ -21,6 +23,7 @@ func _physics_process(delta):
 	if is_on_floor() and Input.is_action_just_pressed("jump"):
 		velocity.y = jump_speed
 	velocity.y -= GRAVITY*delta
+	step_up(delta)
 	move_and_slide()
 	var pace = Vector2(velocity.x, velocity.z)
 	if pace.length() > 1:
@@ -28,6 +31,19 @@ func _physics_process(delta):
 	$Model.anim("Run" if pace.length() > 1 else "Idle")
 	if map != null:
 		map.set_center(Vector2(position.x, position.z))
+
+# Moves onto a low edge ahead when there's room and a floor on top of it
+func step_up(delta):
+	var ahead = Vector3(velocity.x, 0, velocity.z)*delta
+	if !is_on_floor() or velocity.y > 0 or ahead.length() < 0.01 or !test_move(global_transform, ahead):
+		return
+	var up = STEP_HEIGHT*Vector3.UP
+	var reach = ahead+0.1*ahead.normalized()
+	if test_move(global_transform, up) or test_move(global_transform.translated(up), reach):
+		return
+	var landing = KinematicCollision3D.new()
+	if test_move(global_transform.translated(up+reach), -up, landing) and landing.get_normal().y > 0.7:
+		position.y += STEP_HEIGHT+landing.get_travel().y+0.02
 
 # Returns a direction on the ground with a length of up to 1
 func get_direction() -> Vector2:
