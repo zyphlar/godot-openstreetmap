@@ -21,6 +21,10 @@ const TRACK_REACH = 12.0
 # Trains need this much space beside the middle of their track
 const TRACK_SPACE = 1.65
 const STEP = 6.0
+# Stairs this far below a platform still need an opening in it
+const HEADROOM = 2.3
+# People are wider than the points that they walk along
+const SHOULDERS = 0.5
 const THICKNESS = 0.6
 const EDGE_REACH = 3.2
 const EDGE_WIDTH = 0.35
@@ -72,7 +76,8 @@ static func find(network: Dictionary, map: Dictionary, nodes: Dictionary, stops:
 		var outlines = [ points.slice(1) ] if is_ring else Geometry2D.offset_polyline(points, 0.5*LINE_WIDTH*scale, Geometry2D.JOIN_MITER, Geometry2D.END_BUTT)
 		if outlines.is_empty() or (int(way.tags.get("layer", "0")) == 0 and int(way.tags.get("level", "0")) == 0) and buildings.any(func(building): return building.bottom < 2.0*scale and !building.get("is_open", false) and Geometry2D.is_point_in_polygon(Network._box(points).get_center(), building.points)):
 			continue
-		var near = rails.filter(func(rail): return Geometry2D.get_closest_point_to_segment(Network._box(points).get_center(), rail.from, rail.to).distance_to(Network._box(points).get_center()) < Network._box(points).size.length()+TRACK_REACH*scale)
+		var reach = Network._box(points).grow(2.0*TRACK_REACH*scale)
+		var near = rails.filter(func(rail): return reach.intersects(rail.box))
 		# Bridges may pass above a platform, and raised platforms are above other tracks
 		var is_raised = int(way.tags.get("layer", "0")) > 0 or int(way.tags.get("level", "0")) > 0 or way.tags.get("bridge", "no") != "no"
 		for height in [ is_raised, !is_raised ]:
@@ -84,7 +89,7 @@ static func find(network: Dictionary, map: Dictionary, nodes: Dictionary, stops:
 			continue
 		if grid == null:
 			grid = Network._segment_grid(network.pieces, cell)
-		for part in _cut_free(outlines, near, network, scale):
+		for part in _cut_free(outlines, near, network, scale, terrain):
 			_add_signs(result.signs, part, way.tags, stops, near, rect, scale, terrain, buildings)
 			for piece in Geometry2D.intersect_polygons(part, corners):
 				if !Geometry2D.is_polygon_clockwise(piece) and abs(Geometry.polygon_area(piece)) > scale*scale:
@@ -110,16 +115,23 @@ static func find(network: Dictionary, map: Dictionary, nodes: Dictionary, stops:
 	return result
 
 # Opens the parapets of viaducts beside raised platforms
-static func open_walls(decks: Array, slabs: Array, scale: float):
+static func open_walls(decks: Array, slabs: Array, scale: float, terrain = null):
 	for slab in slabs:
-		if slab.lifts[0] < 2.0*scale:
+		if Array(slab.lifts).max() < 2.0*scale:
 			continue
 		var box = Network._box(slab.points).grow(2.0*scale)
 		for deck in decks:
 			for side in [ 0, 1 ] if box.has_point(deck.points[0]) or box.has_point(deck.points[3]) else [ ]:
 				var middle = 0.5*(deck.points[side]+deck.points[side+2])
-				if deck.walls[side] and abs(deck.heights[side]-slab.lifts[0]) < 3.0*scale and (Geometry2D.is_point_in_polygon(middle, slab.points) or range(slab.points.size()).any(func(i): return Geometry2D.get_closest_point_to_segment(middle, slab.points[i-1], slab.points[i]).distance_to(middle) < 1.2*scale)):
+				if deck.walls[side] and abs(_height_above_sea(middle, 0.5*(deck.heights[side]+deck.heights[side+2]), terrain)-_slab_height(slab, middle, terrain)) < 2.5*scale and (Geometry2D.is_point_in_polygon(middle, slab.points) or range(slab.points.size()).any(func(i): return Geometry2D.get_closest_point_to_segment(middle, slab.points[i-1], slab.points[i]).distance_to(middle) < 1.2*scale)):
 					deck.walls[side] = false
+
+static func _height_above_sea(p: Vector2, height: float, terrain) -> float:
+	return height+(terrain.ground_at(p) if terrain != null else 0.0)
+
+static func _slab_height(slab: Dictionary, p: Vector2, terrain) -> float:
+	var nearest = range(slab.points.size()).reduce(func(a, b): return b if slab.points[b].distance_squared_to(p) < slab.points[a].distance_squared_to(p) else a)
+	return _height_above_sea(slab.points[nearest], slab.lifts[nearest], terrain)
 
 # Bus platforms and those below the ground stay out
 static func is_platform(tags: Dictionary) -> bool:
@@ -133,7 +145,7 @@ static func _find_rails(network: Dictionary, terrain) -> Array:
 	for track in network.tracks:
 		for i in range(track.positions.size()-1):
 			var ends = [ i, i+1 ].map(func(j): return track.heights[j]+(terrain.ground_at(track.positions[j]) if terrain != null else 0.0))
-			result.append({ from = track.positions[i], to = track.positions[i+1], tops = ends, is_raised = max(abs(track.heights[i]), abs(track.heights[i+1])) > 0.5*network.scale })
+			result.append({ from = track.positions[i], to = track.positions[i+1], tops = ends, box = Rect2(track.positions[i], Vector2.ZERO).expand(track.positions[i+1]).grow(0.01), is_raised = max(abs(track.heights[i]), abs(track.heights[i+1])) > 0.5*network.scale })
 	return result
 
 static func _closest_rail(p: Vector2, rails: Array, reach: float):
@@ -153,7 +165,7 @@ static func _lift_at(p: Vector2, rails: Array, scale: float, terrain) -> float:
 	return lerp(rail.tops[0], rail.tops[1], share)+HEIGHT*scale-(terrain.ground_at(p) if terrain != null else 0.0)
 
 # Takes the space of tracks and lanes out of platforms
-static func _cut_free(outlines: Array, rails: Array, network: Dictionary, scale: float) -> Array:
+static func _cut_free(outlines: Array, rails: Array, network: Dictionary, scale: float, terrain) -> Array:
 	var parts = outlines.map(func(outline): return _wind(outline))
 	var cutters = [ ]
 	for rail in rails:
@@ -161,7 +173,7 @@ static func _cut_free(outlines: Array, rails: Array, network: Dictionary, scale:
 			cutters.append_array(Geometry2D.offset_polyline(PackedVector2Array([ rail.from, rail.to ]), TRACK_SPACE*scale, Geometry2D.JOIN_SQUARE, Geometry2D.END_BUTT))
 	var box = parts.reduce(func(sum, part): return sum.merge(Network._box(part)), Network._box(parts[0]))
 	for piece in network.pieces:
-		if piece.level <= Network.PATH:
+		if piece.level <= Network.PATH or !box.grow(20.0*scale).intersects(Network._box(piece.positions).grow(0.01)):
 			continue
 		for i in range(piece.positions.size()-1):
 			var normals = [ piece.offsets[i], piece.offsets[i+1] ]
@@ -169,14 +181,46 @@ static func _cut_free(outlines: Array, rails: Array, network: Dictionary, scale:
 				continue
 			var lanes = [ piece.bounds[i][piece.roadway.x], piece.bounds[i][piece.roadway.y], piece.bounds[i+1][piece.roadway.y], piece.bounds[i+1][piece.roadway.x] ]
 			cutters.append(_wind(PackedVector2Array([ piece.positions[i]+lanes[0]*normals[0], piece.positions[i]+lanes[1]*normals[0], piece.positions[i+1]+lanes[2]*normals[1], piece.positions[i+1]+lanes[3]*normals[1] ])))
+	parts = _cut_stairs(parts, rails, network, scale, terrain)
 	for cutter in cutters:
 		var rest = [ ]
+		if !box.intersects(Network._box(cutter)):
+			continue
 		for part in parts:
 			var cut = Geometry2D.clip_polygons(part, cutter)
 			# Openings in the middle would need their own walls, and those platforms stay whole
 			rest.append_array(cut if !cut.any(func(polygon): return Geometry2D.is_polygon_clockwise(polygon)) else [ part ])
 		parts = rest
 	return parts.filter(func(part): return part.size() > 2 and abs(Geometry.polygon_area(part)) > MIN_AREA*scale*scale)
+
+# Opens platforms above the stairs that lead to them. A cut through the middle of every opening keeps the parts without holes
+static func _cut_stairs(parts: Array, rails: Array, network: Dictionary, scale: float, terrain) -> Array:
+	var box = parts.reduce(func(sum, part): return sum.merge(Network._box(part)), Network._box(parts[0]))
+	for piece in network.pieces:
+		if piece.level != Network.PATH or !piece.is_raised or !box.intersects(Network._box(piece.positions)):
+			continue
+		for i in range(piece.positions.size()-1):
+			var middle = 0.5*(piece.positions[i]+piece.positions[i+1])
+			if !box.has_point(middle) or piece.positions[i].distance_to(piece.positions[i+1]) < 0.01:
+				continue
+			var drops = [ i, i+1 ].map(func(j): return _lift_at(piece.positions[j], rails, scale, terrain)-piece.heights[j])
+			if drops.max() < 0.35*scale or drops.min() > HEADROOM*scale:
+				continue
+			var sides = [ [ i, 0, -1 ], [ i, -1, 1 ], [ i+1, -1, 1 ], [ i+1, 0, -1 ] ].map(func(corner): return piece.positions[corner[0]]+(piece.bounds[corner[0]][corner[1]]+corner[2]*SHOULDERS*scale)*piece.offsets[corner[0]])
+			var quad = _wind(PackedVector2Array(sides))
+			var along = 1000.0*(piece.positions[i+1]-piece.positions[i]).normalized()
+			var rest = [ ]
+			for part in parts:
+				var cut = Geometry2D.clip_polygons(part, quad)
+				if cut.any(func(polygon): return Geometry2D.is_polygon_clockwise(polygon)):
+					cut = [ ]
+					for side in [ 1.0, -1.0 ]:
+						var half = _wind(PackedVector2Array([ middle-along, middle+along, middle+along+side*along.orthogonal(), middle-along+side*along.orthogonal() ]))
+						for polygon in Geometry2D.intersect_polygons(part, half):
+							cut.append_array(Geometry2D.clip_polygons(polygon, quad))
+				rest.append_array(cut.filter(func(polygon): return !Geometry2D.is_polygon_clockwise(polygon)))
+			parts = rest
+	return parts if !parts.is_empty() else [ ]
 
 static func _wind(polygon: PackedVector2Array) -> PackedVector2Array:
 	var result = polygon.duplicate()

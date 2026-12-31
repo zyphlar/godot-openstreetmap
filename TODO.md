@@ -62,7 +62,9 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Indoor areas and access
 - Make elevators work, and indoor areas in general. That includes doors to everything that people can use, such as elevators, stairs, rooms and buildings with indoor mapping, and parking garages, and transit.
 - Find out why the parking garage at Honolulu airport (HNL) is stacked so high. Its tags may be wrong.
-- Make stairs passable where they aren't, such as at the Lagoon Drive station of the Skyline trains near HNL, and at many entrances to elevated walkways in Portland, and Blackfriars Station in London.
+- Make stairs passable where they aren't, such as at the Lagoon Drive station of the Skyline trains near HNL, and at many entrances to elevated walkways in Portland.
+- Draw stations below the ground with their platforms and trains, such as Grand Central and Penn Station in New York, the subways of Tokyo and the lower level of Berlin Hbf. Only their buildings and streets are there now.
+- Reach the last few raised platforms without a mapped path, such as three at Tokyo Station, three at Shinjuku and some platform parts at Berlin Hbf.
 
 ## Land use and barriers
 - Show gates as real gates that are held open. `barriers.gd` only leaves a gap for them today.

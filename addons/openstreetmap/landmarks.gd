@@ -27,6 +27,7 @@ const POST_SPACING = 8.0
 const MAX_POSTS = 16
 # Distance from the middle of a track, in meters
 const TRACK_ROOM = 2.4
+const PATH_ROOM = 1.0
 # Pumps move by one of these when a road is in the way
 const SHIFTS = [ Vector2(0, 0), Vector2(0, 1.5), Vector2(0, -1.5), Vector2(0, 3), Vector2(0, -3), Vector2(2.5, 0), Vector2(-2.5, 0), Vector2(2.5, 2), Vector2(-2.5, 2), Vector2(2.5, -2), Vector2(-2.5, -2) ]
 const PAVED_AROUND = 6.0
@@ -273,8 +274,8 @@ static func furnish(buildings: Array, network: Dictionary, scale: float) -> Arra
 			solid = buildings.filter(func(other): return other.bottom < 1.0*scale)
 		var bounds = Network._box(building.points)
 		var beside = solid.filter(func(other): return !is_same(other, building) and bounds.intersects(Network._box(other.points)))
-		# Posts and pumps leave room for trains, and roofs over other buildings need none there
-		var is_blocked = func(p): return track_grid.get(Vector2i((p*scale/cell).floor()), [ ]).any(func(entry): return Geometry2D.get_closest_point_to_segment(p*scale, entry[0].positions[entry[1]], entry[0].positions[entry[1]+1]).distance_to(p*scale) < TRACK_ROOM*scale) or beside.any(func(other): return Geometry2D.is_point_in_polygon(p*scale, other.points))
+		# Posts and pumps leave room for trains and people, and roofs over other buildings need none there
+		var is_blocked = func(p): return track_grid.get(Vector2i((p*scale/cell).floor()), [ ]).any(func(entry): return Geometry2D.get_closest_point_to_segment(p*scale, entry[0].positions[entry[1]], entry[0].positions[entry[1]+1]).distance_to(p*scale) < TRACK_ROOM*scale) or grid.get(Vector2i((p*scale/cell).floor()), [ ]).any(func(entry): return entry[0].level == 0 and Geometry2D.get_closest_point_to_segment(p*scale, entry[0].positions[entry[1]], entry[0].positions[entry[1]+1]).distance_to(p*scale) < PATH_ROOM*scale) or beside.any(func(other): return Geometry2D.is_point_in_polygon(p*scale, other.points))
 		# Aisles between the pumps are mapped as roads that look wider than they are
 		var is_beside_aisles = func(p, _reach): return !is_blocked.call(p) and !grid.get(Vector2i((p*scale/cell).floor()), [ ]).any(func(entry): return _is_on_aisle(entry, p*scale, scale))
 		var is_free = func(p, reach): return !is_blocked.call(p) and [ Vector2.ZERO, Vector2(reach, 0), Vector2(-reach, 0), Vector2(0, reach), Vector2(0, -reach) ].all(func(offset): return !Barriers._is_on_lanes((p+offset)*scale, grid, cell, network, scale))

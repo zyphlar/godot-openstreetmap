@@ -145,15 +145,16 @@ static func wall_faces(buildings: Array) -> PackedVector3Array:
 		# Vehicles and people pass below raised parts and over bare footprints
 		if b.bottom > 3.0 or b.eave < 0.5 or b.get("is_open", false):
 			continue
+		var bottom = b.bottom-(b.get("foundation", 0.0) if b.bottom <= 0.0 else 0.0)
 		for polygon in [ b.points ]+b.holes:
 			var p1 = polygon[-1]
 			for p2 in polygon:
-				for wall in Passages.solid_walls(p1, p2, b.bottom, b.eave, b.get("openings", [ ])):
+				for wall in Passages.solid_walls(p1, p2, bottom, b.eave, b.get("openings", [ ])):
 					var from = wall[0]
 					var to = wall[1]
 					var corners = [ Vector3(from.x, wall[2], from.y), Vector3(from.x, wall[3], from.y), Vector3(to.x, wall[2], to.y), Vector3(to.x, wall[3], to.y) ]
 					for i in [ 0, 1, 2, 1, 3, 2 ]:
-						faces.append(corners[i]+Vector3(0, b.get("base", 0.0)-(b.get("foundation", 0.0) if wall[2] <= 0.0 and i in [ 0, 2 ] else 0.0), 0))
+						faces.append(corners[i]+Vector3(0, b.get("base", 0.0), 0))
 				p1 = p2
 	return faces
 

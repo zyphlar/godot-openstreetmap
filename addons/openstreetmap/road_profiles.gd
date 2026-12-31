@@ -56,7 +56,7 @@ static func has_profile(way: Dictionary) -> bool:
 	if way.refs.size() < 2 or tags.get("area", "no") == "yes" or tags.get("indoor", "no") == "yes":
 		return false
 	if is_track(tags):
-		return tags.get("tunnel", "no") in [ "no", "" ]
+		return tags.get("tunnel", "no") in [ "no", "", "building_passage" ]
 	return tags.has("highway") and !(tags.highway in RoadNetwork.HIDDEN+RoadNetwork.PATHS)
 
 # Tells whether a way carries its own ground

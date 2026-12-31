@@ -19,6 +19,14 @@ const HIGH = 1.0
 # Trains need this much room above the rails and on each side of the middle of the track
 const RAIL_CEILING = 5.1
 const RAIL_ROOM = 1.95
+# Halls that reach less far than this above raised tracks stay below them
+const HALL_ROOM = 2.2
+const CANOPY_REACH = 3.0
+const SHOULDERS = 0.5
+# In square units
+const SLIVER = 0.02
+# Openings with this lower end also cut the foundation, because floors lie above the ground on a slope
+const GROUND = -1000.0
 const PASSAGES = [ "building_passage", "covered" ]
 # Overlaps smaller than this many square meters come from inaccurate maps
 const MIN_OVERLAP = 3.0
@@ -27,7 +35,7 @@ static func is_passage(tags: Dictionary) -> bool:
 	return tags.get("tunnel", "no") in PASSAGES or !(tags.get("covered", "no") in [ "no", "" ])
 
 # Adds walls and ceilings to the network, cuts openings into the buildings and returns the footprints of all tunnels. Pass a function that returns how high a piece lies above the ground at a station and an offset to its right
-static func build(network: Dictionary, pieces: Array, junctions: Dictionary, nodes: Dictionary, buildings: Array, scale: float, floor_at: Callable) -> Array:
+static func build(network: Dictionary, pieces: Array, junctions: Dictionary, nodes: Dictionary, buildings: Array, scale: float, floor_at: Callable, terrain = null) -> Array:
 	network.passage_walls = [ ]
 	network.passage_ceilings = [ ]
 	var tubes = [ ]
@@ -48,7 +56,7 @@ static func build(network: Dictionary, pieces: Array, junctions: Dictionary, nod
 		building.erase("is_raised")
 	_add_tunnels(network, pieces, strips, scale, floor_at)
 	if !buildings.is_empty():
-		_cut_buildings(network, pieces, tubes, buildings, scale)
+		_cut_buildings(network, pieces, tubes, buildings, scale, terrain)
 	return tubes
 
 # Lists the areas between the stations of a piece in the order start left, start right, end right and end left
@@ -185,8 +193,12 @@ static func _add_tunnels(network, pieces: Array, strips: Dictionary, scale: floa
 				network.passage_walls.append({ from = line[0], to = line[-1], inward = inward if inward.dot(junction.center-from) > 0 else -inward, top = CEILING*scale, is_tunnel = true })
 			network.passage_ceilings.append({ points = PackedVector2Array([ junction.center, from, to ]), height = CEILING*scale, is_tunnel = true })
 
+# Returns how far the ground at a place lies above the floor of a building. Heights of roads and tracks count from the ground, and those of buildings from their floor
+static func _rise(p: Vector2, building, terrain) -> float:
+	return terrain.ground_at(p)-building.get("base", 0.0) if terrain != null else 0.0
+
 # Opens the walls wherever a road enters or leaves a building
-static func _cut_buildings(network, pieces: Array, tubes: Array, buildings: Array, scale: float):
+static func _cut_buildings(network, pieces: Array, tubes: Array, buildings: Array, scale: float, terrain):
 	var boxes = pieces.map(func(piece): return _box(piece.positions).grow(10.0*scale))
 	for building in buildings:
 		building.openings = [ ]
@@ -198,54 +210,84 @@ static func _cut_buildings(network, pieces: Array, tubes: Array, buildings: Arra
 				for ring in [ building.points ]+building.holes:
 					for i in range(ring.size()):
 						for line in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([ ring[i-1], ring[i] ]), tube):
-							building.openings.append({ from = line[0], to = line[-1], low = 0.0, high = ROOF*scale })
-		for i in range(pieces.size()):
-			if !pieces[i].is_tunnel and boxes[i].intersects(box):
-				_cut_building(network, building, pieces[i], pieces, scale)
+							building.openings.append({ from = line[0], to = line[-1], low = GROUND, high = ROOF*scale })
+		var near = range(pieces.size()).filter(func(i): return !pieces[i].is_tunnel and boxes[i].intersects(box))
+		_make_room(building, near.map(func(i): return pieces[i]), scale, terrain)
+		for i in near:
+			_cut_building(network, building, pieces[i], pieces, scale, terrain)
 
-static func _cut_building(network, building, piece, pieces: Array, scale: float):
+# Halls and roofs count from the middle of a slope and may lie too low above the paths of a station
+static func _make_room(building, pieces: Array, scale: float, terrain):
+	var needed = 0.0
+	var lower_side = building.bottom if building.bottom > 0.1 else building.eave-0.3*scale
+	for piece in pieces:
+		if !piece.is_in_hall or piece.is_raised:
+			continue
+		for i in range(piece.positions.size()-1):
+			for p in [ piece.positions[i], 0.5*(piece.positions[i]+piece.positions[i+1]), piece.positions[i+1] ]:
+				var missing = _rise(p, building, terrain)+PATH_CEILING*scale-lower_side
+				if missing > needed and missing < PATH_CEILING*scale and Geometry2D.is_point_in_polygon(p, building.points):
+					needed = missing
+	if needed > 0.0:
+		_move_up(building, scale, needed)
+		building.erase("is_raised")
+
+static func _cut_building(network, building, piece, pieces: Array, scale: float, terrain):
 	var crossings = [ ]
+	# Paths often change right at a wall, and reaching past their ends opens it for both of them
+	var line = PackedVector2Array(piece.positions)
+	if piece.is_passage:
+		line[0] += scale*(line[0]-line[1]).normalized()
+		line[-1] += scale*(line[-1]-line[-2]).normalized()
 	for ring in [ building.points ]+building.holes:
 		for i in range(ring.size()):
 			for j in range(piece.positions.size()-1):
-				var point = Geometry2D.segment_intersects_segment(ring[i-1], ring[i], piece.positions[j], piece.positions[j+1])
+				var point = Geometry2D.segment_intersects_segment(ring[i-1], ring[i], line[j], line[j+1])
 				if point != null:
 					crossings.append({ point = point, station = j })
 	if crossings.is_empty():
+		if piece.is_passage and building.bottom <= 0.1 and Geometry2D.is_point_in_polygon(piece.positions[0], building.points):
+			_line(network, building, piece, _strip(piece, 0.0), (PATH_CEILING-0.05)*scale, _areas_beside(piece, pieces, scale), scale, terrain, building.eave-0.15*scale)
 		return
 	# Driveways that end in a garage stop at its wall
 	var is_inside = [ piece.points[0], piece.points[-1] ].any(func(point): return Geometry2D.is_point_in_polygon(point, building.points))
 	if is_inside and !piece.is_passage and piece.level != ROAD:
 		return
 	var strip = _strip(piece, 0.0)
+	var wide_strip = _reach_out(strip, scale) if piece.is_passage else strip
 	var width = piece.base_bounds[-1]-piece.base_bounds[0]
 	var ceiling = CEILING if piece.level > 0 else PATH_CEILING
 	for crossing in crossings:
-		var floor_height = piece.heights[crossing.station]
+		var rise = _rise(crossing.point, building, terrain)
+		var floor_height = piece.heights[crossing.station]+rise
 		# Cars fit below canopies and raised parts
-		if building.bottom > floor_height+CLEARANCE*scale:
+		if building.bottom > 0.1 and building.bottom > floor_height+CLEARANCE*scale:
 			continue
-		var is_high = floor_height > HIGH*scale
-		var low = floor_height-Elevation.DECK*scale if is_high else 0.0
+		var is_high = piece.heights[crossing.station] > HIGH*scale
+		var low = floor_height-Elevation.DECK*scale if is_high else GROUND
 		var high = min(floor_height+ceiling*scale, building.eave-0.1*scale)
-		if high < low+MIN_HEIGHT*scale or low > building.eave or high < building.bottom:
+		if high < max(low, floor_height)+MIN_HEIGHT*scale or low > building.eave or (building.bottom > 0.1 and high < building.bottom):
 			continue
 		for j in range(strip.size()):
-			if strip[j][0].distance_to(crossing.point) > 2.0*width+Elevation.STEP*scale and strip[j][2].distance_to(crossing.point) > 2.0*width+Elevation.STEP*scale:
+			if Geometry2D.get_closest_point_to_segment(crossing.point, piece.positions[j], piece.positions[j+1]).distance_to(crossing.point) > 2.0*width+Elevation.STEP*scale:
 				continue
 			for ring in [ building.points ]+building.holes:
 				for i in range(ring.size()):
-					for line in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([ ring[i-1], ring[i] ]), strip[j]):
-						building.openings.append({ from = line[0], to = line[-1], low = low, high = high })
+					for part in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([ ring[i-1], ring[i] ]), wide_strip[j]):
+						building.openings.append({ from = part[0], to = part[-1], low = low, high = high })
 	if building.openings.is_empty() or building.bottom > 0.1:
 		return
-	_line(network, building, piece, strip, min((ceiling-0.05)*scale, building.eave-0.15*scale), _areas_beside(piece, pieces, scale), scale)
+	_line(network, building, piece, strip, (ceiling-0.05)*scale, _areas_beside(piece, pieces, scale), scale, terrain, building.eave-0.15*scale)
 
-# Hides the inside of the building behind walls along the road or track
-static func _line(network, building, piece, strip: Array, top: float, beside: Array, scale: float):
+# Hides the inside of the building behind walls along the road or track. Pass how high they reach above the ground and at most above the floor of the building
+static func _line(network, building, piece, strip: Array, height: float, beside: Array, scale: float, terrain, highest: float = INF):
+	# Station halls stay open inside
+	if piece.get("is_in_hall", false):
+		return
 	for j in range(strip.size()):
 		if max(piece.heights[j], piece.heights[j+1]) > HIGH*scale:
 			continue
+		var top = min(height, highest-_rise(piece.positions[j], building, terrain))
 		for side in [ [ strip[j][0], strip[j][3], strip[j][1]-strip[j][0] ], [ strip[j][1], strip[j][2], strip[j][0]-strip[j][1] ] ]:
 			for inner in _inside(PackedVector2Array([ side[0], side[1] ]), building):
 				for line in _outside(inner[0], inner[-1], beside):
@@ -260,8 +302,73 @@ static func _line(network, building, piece, strip: Array, top: float, beside: Ar
 			for part in covered:
 				network.passage_ceilings.append({ points = part, height = top, is_tunnel = false })
 
-# Opens the buildings that tracks run through, and moves roofs above the tracks up. Those that are too low become taller
-static func open_for_rails(network, rails: Array, buildings: Array, scale: float):
+# Call this last, because roofs move for tracks and tunnels
+static func open_roofs(pieces: Array, buildings: Array, scale: float, terrain = null):
+	for piece in pieces:
+		if !piece.get("is_in_hall", false) or !piece.is_raised:
+			continue
+		var box = _box(piece.positions).grow(4.0*scale)
+		for building in buildings:
+			if !building.get("is_open", false) and box.intersects(_box(building.points)):
+				_open_roof(building, piece, scale, terrain)
+
+# Cuts the roof above stairs that come out of it
+static func _open_roof(building, piece, scale: float, terrain):
+	# People are wider than the points that they walk along
+	var strip = _reach_out(_strip(piece, SHOULDERS*scale), SHOULDERS*scale)
+	var box = _box(building.points)
+	for j in range(strip.size()):
+		if !box.intersects(_box(strip[j])) or _overlap(strip[j], building.points) <= 0.0:
+			continue
+		var levels = [ j, j+1 ].map(func(i): return piece.heights[i]+_rise(piece.positions[i], building, terrain))
+		var low = levels.min()-Elevation.DECK*scale
+		var high = levels.max()+MIN_HEIGHT*scale
+		var quad = strip[j] if !Geometry2D.is_polygon_clockwise(strip[j]) else PackedVector2Array([ strip[j][3], strip[j][2], strip[j][1], strip[j][0] ])
+		var vertices = PackedVector3Array()
+		var normals = PackedVector3Array()
+		for i in range(0, building.roof_vertices.size(), 3):
+			var corners = [ 0, 1, 2 ].map(func(k): return building.roof_vertices[i+k])
+			var normal = building.roof_normals[i]
+			var flat = PackedVector2Array(corners.map(func(corner): return Vector2(corner.x, corner.z)))
+			if _area(flat) < SLIVER:
+				continue
+			if corners.map(func(corner): return corner.y).max() < low or corners.map(func(corner): return corner.y).min() > high or !_box(flat).intersects(_box(quad)):
+				for k in range(3):
+					vertices.append(corners[k])
+					normals.append(building.roof_normals[i+k])
+				continue
+			var plane = Plane(corners[0], corners[1], corners[2])
+			var rest = flat
+			for k in range(4):
+				var along = (quad[k]-quad[k-1]).normalized()
+				var parts = [ _half(rest, quad[k], along, -1.0), _half(rest, quad[k], along, 1.0) ]
+				rest = parts[1]
+				for n in range(1, parts[0].size()-1):
+					# People would bump into thin rests
+					if abs((parts[0][n]-parts[0][0]).cross(parts[0][n+1]-parts[0][0])) < 2.0*SLIVER:
+						continue
+					for p in [ parts[0][0], parts[0][n], parts[0][n+1] ]:
+						vertices.append(Vector3(p.x, (plane.d-plane.normal.x*p.x-plane.normal.z*p.y)/plane.normal.y, p.y))
+						normals.append(normal)
+		building.roof_vertices = vertices
+		building.roof_normals = normals
+
+# Returns the part of a convex polygon on one side of a line, in the same order
+static func _half(polygon: PackedVector2Array, p: Vector2, along: Vector2, side: float) -> PackedVector2Array:
+	var result = PackedVector2Array()
+	for i in range(polygon.size()):
+		var from = polygon[i-1]
+		var to = polygon[i]
+		var a = side*along.cross(from-p)
+		var b = side*along.cross(to-p)
+		if (a > 0.0) != (b > 0.0):
+			result.append(from.lerp(to, a/(a-b)))
+		if b > 0.0:
+			result.append(to)
+	return result
+
+# Opens the buildings that tracks run through, and moves roofs above the tracks up. Those that are too low become taller, and halls below the tracks end at the deck
+static func open_for_rails(network, rails: Array, buildings: Array, scale: float, terrain = null):
 	var boxes = rails.map(func(rail): return _box(rail.positions).grow(RAIL_ROOM*scale))
 	for building in buildings if !rails.is_empty() else [ ]:
 		if building.get("is_open", false) or building.eave < 0.6*scale:
@@ -278,15 +385,27 @@ static func open_for_rails(network, rails: Array, buildings: Array, scale: float
 			var total = 0.0
 			var low = INF
 			var high = -INF
+			var lowest = INF
+			var levels = { }
 			for j in inside:
 				total += _overlap(strip[j], building.points)
-				low = min(low, rail.heights[j], rail.heights[j+1])
-				high = max(high, rail.heights[j], rail.heights[j+1])
+				for k in [ j, j+1 ]:
+					levels[k] = rail.heights[k]+_rise(rail.positions[k], building, terrain)
+					low = min(low, levels[k])
+					high = max(high, levels[k])
+					lowest = min(lowest, rail.heights[k])
 			for hole in building.holes:
 				for j in inside:
 					total -= _overlap(strip[j], hole)
 			var needed = high+RAIL_CEILING*scale
-			if total < MIN_OVERLAP*scale*scale or building.bottom >= needed or building.eave < low+0.5*scale:
+			# Canopies that end right below the tracks belong above them
+			var is_canopy = building.bottom > HIGH*scale and lowest > HIGH*scale and Array(building.roof_vertices).any(func(p): return p.y > low-CANOPY_REACH*scale)
+			if total < MIN_OVERLAP*scale*scale or building.bottom >= needed or (building.eave < low+0.5*scale and !is_canopy):
+				continue
+			var below = low-(Elevation.DECK+0.1)*scale
+			if building.bottom <= 0.1 and lowest > HIGH*scale and building.eave < low+HALL_ROOM*scale and below > MIN_HEIGHT*scale:
+				_move_up(building, scale, min(0.0, below-building.eave))
+				building.erase("is_raised")
 				continue
 			if building.bottom > HIGH*scale:
 				_move_up(building, scale, needed-building.bottom)
@@ -297,21 +416,21 @@ static func open_for_rails(network, rails: Array, buildings: Array, scale: float
 				building.erase("is_raised")
 			var openings = building.get("openings", [ ])
 			for j in inside:
-				var floor_height = min(rail.heights[j], rail.heights[j+1])
+				var floor_height = min(levels[j], levels[j+1])
 				for ring in [ building.points ]+building.holes:
 					for k in range(ring.size()):
 						for line in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([ ring[k-1], ring[k] ]), wide_strip[j]):
-							openings.append({ from = line[0], to = line[-1], low = floor_height-Elevation.DECK*scale if floor_height > HIGH*scale else 0.0, high = max(rail.heights[j], rail.heights[j+1])+RAIL_CEILING*scale })
+							openings.append({ from = line[0], to = line[-1], low = floor_height-Elevation.DECK*scale if min(rail.heights[j], rail.heights[j+1]) > HIGH*scale else GROUND, high = max(levels[j], levels[j+1])+RAIL_CEILING*scale })
 			building.openings = openings
 			var beside = [ ]
 			for n in range(rails.size()):
 				if n != i and boxes[n].intersects(box):
 					beside.append_array(_rail_strip(rails[n], scale).filter(func(quad): return box.intersects(_box(quad))))
-			_line(network, building, rail, strip, needed-0.05*scale, beside, scale)
+			_line(network, building, rail, strip, INF, beside, scale, terrain, needed-0.05*scale)
 			for end in [ 0, -1 ]:
 				var quad = strip[end]
 				if max(rail.heights[end], 0.0) < HIGH*scale and Geometry2D.is_point_in_polygon(rail.positions[end], building.points) and !rails.any(func(other): return !is_same(other, rail) and min(other.positions[0].distance_to(rail.positions[end]), other.positions[-1].distance_to(rail.positions[end])) < 0.5):
-					network.passage_walls.append({ from = quad[0 if end == 0 else 2], to = quad[1 if end == 0 else 3], inward = (rail.positions[1 if end == 0 else -2]-rail.positions[end]).normalized(), top = needed-0.05*scale, is_tunnel = false })
+					network.passage_walls.append({ from = quad[0 if end == 0 else 2], to = quad[1 if end == 0 else 3], inward = (rail.positions[1 if end == 0 else -2]-rail.positions[end]).normalized(), top = needed-0.05*scale-_rise(rail.positions[end], building, terrain), is_tunnel = false })
 
 # Pass how far the first and the last area reach past the ends of the track
 static func _rail_strip(rail, scale: float, extra: float = 0.0) -> Array:
@@ -320,13 +439,14 @@ static func _rail_strip(rail, scale: float, extra: float = 0.0) -> Array:
 		var from = RAIL_ROOM*scale*rail.offsets[i]
 		var to = RAIL_ROOM*scale*rail.offsets[i+1]
 		result.append(PackedVector2Array([ rail.positions[i]-from, rail.positions[i]+from, rail.positions[i+1]+to, rail.positions[i+1]-to ]))
-	if extra > 0.0 and !result.is_empty():
-		var before = extra*(rail.positions[0]-rail.positions[1]).normalized()
-		var after = extra*(rail.positions[-1]-rail.positions[-2]).normalized()
-		result[0][0] += before
-		result[0][1] += before
-		result[-1][2] += after
-		result[-1][3] += after
+	return _reach_out(result, extra) if extra > 0.0 else result
+
+# Makes the first and the last area of a strip longer
+static func _reach_out(strip: Array, extra: float) -> Array:
+	var result = strip.map(func(quad): return quad.duplicate())
+	if !result.is_empty():
+		for ends in [ [ 0, 0, 3 ], [ 0, 1, 2 ], [ -1, 2, 1 ], [ -1, 3, 0 ] ]:
+			result[ends[0]][ends[1]] += extra*(strip[ends[0]][ends[1]]-strip[ends[0]][ends[2]]).normalized()
 	return result
 
 static func _inside(line: PackedVector2Array, building) -> Array:

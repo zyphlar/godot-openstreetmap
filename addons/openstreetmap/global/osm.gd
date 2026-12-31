@@ -97,6 +97,7 @@ const RoadDecks = preload("res://addons/openstreetmap/road_decks.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
+const Stations = preload("res://addons/openstreetmap/stations.gd")
 const Platforms = preload("res://addons/openstreetmap/platforms.gd")
 const AdvanceSigns = preload("res://addons/openstreetmap/advance_signs.gd")
 const BridgeStructures = preload("res://addons/openstreetmap/bridge_structures.gd")
@@ -371,6 +372,7 @@ func parse_map(in_file: String, x: int, y: int) -> Dictionary:
 			"tag":
 				tags[parser.get_named_attribute_value("k")] = parser.get_named_attribute_value("v")
 	map.relations = map.relations.filter(func(relation): return relation.tags.get("type", "") == "multipolygon")
+	Stations.prepare(map)
 	return map
 
 func twm_file(x: int, y: int) -> String:
@@ -611,7 +613,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var stops = Railways.find_stops(map, scale)
 	network.stops = stops.filter(func(stop): return rect.has_point(stop.position))
 	network.platforms = Platforms.find(network, map, nodes, stops, rect, scale, buildings, hills)
-	Platforms.open_walls(network.decks, network.platforms.slabs, scale)
+	Platforms.open_walls(network.decks, network.platforms.slabs, scale, hills)
 	trees = Railways.find_clear(network.tracks, trees, scale)
 	for list in [ trees, rocks, post_boxes, fountains ]:
 		for i in range(list.size()-1, -1, -1):

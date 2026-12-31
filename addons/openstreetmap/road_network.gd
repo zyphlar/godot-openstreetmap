@@ -187,9 +187,10 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	SmallSigns.add_speeds(network.signs, ends, nodes, rect, scale, drive_on_left, is_free)
 	SmallSigns.add_bridge_names(network.signs, pieces, rect, scale)
 	Garages.build(network, pieces, buildings, rect, scale, terrain)
-	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale, func(piece, i, offset): return height_at(piece, piece.s[i], offset) if piece.is_raised else 0.0)
+	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale, func(piece, i, offset): return height_at(piece, piece.s[i], offset) if piece.is_raised else 0.0, terrain)
 	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale, terrain, node_tags)
-	Passages.open_for_rails(network, rails, buildings, scale)
+	Passages.open_for_rails(network, rails, buildings, scale, terrain)
+	Passages.open_roofs(pieces, buildings, scale, terrain)
 	Railways.add_crossings(network, pieces, rails, node_tags, scale, drive_on_left)
 	_add_decks(network, pieces+rails, raised+rails.filter(func(piece): return piece.is_raised), creeks, scale, bridges, rect, terrain)
 	_open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain, Garages.add_rooms(network, map_ways, nodes, pieces, rect, scale, terrain))
@@ -338,7 +339,7 @@ static func _bend(from: Vector2, control: Vector2, to: Vector2, t: float) -> Vec
 static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_left, elevations, tunnels, terrain):
 	var tags = way.tags
 	var highway = tags.get("highway", "")
-	if highway in HIDDEN or tags.get("indoor", "no") == "yes" or (tags.get("tunnel", "no") == "yes" and !tunnels.has(way.get("id", ""))):
+	if highway in HIDDEN or tags.get("indoor", "no") == "yes" or tags.has("on_platform") or (tags.get("tunnel", "no") == "yes" and !tunnels.has(way.get("id", ""))):
 		return
 	var refs = [ ]
 	for ref in way.refs:
@@ -408,7 +409,7 @@ static func _add_way(network, roads, crossing_ways, way, nodes, scale, drive_on_
 		is_bridge = elevation != null and elevation.is_bridge,
 		is_tunnel = tunnels.has(way.get("id", "")),
 		is_sunken = tunnels.get(way.get("id", ""), 0.0) > 0,
-		is_passage = Passages.is_passage(tags),
+		is_passage = Passages.is_passage(tags), is_in_hall = tags.has("hall"),
 		surface = surface,
 		lanes = lanes,
 		bounds = lane_bounds(lanes, tags, scale, drive_on_left),
@@ -1562,11 +1563,11 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 				var overlaps = ends.map(func(point): return _deck_overlap(point, 0.5*(heights[0]+heights[1]), [ piece ], grid, near, links, scale))
 				var outside = (quad[side]-quad[1-side]).normalized()
 				var is_blocking = range(3).any(func(j): return _is_in_lane(ends[j], _surface_height(piece, i, i+1, 0.5*j), piece, below, scale))
-				walls.append(overlaps.max() < INF and !is_blocking and (piece.is_bridge or [ 0, 2 ].any(func(end): return _has_drop(terrain, quad[side+end], quad_heights[side+end], outside, scale))))
+				walls.append(!piece.get("is_in_hall", false) and overlaps.max() < INF and !is_blocking and (piece.is_bridge or [ 0, 2 ].any(func(end): return _has_drop(terrain, quad[side+end], quad_heights[side+end], outside, scale))))
 				insets[side] = 0.5*overlaps[0]
 				insets[side+2] = 0.5*overlaps[2]
 			var is_open = _is_above_road(PackedVector2Array([ quad[0], quad[1], quad[3], quad[2] ]), min(heights[0], heights[1]), below, scale) or (piece.is_bridge and min(heights[0], heights[1]) > (DECK_THICKNESS+CREEK_SPACE)*scale and _is_above_creek([ quad[0], quad[1], quad[3], quad[2] ], creeks))
-			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_bridge = !is_low(piece, i), is_flush = is_flush, is_grounded = !is_open and (!piece.is_bridge or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
+			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_bridge = !is_low(piece, i), is_flush = is_flush, is_grounded = !is_open and (!(piece.is_bridge or piece.get("is_in_hall", false)) or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
 			# Decks are hollow, so their ends get closed wherever the same kind doesn't continue
 			var continues = last != null and last_index == i-1 and last.is_grounded == deck.is_grounded
 			deck.ends = [ !continues, true ]
@@ -1592,7 +1593,8 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 					network.piers.append(pier)
 	for junction in network.junctions:
 		if junction.is_raised:
-			junction.is_grounded = !_is_above_road(junction.outline, junction.center_height, below, scale) and (!junction.is_bridge or junction.center_height < WALL_HEIGHT*scale)
+			var is_in_hall = junction.pieces.any(func(piece): return piece.get("is_in_hall", false))
+			junction.is_grounded = !_is_above_road(junction.outline, junction.center_height, below, scale) and (!(junction.is_bridge or is_in_hall) or junction.center_height < WALL_HEIGHT*scale)
 			junction.is_flush = !junction.is_bridge and junction.pieces.all(func(piece): return !piece.supports.is_empty() and piece.supports[0] == 1) and junction.sides.all(func(side): return Array(side.heights[-1]).max() < FLUSH_HEIGHT*scale) and !(junction.pieces.any(_can_open_ground) and junction.sides.any(func(side): return Array(side.heights[-1]).min() < NEAR_GROUND*scale))
 			var box = _box(junction.outline).grow(MAX_CUT*scale)
 			var near = range(crowns.size()).filter(func(i): return boxes[i].intersects(box)).map(func(i): return crowns[i])
@@ -1602,7 +1604,7 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 					var middle = 0.5*(side.points[i]+side.points[i+1])
 					var height = 0.5*(side.heights[-1][i]+side.heights[-1][i+1])
 					var has_drop = junction.is_bridge or _has_drop(terrain, middle, height, (middle-junction.center).normalized(), scale)
-					side.walls.append(has_drop and [ side.points[i], middle, side.points[i+1] ].all(func(point): return _deck_overlap(point, height, junction.pieces, grid, near, links, scale, junction) < INF))
+					side.walls.append(has_drop and !is_in_hall and [ side.points[i], middle, side.points[i+1] ].all(func(point): return _deck_overlap(point, height, junction.pieces, grid, near, links, scale, junction) < INF))
 
 	for junction in network.junctions:
 		junction.erase("pieces")

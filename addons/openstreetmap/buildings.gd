@@ -56,8 +56,14 @@ func build(data) -> Mesh:
 				plain_roofs.add_flat(piece, b.bottom, b.wall_color, Vector3.DOWN)
 		elif b.get("foundation", 0.0) > 0.0:
 			for ring in b.walls:
-				walls.add(ring.points, b.wall_color, 0.0, 0.5, b.foundation/4.0, 0.0, -b.foundation)
-				walls.add_custom(Vector2.ZERO)
+				if b.get("openings", [ ]).is_empty():
+					walls.add(ring.points, b.wall_color, 0.0, 0.5, b.foundation/4.0, 0.0, -b.foundation)
+					walls.add_custom(Vector2.ZERO)
+					continue
+				for i in range(ring.points.size()):
+					for wall in Passages.solid_walls(ring.points[i-1], ring.points[i], -b.foundation, 0.0, b.openings):
+						walls.add(PackedVector2Array([ wall[0], wall[1] ]), b.wall_color, wall[3], 0.5, (wall[3]-wall[2])/4.0, 0.0, wall[2])
+						walls.add_custom(Vector2.ZERO)
 		if b.get("base", 0.0) != 0.0:
 			for i in range(3):
 				var part = [ walls, plain_roofs, tiled_roofs ][i]

@@ -251,14 +251,18 @@ static func _collect(ways, relations, nodes, scale, outlines, parts):
 			if _is_tagged(way.tags, list[0]) and !claimed.has(id+list[0]) and way.refs.size() > 3 and way.refs[0] == way.refs[-1]:
 				_add_footprint(list[1], simplify_ring(way.refs, nodes, scale), [ ], way.tags)
 
-# Joins ways end to end into closed rings of node ids, and leaves out rings with members missing from this tile
-static func assemble_rings(way_refs: Array) -> Array:
+# Joins ways end to end into closed rings of node ids. Rings with members missing from this tile stay out or get a straight side
+static func assemble_rings(way_refs: Array, closes_open_ones: bool = false) -> Array:
 	var rings = [ ]
 	var remaining = way_refs.filter(func(refs): return refs.size() > 1)
 	while !remaining.is_empty():
 		var ring = remaining.pop_back().duplicate()
 		var extended = true
-		while ring[0] != ring[-1] and extended:
+		var is_turned = !closes_open_ones
+		while ring[0] != ring[-1] and (extended or !is_turned):
+			if !extended:
+				ring.reverse()
+				is_turned = true
 			extended = false
 			for i in range(remaining.size()):
 				var refs = remaining[i].duplicate()
@@ -269,6 +273,8 @@ static func assemble_rings(way_refs: Array) -> Array:
 					remaining.remove_at(i)
 					extended = true
 					break
+		if closes_open_ones and ring[0] != ring[-1]:
+			ring.append(ring[0])
 		if ring[0] == ring[-1] and ring.size() > 3:
 			rings.append(ring)
 	return rings

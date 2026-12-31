@@ -7,6 +7,8 @@ const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
 const Areas = preload("res://addons/openstreetmap/areas.gd")
+const Platforms = preload("res://addons/openstreetmap/platforms.gd")
+const Stations = preload("res://addons/openstreetmap/stations.gd")
 const Cuttings = preload("res://addons/openstreetmap/cuttings.gd")
 
 # These are in meters, and clearance is the free space below a bridge
@@ -66,6 +68,10 @@ const COMPANION_GAP = 6.0
 const MIN_COMPANION = 20.0
 # No road is wider than this from its middle to a path beside it
 const MAX_COMPANION = 30.0
+# Tracks beside each other on the same layer share their height, also with a platform between them
+const TRACK_GAP = 20.0
+# Floors of a station follow the closest track within this distance
+const FLOOR_REACH = 60.0
 # Stairs climb this much faster than paths
 const STAIRS = 10.0
 
@@ -294,7 +300,7 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 	var boxes = { }
 	var uses = { }
 	for way in ways.values():
-		if (way.tags.has("highway") or way.tags.get("railway", "") in RAILWAYS) and way.refs.size() > 1 and !(way.tags.get("highway", "") in RoadNetwork.HIDDEN) and (way.tags.get("tunnel", "no") in [ "no", "" ] or is_bridge(way.tags) or is_rail_bridge(way.tags) or tunnel_ids.has(way.id)) and way.tags.get("indoor", "no") != "yes":
+		if (way.tags.has("highway") or way.tags.get("railway", "") in RAILWAYS) and way.refs.size() > 1 and !(way.tags.get("highway", "") in RoadNetwork.HIDDEN) and (way.tags.get("tunnel", "no") in [ "no", "" ] or way.tags.get("tunnel", "") == "building_passage" and way.tags.has("railway") or is_bridge(way.tags) or is_rail_bridge(way.tags) or tunnel_ids.has(way.id)) and way.tags.get("indoor", "no") != "yes":
 			boxes[way.id] = _box(way, nodes)
 			for ref in way.refs:
 				uses[ref] = uses.get(ref, 0)+1
@@ -331,6 +337,10 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 		elif street_refs.has(ref):
 			fixed[paths.ids[ref]] = 0.0
 			streets[paths.ids[ref]] = street_refs[ref]
+	for id in paths.samples:
+		if ways[id].tags.get("hall", "") == Stations.GROUND:
+			for index in paths.samples[id].indexes:
+				fixed[index] = 0.0
 	for index in companions:
 		fixed[index] = companions[index].height
 	paths.held = companions
@@ -350,6 +360,10 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 			if !fixed_rails.has(rails.ids[ref]) and street_refs.has(ref):
 				fixed_rails[rails.ids[ref]] = 0.0
 		rail_heights = _solve(rails, _find_crossings(rail_bridges, ways, boxes, creeks, nodes), roads, road_heights, fixed_rails, [ ], terrain, scale)
+		_align_tracks(rails, rail_heights, ways, fixed_rails, scale)
+		_reach_platforms(paths, path_heights, rails, rail_heights, ways, nodes, fixed, scale)
+		_place_floors(paths, path_heights, rails, rail_heights, ways, scale)
+	_straighten_stairs(paths, path_heights, ways)
 	# Paths that touch a street on its way down go along, and all others stay on top
 	var road_depths = _find_depths(roads, _tunnel_depths(roads, tunnel_ids))
 	var path_targets = { }
@@ -372,6 +386,155 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 			if Array(heights).max() > 0.02 or Cuttings.is_cut(heights):
 				result[id] = { distances = samples.distances, heights = heights, grounds = grounds, is_bridge = samples.is_bridge }
 	return result
+
+static func _above_sea(graph, heights: PackedFloat32Array, index: int) -> float:
+	return graph.grounds[index]+graph.spans[index]+_ease(heights[index])
+
+# Lists the segments of raised tracks by the squares that they come close to
+static func _track_grid(rails, ways, reach: float) -> Dictionary:
+	var grid = { }
+	for id in rails.samples:
+		var layer = _layer(ways[id].tags)
+		if layer < 1:
+			continue
+		var indexes = rails.samples[id].indexes
+		for i in range(indexes.size()-1):
+			var box = Rect2(rails.points[indexes[i]], Vector2.ZERO).expand(rails.points[indexes[i+1]]).grow(reach)
+			for x in range(floori(box.position.x/reach), floori(box.end.x/reach)+1):
+				for y in range(floori(box.position.y/reach), floori(box.end.y/reach)+1):
+					grid.get_or_add(Vector2i(x, y), [ ]).append([ indexes[i], indexes[i+1], layer, id ])
+	return grid
+
+# Returns the closest segment of every track around a place, each with how far along the segment the place lies
+static func _tracks_near(p: Vector2, rails, grid: Dictionary, reach: float) -> Array:
+	var best = { }
+	for segment in grid.get(Vector2i((p/reach).floor()), [ ]):
+		var from = rails.points[segment[0]]
+		var along = rails.points[segment[1]]-from
+		var share = (p-from).dot(along)/max(along.length_squared(), 0.0001)
+		var distance = p.distance_to(from+clamp(share, 0.0, 1.0)*along)
+		if share > -0.05 and share < 1.05 and distance < reach and distance < best.get(segment[3], [ INF ])[0]:
+			best[segment[3]] = [ distance, segment[0], segment[1], clamp(share, 0.0, 1.0), segment[2], along.normalized() ]
+	return best.values()
+
+# Raises tracks to the highest one beside them, because they lie on the same bridge or in the same station
+static func _align_tracks(rails, heights: PackedFloat32Array, ways, fixed: Dictionary, scale: float):
+	var reach = TRACK_GAP*scale
+	var grid = _track_grid(rails, ways, reach)
+	var beside = { }
+	var wanted = { }
+	for id in rails.samples:
+		var layer = _layer(ways[id].tags)
+		var indexes = rails.samples[id].indexes
+		for i in range(indexes.size()) if layer > 0 else [ ]:
+			var index = indexes[i]
+			var along = (rails.points[indexes[min(i+1, indexes.size()-1)]]-rails.points[indexes[max(i-1, 0)]]).normalized()
+			beside.get_or_add(index, [ ]).append_array(_tracks_near(rails.points[index], rails, grid, reach).filter(func(track): return track[4] == layer and track[1] != index and track[2] != index and abs(track[5].dot(along)) > 0.9))
+			wanted[index] = _above_sea(rails, heights, index)
+	for turn in range(24):
+		var is_done = true
+		for index in beside:
+			for track in beside[index]:
+				var height = lerp(wanted.get(track[1], -INF), wanted.get(track[2], -INF), track[3])
+				if height > wanted[index]+0.02:
+					wanted[index] = height
+					is_done = false
+		if is_done:
+			break
+	var changes = { }
+	for index in wanted:
+		var change = wanted[index]-_above_sea(rails, heights, index)
+		if change > 0.02:
+			changes[index] = change
+	_pull(rails, heights, changes, fixed, SLOPE)
+
+# Moves the ends of walkways to the height of the platform that they lead to
+static func _reach_platforms(paths, heights: PackedFloat32Array, rails, rail_heights: PackedFloat32Array, ways, nodes, fixed: Dictionary, scale: float):
+	var reach = TRACK_GAP*scale
+	var grid = _track_grid(rails, ways, reach)
+	var changes = { }
+	for way in ways.values() if !grid.is_empty() else [ ]:
+		if !Platforms.is_platform(way.tags) or max(int(way.tags.get("layer", "0")), int(way.tags.get("level", "0"))) < 1:
+			continue
+		for ref in way.refs:
+			if !paths.ids.has(ref) or !nodes.has(ref):
+				continue
+			var tracks = _tracks_near(nodes[ref], rails, grid, reach)
+			if tracks.is_empty():
+				continue
+			var track = tracks.reduce(func(a, b): return b if b[0] < a[0] else a)
+			var index = paths.ids[ref]
+			changes[index] = lerp(_above_sea(rails, rail_heights, track[1]), _above_sea(rails, rail_heights, track[2]), track[3])+Platforms.HEIGHT-_above_sea(paths, heights, index)
+	_pull(paths, heights, changes, fixed, PATH_SLOPE)
+
+# Returns the height that a node needs to end up this far above the sea
+static func _height_for(graph, index: int, height: float) -> float:
+	height = height-graph.grounds[index]-graph.spans[index]
+	return height+FLAT+0.5*FOOT if height > 0.5*FOOT else FLAT+sqrt(2.0*FOOT*max(height, 0.0))
+
+# Floors of a station lie between the ground and the tracks, or level with the platforms
+static func _place_floors(paths, heights: PackedFloat32Array, rails, rail_heights: PackedFloat32Array, ways, scale: float):
+	var grounded = { }
+	var floors = paths.samples.keys().filter(func(id): return ways[id].tags.get("hall", "") == Stations.FLOOR)
+	if floors.is_empty():
+		return
+	for id in paths.samples:
+		if ways[id].tags.get("hall", "") == Stations.GROUND:
+			for index in paths.samples[id].indexes:
+				grounded[index] = true
+	var reach = FLOOR_REACH*scale
+	var grid = _track_grid(rails, ways, reach)
+	for id in floors:
+		var share = float(ways[id].tags.hall_share)
+		for index in paths.samples[id].indexes:
+			var tracks = [ ] if grounded.has(index) else _tracks_near(paths.points[index], rails, grid, reach)
+			if tracks.is_empty():
+				continue
+			var track = tracks.reduce(func(a, b): return b if b[0] < a[0] else a)
+			var top = lerp(_above_sea(rails, rail_heights, track[1]), _above_sea(rails, rail_heights, track[2]), track[3])+Platforms.HEIGHT
+			heights[index] = _height_for(paths, index, lerp(min(paths.grounds[index], top), top, share))
+
+# Stairs in a hall climb at the same rate from one end to the other
+static func _straighten_stairs(paths, heights: PackedFloat32Array, ways):
+	for id in paths.samples:
+		if ways[id].tags.get("hall", "") != Stations.STAIRS:
+			continue
+		var samples = paths.samples[id]
+		var ends = [ 0, -1 ].map(func(i): return _above_sea(paths, heights, samples.indexes[i]))
+		for i in range(1, samples.indexes.size()-1):
+			var index = samples.indexes[i]
+			heights[index] = _height_for(paths, index, lerp(ends[0], ends[1], samples.distances[i]/samples.distances[-1]))
+
+# Changes some heights, and the places around them follow less and less. What's fixed elsewhere stays
+static func _pull(graph, heights: PackedFloat32Array, changes: Dictionary, fixed: Dictionary, slope: float):
+	for side in [ 1.0, -1.0 ]:
+		var amounts = { }
+		for index in changes:
+			if side*changes[index] > 0.0:
+				amounts[index] = side*changes[index]
+		if amounts.is_empty():
+			continue
+		var limits = { }
+		for index in fixed:
+			if !changes.has(index):
+				limits[index] = 0.0
+		for list in [ [ amounts, -slope ], [ limits, TUNNEL_SLOPE ] ]:
+			var values = list[0]
+			var queue = values.keys()
+			while !queue.is_empty():
+				var next = { }
+				for index in queue:
+					for i in range(graph.to[index].size()):
+						var other = graph.to[index][i]
+						var value = values[index]+list[1]*graph.cost[index][i]
+						if list[1] < 0 and value > max(values.get(other, 0.0), 0.0)+0.01 and !changes.has(other) or list[1] > 0 and value < min(values.get(other, INF), 12.0)-0.01:
+							values[other] = value
+							next[other] = true
+				queue = next.keys()
+		for index in amounts:
+			# Heights near the ground fade out, and this skips that part
+			var start = max(heights[index], FLAT+FOOT) if side > 0 else heights[index]
+			heights[index] = max(0.0, start+side*min(amounts[index], limits.get(index, INF)))
 
 # Paths on a bridge that run beside a road on the same bridge lie as high as that road. Returns the ground, span and height that each of their nodes takes over
 static func _find_companions(paths, roads, road_heights, ways, boxes, nodes, scale: float) -> Dictionary:
