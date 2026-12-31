@@ -4,6 +4,7 @@ extends RefCounted
 
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 const SignNames = preload("res://addons/openstreetmap/sign_names.gd")
+const Platforms = preload("res://addons/openstreetmap/platforms.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 
 const DRAWN = [ "rail", "light_rail", "tram", "narrow_gauge", "subway", "monorail" ]
@@ -54,6 +55,14 @@ static func find_stops(map: Dictionary, scale: float) -> Array:
 				stop.name = other.name
 	return result
 
+# Returns the stations beyond the end and the start of a track as their longitude, latitude and name. Only the map server finds them, and missing ones are empty
+static func _next_stations(tags: Dictionary) -> Array:
+	return [ "next_station:forward", "next_station:backward" ].map(func(key):
+		var parts = tags.get(key, "").split(" ", true, 2)
+		if parts.size() < 3:
+			return [ ]
+		return [ parts[1].to_float(), parts[0].to_float(), SignNames.name_of({ "name": parts[2], "name:en": tags.get(key+":en", "") }) ])
+
 static func _is_stop(tags: Dictionary) -> bool:
 	return tags.get("railway", "") in [ "stop", "tram_stop" ] or (tags.get("public_transport", "") == "stop_position" and [ "train", "tram", "light_rail", "subway", "monorail" ].any(func(key): return tags.get(key, "") == "yes"))
 
@@ -95,7 +104,7 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 			is_foreign = way.get("is_foreign", false), tiles = tiles, level = LEVEL, crossing = "", elevation = elevation, is_raised = elevation != null, is_bridge = elevation != null and (elevation.is_bridge or Network.Elevation.is_rail_bridge(way.tags)), is_sunken = false,
 			lanes = [ { type = "track", forward = true, width = WIDTH, turns = [ ] } ], bounds = PackedFloat32Array([ -half, half ]), kind = way.tags.railway, layer = 0, speed = _speed_of(way.tags),
 			is_main = (way.tags.get("usage", "") in MAIN_USES and !way.tags.has("service") or station_ways.has(way.get("id", ""))) and (way.tags.railway == "rail" or way.tags.railway in PASSENGER_KINDS),
-			service = way.tags.get("service", ""), way = way.get("id", ""),
+			service = way.tags.get("service", ""), number = Platforms.number_of({ "railway:track_ref": way.tags.get("railway:track_ref", "") }), next_stations = _next_stations(way.tags), way = way.get("id", ""),
 		}
 		var piece = Network._make_piece(road, refs, nodes, 0.0)
 		piece.terrain = terrain

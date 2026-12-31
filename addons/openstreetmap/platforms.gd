@@ -456,14 +456,15 @@ func _process(delta):
 		return
 	wait = REFRESH_SECONDS
 	var trains = get_tree().get_first_node_in_group(SCHEDULED)
-	var texts = boards.map(func(board): return "" if trains == null else get_arrival_text(trains.find_arrival(get_parent().position+board.position, board.name)))
+	var texts = boards.map(func(board): return _get_face_texts(board, trains.find_arrival(get_parent().position+board.position, board.name) if trains != null else { }))
 	if texts == shown_texts:
 		return
 	shown_texts = texts
 	var letters = Shapes.new()
 	for i in range(boards.size()):
-		for face in boards[i].faces:
-			var lines = texts[i].split("\n")
+		for j in range(boards[i].faces.size()):
+			var face = boards[i].faces[j]
+			var lines = texts[i][j].split("\n")
 			for row in range(lines.size()):
 				add_text(letters, face.translated_local(Vector3(0, -ROW*(row if lines.size() > 1 else 0.5), 0)), lines[row], BOARD_SIZE.x-0.2)
 	if !has_node("Times"):
@@ -472,11 +473,18 @@ func _process(delta):
 		add_child(node)
 	$Times.mesh = letters.commit(time_material)
 
-# Takes what find_arrival of trains.gd returns
-static func get_arrival_text(arrival: Dictionary) -> String:
+# Both faces of a board point to the track, which is on the left of one and on the right of the other
+func _get_face_texts(board: Dictionary, arrival: Dictionary) -> Array:
+	return board.faces.map(func(face): return get_arrival_text(arrival, 0.0 if arrival.is_empty() else arrival.toward.dot(face.basis.x)))
+
+# Takes what find_arrival of trains.gd returns, and a side above zero for a track on the right
+static func get_arrival_text(arrival: Dictionary, side: float = 0.0) -> String:
 	if arrival.is_empty():
 		return IDLE_TEXT
 	var time = "Now boarding" if arrival.is_here else get_time_text(arrival.seconds)
+	var track = "Track "+arrival.track if arrival.track != "" else ""
+	if side != 0.0:
+		time = (time+"  "+track+" »" if side > 0.0 else "« "+track+"  "+time).replace("  »", " »").replace("«  ", "« ")
 	return "To "+SignNames.shorten(arrival.to, 24)+"\n"+time if arrival.to != "" else time
 
 static func get_time_text(seconds: float) -> String:

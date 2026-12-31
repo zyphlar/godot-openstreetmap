@@ -31,10 +31,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Let people take control of a train when they're near the locomotive.
 - Put other passengers on the seats and platforms.
 - Let several trains run at the same time, now that they keep out of each other's way. Boards could then show the next train at every station.
-- Ensure train stop locations are for the direction in question so they stop in the middle of the station not the end.
-- Show which track trains are arriving on and the destination.
-- Allow the player to sit in the train car and walk in or out of the open doors to board/disembark. If there's a large vertical gap, extend stairs from doors.
-- Show next station and ETA inside the train car (this exists for light rail but not amtrak etc)
 - Draw signals beside the tracks that show whether the way ahead is free.
 - The track on SW Yamhill Street in Portland lies up to a meter too low where the street climbs to the bridge over I-405. Tracks in a street should follow its ramps.
 

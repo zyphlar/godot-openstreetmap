@@ -5,6 +5,9 @@ extends "res://openstreetmap_demos/car/follow_camera.gd"
 # These are in units and radians
 const DISTANCE = 3.0
 const EYE_HEIGHT = 1.45
+const SITTING_HEIGHT = 1.5
+# Lowest place above the floor of the train, for people on the stairs
+const LOWEST = 0.9
 const WALL_SPACE = 0.22
 # The person disappears when the camera gets closer than this
 const CLOSEST = 0.75
@@ -22,9 +25,9 @@ func _init():
 func _physics_process(_delta):
 	pass
 
-func look_forward(angle: float):
+func look_forward(angle: float, angle_down: float = 0.2):
 	yaw = angle
-	pitch = 0.2
+	pitch = angle_down
 	side = 0.0
 	look = Vector2.ZERO
 
@@ -40,7 +43,7 @@ func follow(passenger, delta: float):
 	look = Vector2.ZERO
 	var trains = passenger.trains
 	var frame = trains.global_transform*trains.floor_at(passenger.behind)
-	var eye = Vector3(passenger.across, EYE_HEIGHT, 0)
+	var eye = Vector3(passenger.across, (SITTING_HEIGHT if passenger.bench != null else EYE_HEIGHT)-passenger.get_descent(), 0)
 	var ahead = Vector3(-sin(yaw)*cos(pitch), -sin(pitch), -cos(yaw)*cos(pitch))
 	# Moves closer to the person until it fits between the walls
 	var ends = passenger.get_range()
@@ -54,9 +57,17 @@ func follow(passenger, delta: float):
 		reach *= 0.85
 	side = lerp(side, reach, 1.0-exp(-(20.0 if reach < side else 6.0)*delta))
 	var place = eye-side*ahead
+	# People on the stairs have the whole platform behind them
+	var descent = passenger.get_descent()
+	var is_outside = descent > 0.0 and -ahead.x*signf(passenger.across) > 0.3
+	if is_outside:
+		place = eye-DISTANCE*ahead
+	elif descent > 0.0:
+		place.y = max(place.y, LOWEST)
 	# Bends with the train when the camera is in the next car
 	var floor_frame = trains.global_transform*trains.floor_at(passenger.behind+place.z)
-	place.x = clamp(place.x, -passenger.get_room(passenger.behind+place.z, WALL_SPACE, true), passenger.get_room(passenger.behind+place.z, WALL_SPACE, true))
+	if !is_outside:
+		place.x = clamp(place.x, -passenger.get_room(passenger.behind+place.z, WALL_SPACE, true), passenger.get_room(passenger.behind+place.z, WALL_SPACE, true))
 	global_position = floor_frame*Vector3(place.x, place.y, 0)
 	look_at(global_position+frame.basis*ahead)
-	passenger.model.visible = side > CLOSEST
+	passenger.model.visible = side > CLOSEST or is_outside

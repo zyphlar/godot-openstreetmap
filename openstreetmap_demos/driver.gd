@@ -1,7 +1,7 @@
 extends Node
 
-# Decides what the player controls. The use_vehicle action gets out of a vehicle that stands still, and into the nearest one
-# Every node in the group of vehicles needs is_driven, map, a cambase/Camera, can_leave, and get_doors for the places beside it where people get out. Long ones also have get_distance
+# Decides what the player controls. The use_vehicle action gets out of a vehicle that stands still, and into the nearest one. People also walk in and out of trains
+# Every node in the group of vehicles needs is_driven, map, a cambase/Camera, can_leave, and get_doors for the places beside it where people get out. Long ones also have get_distance, and those with get_offer and use do more than letting people out
 
 signal changed
 
@@ -17,12 +17,13 @@ const PARKED_SPEED = 0.1
 
 # The vehicle or person that the player controls
 var body = null
+var passenger = null
 
 @onready var scene = get_parent()
 
 func _ready():
 	control(scene.get_node("Car"))
-	var passenger = Passenger.new()
+	passenger = Passenger.new()
 	passenger.map = scene.get_node("Map")
 	passenger.add_to_group(VEHICLES)
 	scene.add_child.call_deferred(passenger)
@@ -47,6 +48,8 @@ func find_vehicle():
 func get_offer() -> String:
 	if is_walking():
 		return "Get in" if find_vehicle() != null else ""
+	if body != null and body.has_method("get_offer"):
+		return body.get_offer()
 	return "Get out" if body != null and body.can_leave() else ""
 
 func _physics_process(_delta):
@@ -55,8 +58,12 @@ func _physics_process(_delta):
 			var vehicle = find_vehicle()
 			if vehicle != null:
 				get_in(vehicle)
-		elif get_offer() != "":
+		elif get_offer() != "" and !(body.has_method("use") and body.use()):
 			get_out()
+	elif is_walking() and passenger.is_inside_tree() and passenger.walk_in(body):
+		get_in(passenger)
+	elif body == passenger and passenger.is_out:
+		get_out()
 	for vehicle in get_tree().get_nodes_in_group(VEHICLES):
 		if !vehicle.is_driven and !vehicle.freeze and vehicle.linear_velocity.length() < PARKED_SPEED and vehicle.angular_velocity.length() < PARKED_SPEED:
 			# Rotors and propellers come to a stop first

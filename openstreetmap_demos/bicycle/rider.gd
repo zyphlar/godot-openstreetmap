@@ -1,6 +1,6 @@
 extends Node3D
 
-# Seats the figure of the player on a bicycle. Add it to the model of the bicycle, which looks towards -Z, and call pose in every frame
+# Seats the figure of the player on a bicycle or a bench. Add it to the model of the bicycle, which looks towards -Z, and call pose in every frame
 
 const Human = preload("res://openstreetmap_demos/person/human.tscn")
 const Models = preload("res://addons/openstreetmap/traffic_models.gd")
@@ -16,6 +16,8 @@ const BACK = { "Hips": 0.35, "Spine": 0.6, "Spine1": 0.75, "Spine2": 0.8, "Neck"
 const FINGER_CURL = 0.75
 
 var skeleton = null
+# Change this for people who sit upright
+var back = BACK
 # Rest places and directions of the bones, and what pose worked out for them
 var rests = { }
 var places = { }
@@ -36,10 +38,10 @@ func _init():
 # Pass the places of the seat, and of both pedals and grips with the left one first
 func pose(seat: Vector3, pedals: Array, grips: Array):
 	var middle = 0.5*(rests.LeftUpLeg.origin+rests.RightUpLeg.origin)
-	turn_bone("Hips", seat+Vector3(0, HIP_HEIGHT, 0)+rests.Hips.origin-middle, Basis(Vector3.RIGHT, -BACK.Hips))
-	for bone in BACK:
+	turn_bone("Hips", seat+Vector3(0, HIP_HEIGHT, 0)+rests.Hips.origin-middle, Basis(Vector3.RIGHT, -back.Hips))
+	for bone in back:
 		if bone != "Hips":
-			follow(bone, parent_of(bone), Basis(Vector3.RIGHT, -BACK[bone]))
+			follow(bone, parent_of(bone), Basis(Vector3.RIGHT, -back[bone]))
 	for i in range(2):
 		var side = [ "Left", "Right" ][i]
 		var across = Vector3([ -1.0, 1.0 ][i], 0, 0)
@@ -54,11 +56,11 @@ func pose(seat: Vector3, pedals: Array, grips: Array):
 		for finger in range(1, 4):
 			curl = Basis(Vector3.RIGHT, -FINGER_CURL)*curl
 			follow(side+"HandIndex%d" % finger, side+"Hand" if finger == 1 else side+"HandIndex%d" % (finger-1), curl)
-	var back = (get_child(0).transform*skeleton.transform).affine_inverse()
+	var origin = (get_child(0).transform*skeleton.transform).affine_inverse()
 	for i in range(skeleton.get_bone_count()):
 		var bone = skeleton.get_bone_name(i)
 		if turns.has(bone):
-			skeleton.set_bone_global_pose(i, back*Transform3D(turns[bone]*rests[bone].basis, places[bone]))
+			skeleton.set_bone_global_pose(i, origin*Transform3D(turns[bone]*rests[bone].basis, places[bone]))
 
 func parent_of(bone: String) -> String:
 	return skeleton.get_bone_name(skeleton.get_bone_parent(skeleton.find_bone(bone)))

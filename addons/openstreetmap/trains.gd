@@ -6,6 +6,7 @@ const Route = preload("res://addons/openstreetmap/train_route.gd")
 const Models = preload("res://addons/openstreetmap/train_models.gd")
 const Sounds = preload("res://addons/openstreetmap/train_sounds.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
+const Text = preload("res://addons/openstreetmap/letters.gd")
 
 # Trains that players drive are in this group. They need get_closing, which lists the nodes they come to and where those are
 const DRIVEN = "driven_trains"
@@ -38,6 +39,11 @@ const MAX_ARM_PARTS = 900
 const MAX_LAMPS = 240
 const MAX_CARS = 24
 const MAX_DOORS = 64
+const MAX_STAIRS = 160
+# Doors get stairs when the platform lies this much lower, and nobody gets out above a deeper drop, in meters
+const MIN_STAIRS = 0.3
+const MAX_DROP = 2.6
+const DROP_SECONDS = 0.5
 # Seconds that doors take to open, and how long before the departure they start to close
 const DOOR_SECONDS = 1.2
 const CLOSING_SECONDS = 2.0
@@ -79,13 +85,17 @@ const WAITING_SECONDS = 40.0
 # Trains begin their way this far before a station where the player waits
 const APPROACH = 900.0
 const STATION_SPACING = 130.0
-# Trains stop up to this far from the mapped place when more cars get a platform there
-const MAX_SHIFT = 120.0
+# Trains stop up to this far from the mapped place to stand at the middle of the platform
+const MAX_SHIFT = 300.0
+# Stops this close to the middle of a track belong to it, in meters
+const OWN_TRACK = 1.0
 const PLATFORM_STEP = 10.0
 # Platforms within this distance belong to a station
 const PLATFORM_REACH = 80.0
 # Trains turn back after the last station when the track ends within this distance
 const TURN_DISTANCE = 250.0
+# Tracks are longer than the straight line to a station by about this factor
+const DETOUR = 1.1
 const SCHEDULED = "scheduled_trains"
 const WHITE = 0.0
 
@@ -102,10 +112,14 @@ var is_ending = false
 # Seconds that it still stands at a station
 var dwell = 0.0
 var station_name = ""
+var last_track = ""
 # Doors on the left are -1 and those on the right 1
 var open_sides = [ ]
 # How far the doors are open from 0 to 1
 var door_opening = 0.0
+# How far the ground lies below the open doors in units, by their distance behind the nose and their side. Doors above no floor are missing
+var drops = { }
+var drop_wait = 0.0
 # The player on board of this train, who needs is_driven
 var seat = null
 var kind = ""
@@ -157,6 +171,7 @@ func _ready():
 	for model in PASSENGER_CARS:
 		meshes[model+"_door"] = add_mesh(Models.door(model, material), MAX_DOORS)
 	meshes.end_door = add_mesh(Models.end_door("coach", material), 2)
+	meshes.stair = add_mesh(Models.stair(material), MAX_STAIRS)
 	meshes.arm = add_mesh(Models.arm(material), MAX_ARM_PARTS)
 	meshes.lamp = add_mesh(Models.lamp(material), MAX_LAMPS)
 	sounds = Sounds.new()
@@ -206,6 +221,8 @@ func _process(delta):
 	door_opening = move_toward(door_opening, 1.0 if dwell > CLOSING_SECONDS or is_held else 0.0, delta/DOOR_SECONDS)
 	draw_train()
 	draw_doors()
+	find_drops(delta)
+	draw_stairs()
 	update_sounds()
 	update_crossings(delta)
 	update_equipment(delta)
@@ -352,9 +369,9 @@ func near_stops(points: PackedVector3Array) -> Array:
 					at = along+from.distance_to(closest)
 				along += points[i].distance_to(points[i+1])
 			if at >= 0.0:
-				found.append({ at = at, name = stop.name, is_on_track = stop.is_on_track })
-	# Stops on the track know their place better than stations beside it
-	found.sort_custom(func(a, b): return a.is_on_track and !b.is_on_track if a.is_on_track != b.is_on_track else a.at < b.at)
+				found.append({ at = at, name = stop.name, rank = 2 if !stop.is_on_track else int(best > OWN_TRACK*scale_factor) })
+	# Stops on the track itself know their place best, before those of the other direction and stations beside it
+	found.sort_custom(func(a, b): return a.rank < b.rank if a.rank != b.rank else a.at < b.at)
 	return found
 
 # The middle of the train stops at the station
@@ -369,24 +386,47 @@ func find_stops():
 			continue
 		var nose = min(mark+find_shift(station.at), route.length()-6.0)
 		if nose > max(head+20.0, length) and is_served(nose-0.5*length):
-			stops.append({ nose = nose, mark = mark, name = station.name, sides = find_sides(nose-0.5*length) })
+			stops.append({ nose = nose, mark = mark, name = station.name, track = find_track(nose-0.5*length), sides = find_sides(nose-0.5*length) })
 	stops.sort_custom(func(a, b): return a.nose < b.nose)
 
-# Returns how far the train goes on or stays behind a place to have a platform beside as many cars as possible
+# Returns how far the train goes on or stays behind a place to stand at the middle of the platform. Long platforms often have their stops at an end
 func find_shift(at: float) -> float:
 	var reach = MAX_SHIFT+0.5*length
 	var count = ceili(2.0*reach/PLATFORM_STEP)
 	var found = range(count+1).map(func(i): return !find_platforms(at-reach+i*PLATFORM_STEP).is_empty())
 	var best = 0.0
-	var most = -1
-	var size = ceili(length/PLATFORM_STEP)
-	for i in range(count-size+1):
-		var shift = i*PLATFORM_STEP-MAX_SHIFT
-		var sum = found.slice(i, i+size+1).count(true)
-		if sum > most or (sum == most and abs(shift) < abs(best)):
-			most = sum
-			best = shift
-	return best if most > 0 else 0.0
+	var nearest = INF
+	var from = 0
+	for i in range(1, count+2):
+		if i <= count and found[i] == found[from]:
+			continue
+		# Other stations along the track have platforms too, and the closest one counts
+		if found[from]:
+			var ends = [ from*PLATFORM_STEP-reach, (i-1)*PLATFORM_STEP-reach ]
+			var distance = max(ends[0], -ends[1], 0.0)
+			if distance < nearest:
+				nearest = distance
+				best = 0.5*(ends[0]+ends[1])
+		from = i
+	return clamp(best, -MAX_SHIFT, MAX_SHIFT)
+
+# Returns the number of the track at a place, or that of its platform, or an empty text
+func find_track(at: float) -> String:
+	var place = place_at(at)
+	var numbers = { }
+	for tile in get_parent().loaded_tiles():
+		var local = place-tile.position
+		for rail in tile.data.railways.rails:
+			if rail.get("number", "") != "" and route.visited.has(rail.id) and range(1, rail.points.size()).any(func(i): return Geometry3D.get_closest_point_to_segment(local, rail.points[i-1], rail.points[i]).distance_to(local) < 1.0):
+				return rail.number
+		var ahead = direction_at(at)
+		for side in [ -1, 1 ]:
+			var p = Vector2(local.x, local.z)+side*PLATFORM_DISTANCE*osm.units_per_meter(int(map.y))*Vector2(-ahead.z, ahead.x)
+			for slab in tile.data.road_network.platforms.slabs:
+				if slab.get("number", "") != "" and Geometry2D.is_point_in_polygon(p, slab.points):
+					numbers[slab.number] = true
+	# Platforms between two tracks have both numbers
+	return numbers.keys()[0] if numbers.size() == 1 and !numbers.keys()[0].contains(";") else ""
 
 # Tells whether the track ends inside the loaded map, where nothing can follow
 func is_dead_end(option: Route) -> bool:
@@ -489,14 +529,25 @@ func find_arrival(place: Vector3, station: String = "") -> Dictionary:
 	var seconds = max(dwell, 0.0)
 	var from = head
 	if dwell > 0.0 and is_stop_near({ nose = last_stop, name = station_name }, place, station):
-		return { seconds = 0.0, is_here = true, to = get_destination() }
+		return { seconds = 0.0, is_here = true, to = get_destination(), track = last_track, toward = find_toward(place, last_stop) }
 	for stop in stops:
 		seconds += get_travel_seconds(stop.nose-from)
 		if is_stop_near(stop, place, station):
-			return { seconds = seconds, is_here = false, to = get_destination() if !is_same(stop, stops[-1]) else "" }
+			return { seconds = seconds, is_here = false, to = get_destination() if !is_same(stop, stops[-1]) or !find_next_station().is_empty() else "", track = stop.track, toward = find_toward(place, stop.nose) }
 		seconds += STATION_SECONDS
 		from = stop.nose
 	return { }
+
+# Returns the direction from a board to the track beside it
+func find_toward(place: Vector3, nose: float) -> Vector3:
+	var closest = INF
+	var result = Vector3.ZERO
+	for i in range(ceili(length/PLATFORM_STEP)+1):
+		var way = (place_at(nose-i*PLATFORM_STEP)-place)*Vector3(1, 0, 1)
+		if way.length() < closest:
+			closest = way.length()
+			result = way
+	return result
 
 # Platforms can be long, and all stops with the name of a station belong to it
 func is_stop_near(stop: Dictionary, place: Vector3, station: String) -> bool:
@@ -508,7 +559,25 @@ func get_travel_seconds(distance: float) -> float:
 
 # The last station that's known so far
 func get_destination() -> String:
-	return stops[-1].name if !stops.is_empty() else ""
+	var next = find_next_station()
+	return next.name if !next.is_empty() else stops[-1].name if !stops.is_empty() else ""
+
+# Returns the station after the end of the loaded map with its distance from the nose, or nothing when it isn't known
+func find_next_station() -> Dictionary:
+	if is_ending or !carries_people() or route == null or route.beyond[0].is_empty():
+		return { }
+	var station = route.beyond[0]
+	var corner = map.reference_position.floor()
+	var place = osm.pos_in_tile(station[0], station[1], int(corner.x), int(corner.y))-(map.reference_position-corner)*osm.TILE_SIZE
+	var end = route.points[-1]
+	var rest = place-Vector2(end.x, end.z)
+	var ahead = end-route.points[-2]
+	if rest.dot(Vector2(ahead.x, ahead.z)) < 0.0 or station[2] == station_name or stops.any(func(stop): return stop.name == station[2]):
+		return { }
+	return { name = station[2], distance = route.length()-head+DETOUR*rest.length() }
+
+static func get_time_text(seconds: float) -> String:
+	return "%d s" % (5*ceili(0.2*seconds)) if seconds < 95.0 else "%d min" % roundi(seconds/60.0)
 
 # Returns two lines about the next station for people on board
 func get_notice() -> Array:
@@ -517,11 +586,12 @@ func get_notice() -> Array:
 	if held_seconds > 3.0:
 		return [ "The track ahead is blocked", "Waiting" ]
 	if dwell > 0.0:
-		return [ station_name if station_name != "" else "Station", "Doors close in %d s" % ceili(dwell-CLOSING_SECONDS) if dwell > CLOSING_SECONDS else "Doors close" ]
+		return [ Text.readable(station_name) if station_name != "" else "Station", "Doors close in %d s" % ceili(dwell-CLOSING_SECONDS) if dwell > CLOSING_SECONDS else "Doors close" ]
 	if stops.is_empty():
-		return [ ]
-	var seconds = get_travel_seconds(stops[0].nose-head)
-	return [ "Next stop  "+stops[0].name if stops[0].name != "" else "Next stop", "Arriving" if stops[0].nose-head < 60.0 else "%d s" % (5*ceili(0.2*seconds)) if seconds < 95.0 else "%d min" % roundi(seconds/60.0) ]
+		var next = find_next_station()
+		return [ "Next stop  "+Text.readable(next.name), get_time_text(get_travel_seconds(next.distance)) ] if !next.is_empty() else [ ]
+	var rest = stops[0].nose-head
+	return [ "Next stop  "+Text.readable(stops[0].name) if stops[0].name != "" else "Next stop", "Arriving" if rest < 60.0 else get_time_text(get_travel_seconds(rest)) ]
 
 # Goes on over tracks that the route doesn't have yet
 func extend_route(option: Route, wanted_length: float):
@@ -616,6 +686,7 @@ func move_train(delta):
 			last_stop = stop.nose
 			last_mark = stop.mark
 			station_name = stop.name
+			last_track = stop.track
 			open_sides = stop.sides
 			dwell = STATION_SECONDS
 		else:
@@ -770,6 +841,65 @@ func add_door(counts: Dictionary, model: String, car: Dictionary, place: Transfo
 		meshes[model].set_instance_transform(index, car.place*place)
 		meshes[model].set_instance_custom_data(index, car.custom)
 		counts[model] = index+1
+
+static func drop_key(behind: float, side: int) -> Vector2i:
+	return Vector2i(roundi(10.0*behind), side)
+
+# Lists the doors of a car as distances behind the nose of the train
+func list_doors(car: Dictionary) -> Array:
+	var scale_factor = osm.units_per_meter(int(map.y))
+	return Models.INTERIORS[car.model].doors.map(func(door): return car.at+0.5*car.size+(-door if car.is_flipped else door)*scale_factor)
+
+# Looks for the floor outside of the open doors, which may load after the train arrived
+func find_drops(delta):
+	if door_opening <= 0.0:
+		drops.clear()
+		drop_wait = 0.0
+		return
+	drop_wait -= delta
+	if drop_wait > 0.0:
+		return
+	drop_wait = DROP_SECONDS
+	var scale_factor = osm.units_per_meter(int(map.y))
+	var space = get_world_3d().direct_space_state
+	for car in cars:
+		if !(car.model in PASSENGER_CARS) or !car.get("is_visible", false):
+			continue
+		for door in list_doors(car):
+			for side in open_sides:
+				if drops.has(drop_key(door, side)):
+					continue
+				var frame = global_transform*floor_at(door)
+				var edge = 0.5*Models.CARS[car.model][1]
+				var ray = PhysicsRayQueryParameters3D.create(frame*(scale_factor*Vector3(side*(edge+0.9), 0.6, 0)), frame*(scale_factor*Vector3(side*(edge+0.9), -MAX_DROP, 0)), 3)
+				ray.exclude = get_tree().get_nodes_in_group("people").filter(func(person): return person is CollisionObject3D).map(func(person): return person.get_rid())
+				var hit = space.intersect_ray(ray)
+				if !hit.is_empty():
+					drops[drop_key(door, side)] = -(frame.affine_inverse()*hit.position).y
+
+# Returns how many steps lead down from a door
+static func count_stairs(drop: float, scale_factor: float) -> int:
+	return ceili(drop/scale_factor/Models.STAIR_RISE)-1 if drop > MIN_STAIRS*scale_factor else 0
+
+func draw_stairs():
+	var scale_factor = osm.units_per_meter(int(map.y))
+	var index = 0
+	for key in drops:
+		var count = count_stairs(drops[key], scale_factor)
+		var car = cars.filter(func(other): return other.at < 0.1*key.x and other.at+other.size > 0.1*key.x)
+		if count == 0 or car.is_empty() or !car[0].get("is_visible", false):
+			continue
+		var frame = floor_at(0.1*key.x)
+		var edge = 0.5*Models.CARS[car[0].model][1]
+		for i in range(count):
+			if index == MAX_STAIRS:
+				break
+			var out = min((i+0.5)*Models.STAIR_DEPTH, door_opening*count*Models.STAIR_DEPTH)
+			var place = Vector3(key.y*(edge+out)*scale_factor, -drops[key]*(i+1)/(count+1), 0)
+			meshes.stair.set_instance_transform(index, frame*Transform3D(Basis(Vector3.UP, 0.0 if key.y > 0 else PI).scaled(scale_factor*Vector3.ONE), place))
+			meshes.stair.set_instance_custom_data(index, Color(0, WHITE, 0, 0))
+			index += 1
+	meshes.stair.visible_instance_count = index
 
 # Collects the lamps and arms of new tiles
 func update_equipment(delta):

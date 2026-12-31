@@ -39,6 +39,10 @@ const DOOR_WIDTH = 1.5
 const WINDOW_STEP = 1.9
 const PILLAR = 0.24
 const SEAT_STEP = 1.0
+const SEAT_HEIGHT = 0.46
+# Stairs outside of the doors have steps of up to this height, and this depth
+const STAIR_RISE = 0.2
+const STAIR_DEPTH = 0.28
 # Half of the width of the aisle and of the openings between cars, and where the poles beside the doors stand
 const AISLE = 0.5
 const PASSAGE = 0.5
@@ -62,6 +66,15 @@ static func compose(kind: String, random: RandomNumberGenerator, is_awaited: boo
 		for i in range(random.randi_range(1, 4)):
 			result.append(model)
 	return result
+
+# One step of the stairs outside of a door, with its top in the middle of the axes
+static func stair(material: Material) -> Mesh:
+	var shapes = Shapes.new()
+	shapes.color = GRAY
+	shapes.add_box(Vector3(0, -0.04, 0), Vector3(STAIR_DEPTH+0.04, 0.08, DOOR_WIDTH))
+	shapes.color = YELLOW
+	shapes.add_box(Vector3(0.5*STAIR_DEPTH, -0.035, 0), Vector3(0.05, 0.08, DOOR_WIDTH))
+	return shapes.commit(material)
 
 # Leave out the doors when door meshes move at their places
 static func make(model: String, material: Material, has_doors: bool = true) -> Mesh:
@@ -246,26 +259,34 @@ static func add_pane(panes, center: Vector3, size: Vector2):
 	panes.add_face(corners, Vector3(0, center.y, center.z))
 
 # Rows of benches on both sides of the aisle, which hide the wheels of low cars
-static func add_seats(shapes, model: String):
+# Lists the front of every bench as a place across and along the car, with the length up to the next one. People sit with their back to the end of the car
+static func list_seats(model: String) -> Array:
 	var room = INTERIORS[model]
 	var half = 0.5*CARS[model][0]
-	var inner = 0.5*CARS[model][1]-WALL
 	var from = -half+room.cab+0.15
+	var result = [ ]
 	for door in room.doors+[ INF ]:
 		var to = min(door-0.5*DOOR_WIDTH-0.2, half-0.25)
 		var count = floori((to-from)/SEAT_STEP+0.05)
 		var step = (to-from)/max(count, 1)
 		for i in range(count):
 			for side in [ -1, 1 ]:
-				var x = 0.5*side*(AISLE+inner)
-				var z = from+i*step
-				shapes.color = SEAT_BLUE
-				shapes.add_box(Vector3(x, room.floor+0.4, z+0.28), Vector3(inner-AISLE, 0.12, 0.5))
-				shapes.add_box(Vector3(x, room.floor+0.72, z+0.56), Vector3(inner-AISLE, 0.75, 0.1))
-				shapes.color = FLOOR_GRAY
-				# Wheels reach into low cars
-				shapes.add_box(Vector3(x, room.floor+0.17, z+0.3) if room.cab == 0 else Vector3(x, room.floor+0.22, z+0.5*step), Vector3(inner-AISLE-0.1, 0.34, 0.4) if room.cab == 0 else Vector3(inner-AISLE+0.02, 0.45, step))
+				result.append({ x = 0.5*side*(AISLE+0.5*CARS[model][1]-WALL), z = from+i*step, step = step })
 		from = door+0.5*DOOR_WIDTH+0.2
+	return result
+
+static func add_seats(shapes, model: String):
+	var room = INTERIORS[model]
+	var inner = 0.5*CARS[model][1]-WALL
+	for seat in list_seats(model):
+		var x = seat.x
+		var z = seat.z
+		shapes.color = SEAT_BLUE
+		shapes.add_box(Vector3(x, room.floor+SEAT_HEIGHT-0.06, z+0.28), Vector3(inner-AISLE, 0.12, 0.5))
+		shapes.add_box(Vector3(x, room.floor+0.72, z+0.56), Vector3(inner-AISLE, 0.75, 0.1))
+		shapes.color = FLOOR_GRAY
+		# Wheels reach into low cars
+		shapes.add_box(Vector3(x, room.floor+0.17, z+0.3) if room.cab == 0 else Vector3(x, room.floor+0.22, z+0.5*seat.step), Vector3(inner-AISLE-0.1, 0.34, 0.4) if room.cab == 0 else Vector3(inner-AISLE+0.02, 0.45, seat.step))
 
 # A wall with an opening, and half of the bellows to the next car
 static func add_gangway(shapes, z: float, end: int, wide: float, room):

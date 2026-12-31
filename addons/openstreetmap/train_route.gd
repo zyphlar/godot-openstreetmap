@@ -25,6 +25,8 @@ var nodes = [ ]
 # Distances where the route goes on to another track
 var joints = [ ]
 var visited = { }
+# Stations beyond the end and the start, as railways.gd returns them
+var beyond = [ [ ], [ ] ]
 # What trim_start left out, for trains that come back
 var trimmed = null
 
@@ -45,6 +47,11 @@ func add(rail: Dictionary, origin: Vector3, forward: bool):
 			points.append(p)
 	for node in rail.nodes if forward else _reversed(rail.nodes):
 		nodes.append([ from+(node[0] if forward else rail.lengths[-1]-node[0]), node[1] ])
+	var next = rail.get("next_stations", [ [ ], [ ] ])
+	if visited.is_empty():
+		beyond[1] = next[1 if forward else 0]
+	if !next[0 if forward else 1].is_empty():
+		beyond[0] = next[0 if forward else 1]
 	visited[rail.id] = true
 
 static func _reversed(list: Array) -> Array:
@@ -55,13 +62,14 @@ static func _reversed(list: Array) -> Array:
 func reverse():
 	var whole = length()
 	points.reverse()
+	beyond = [ beyond[1], beyond[0] ]
 	lengths = Lanes.lengths_of(points)
 	nodes = _reversed(nodes.map(func(node): return [ whole-node[0], node[1] ]))
 	joints = _reversed(joints.map(func(joint): return whole-joint))
 
 func copy():
 	var result = get_script().new()
-	for key in [ "points", "lengths", "nodes", "joints", "visited" ]:
+	for key in [ "points", "lengths", "nodes", "joints", "visited", "beyond" ]:
 		result.set(key, get(key).duplicate())
 	result.trimmed = trimmed
 	return result
@@ -123,7 +131,7 @@ func take_detour(tiles: Array, after: float, reach: float, wanted_length: float,
 			other.add(option.rail, option.origin, option.forward)
 			other.extend(tiles, wanted_length, func(rail): return accepts.call(rail) and !other.visited.has(rail.id))
 			if other.find_train(after, after+reach, grid, scale, true) == INF and other.length() > min(blocked, joint+100.0):
-				for key in [ "points", "lengths", "nodes", "joints", "visited" ]:
+				for key in [ "points", "lengths", "nodes", "joints", "visited", "beyond" ]:
 					set(key, other.get(key))
 				return true
 	return false
