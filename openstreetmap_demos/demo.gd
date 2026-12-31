@@ -91,7 +91,7 @@ func warm_up():
 	if map.is_loading:
 		get_viewport().disable_3d = true
 
-# Many cities have rough coordinates, which can be inside a building or a lake. Those start on the closest street
+# Many cities have rough coordinates, which can be inside a building or a lake, or on the tracks of a station. Those start on the closest street
 func leave_obstacles():
 	# A heading means that somebody chose the exact place
 	if !has_node("Car") or game_state.get_var(Locations.PLACE_VARIABLE, Locations.DEFAULT_PLACE).size() > 2:
@@ -114,6 +114,14 @@ func is_blocked(point: Vector2) -> bool:
 		var local = point-Vector2(tile.position.x, tile.position.z)
 		if tile.data.water.any(func(polygon): return Geometry2D.is_point_in_polygon(local, polygon)):
 			return true
+		if tile.data.has("road_network"):
+			if tile.data.road_network.platforms.slabs.any(func(slab): return Geometry2D.is_point_in_polygon(local, slab.points)):
+				return true
+			for track in tile.data.road_network.tracks:
+				for i in range(track.positions.size()-1):
+					# Streets with tram tracks are fine
+					if !track.embedded[i] and Geometry2D.get_closest_point_to_segment(local, track.positions[i], track.positions[i+1]).distance_to(local) < START_ROOM:
+						return true
 		for building in tile.data.buildings:
 			if building.bottom < START_ROOM and (Geometry2D.is_point_in_polygon(local, building.points) or range(building.points.size()).any(func(i): return Geometry2D.get_closest_point_to_segment(local, building.points[i-1], building.points[i]).distance_to(local) < START_ROOM)):
 				return true
