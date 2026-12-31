@@ -241,6 +241,19 @@ class MapServerTest(unittest.TestCase):
             self.assertEqual(sorted("way" + way.get("id") for way in root.iter("way")), expected)
             self.assertEqual([way.get("id") for way in root.iter("way") if way.find("tag[@k='tunnel:complete']") is not None], [id[3:] for id in expected if id in ("way30", "way31")])
 
+    def test_tracks_know_the_next_station_far_away(self):
+        nodes = "".join(f'<node id="{id}" {place(X + x, Y + 0.5)}/>' for id, x in [(6, 0.2), (7, 0.8), (8, 40), (9, 80)])
+        nodes += f'<node id="13" {place(X + 60, Y + 0.6)}><tag k="railway" v="station"/><tag k="name" v="Far &amp; Away"/></node><node id="14" {place(X + 30, Y + 0.5)}><tag k="railway" v="station"/><tag k="station" v="subway"/><tag k="name" v="Underground"/></node>'
+        ways = "".join('<way id="%d"><nd ref="%d"/><nd ref="%d"/><tag k="railway" v="rail"/></way>' % way for way in [(30, 6, 7), (31, 8, 7), (32, 8, 9)])
+        self.start()
+        self.geofabrik.body = make_extract(make_map(nodes, ways))
+        track = next(way for way in ElementTree.fromstring(gzip.decompress(self.tile()[1])).iter("way") if way.get("id") == "30")
+        tags = {tag.get("k"): tag.get("v") for tag in track.iter("tag")}
+        self.assertEqual(sorted(tags), ["next_station:forward", "railway"])
+        lat, lon, name = tags["next_station:forward"].split(" ", 2)
+        self.assertEqual(name, "Far & Away")
+        self.assertEqual(place(X + 60, Y + 0.6)[:10], ('lat="%s' % lat)[:10])
+
     def test_tiles_with_a_highway_know_the_exits_nearby(self):
         nodes = f'<node id="6" {place(X + 0.2, Y + 0.2)}/><node id="7" {place(X + 3.5, Y + 0.2)}><tag k="highway" v="motorway_junction"/><tag k="ref" v="26&quot;A"/></node><node id="8" {place(X + 5.5, Y + 0.3)}/><node id="9" {place(X + 3.8, Y + 0.4)}/><node id="13" {place(X + 30, Y + 0.3)}/><node id="14" {place(X + 31, Y + 0.3)}/>'
         ways = "".join('<way id="%d"><nd ref="%d"/><nd ref="%d"/><tag k="highway" v="%s"/><tag k="name" v="Not needed"/>%s</way>' % way for way in [(30, 6, 7, "motorway", ""), (31, 7, 8, "motorway", ""), (32, 7, 9, "motorway_link", '<tag k="destination" v="A &amp; B"/>'), (33, 13, 14, "trunk", "")])

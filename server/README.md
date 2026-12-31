@@ -1,7 +1,7 @@
 # Map server
 The game gets its maps from this server and never contacts OpenStreetMap itself. The server downloads the free [Geofabrik extract](https://download.geofabrik.de/) of a state or country when somebody drives there for the first time, cuts a region of about 28 by 28 km out of it, and keeps both on disk for everyone else.
 
-That takes about a minute for a new state and 10 to 30 seconds for another region in it, and the game shows the time that's left. Everything inside of a region is ready after that. The server also prepares the next region before somebody reaches it.
+That takes about a minute for a new state and 10 to 30 seconds for another region in it, and the game shows the time that's left. Everything inside of a region is ready after that. While it cuts a region, it also follows the tracks out of it and writes the next station on each of them, up to 300 km away. The server also prepares the next region before somebody reaches it.
 
 It can also convert tiles for the game, which is most of the work of loading a place. The server does that once with Godot, and phones only download the finished tile. That's optional, and the game converts every tile itself that the server hasn't finished.
 
@@ -124,7 +124,7 @@ The Overpass server in the `server` folder of overpass-turbo works with the same
 - The folder has to be on a disk of this computer, because locks may not work on network drives.
 
 ## Paths
-- `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML. Tiles with a motorway or trunk road also have a `highways` element, with all of those roads in about 2 kilometers as JSON.
+- `/16/<x>/<y>.osm.gz` has everything that touches a tile of zoom level 16, as gzipped OSM XML. Tiles with a motorway or trunk road also have a `highways` element, with all of those roads in about 2 kilometers as JSON. Tracks have the tags `next_station:forward` and `next_station:backward`, with the latitude, longitude and name of the next station beyond their last and their first node.
 - `/area/<relation>.osm.gz` has a complete multipolygon, such as a river, when it touches a stored region.
 - `/tiles/<format>/16/<x>/<y>/<rings>.json` has a 1 for every finished tile around a place, a 2 for those that get finished soon and a 0 for the others, row by row. The format is the `TWM_VERSION` with the sum of 1 for literal buildings, 2 for pitched houses and 4 for hills, such as `54-3`.
 - `/tile/<format>/16/<x>/<y>.twm.gz` is a finished tile.

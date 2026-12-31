@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <osmium/builder/osm_object_builder.hpp>
 #include <osmium/handler.hpp>
 #include <osmium/io/pbf_input.hpp>
 #include <osmium/io/pbf_output.hpp>
@@ -56,6 +57,16 @@ constexpr int PICTURE_PIXELS = 512;
 // Looks like water, and horizon.gd finds the sea by this color
 enum Ground : uint8_t { LAND, FIELD, SAND, GRASS, WOOD, PAVED, WATER, SMALL_ROAD, ROAD, ROOF, DARK_ROOF, RED_ROOF, SEA, GROUND_COUNT };
 constexpr uint8_t GROUND_COLORS[GROUND_COUNT][3] = {{102, 122, 71}, {139, 134, 84}, {190, 176, 132}, {92, 128, 60}, {52, 78, 40}, {120, 120, 116}, {60, 122, 158}, {128, 126, 122}, {88, 88, 90}, {158, 154, 148}, {112, 108, 106}, {138, 104, 90}, {60, 122, 159}};
+
+// Trains stay on tracks of one of these kinds
+constexpr const char* RAILWAYS[] = {"rail", "narrow_gauge", "light_rail", "subway", "monorail"};
+// Stations are mapped up to this far from the middle of their tracks, and stops lie on them
+constexpr double STATION_METERS = 150, STOP_METERS = 10;
+// Trains without a station in this distance don't tell the next one
+constexpr double LONGEST_TRIP = 300000;
+constexpr size_t MOST_TRACKS = 5000;
+// Trains only turn on to tracks whose direction differs by less than this, as a cosine
+constexpr double MIN_COSINE = 0.9;
 
 struct TooMuch {};
 
@@ -110,12 +121,253 @@ bool is_bridge_tower(const osmium::OSMObject& object) {
     return support == "pylon" || support == "tower" || (object.tags().has_tag("man_made", "tower") && (!support.empty() || type == "bridge" || type == "suspension"));
 }
 
+// -- stations -----------------------------------------------------------------
+
+// Finds the next station of every track in a region, also when it's far outside. Add all nodes and ways of an extract before calling finish()
+class Railways {
+    struct Station {
+        osmium::Location location;
+        std::string name, english;
+        unsigned kinds;
+        double reach;
+    };
+    struct Track {
+        int64_t id;
+        unsigned kind;
+        bool is_wanted;
+        // Trains prefer main tracks with 2 to others with 1, and sidings have 0
+        int rank;
+        size_t first, last;
+    };
+    struct Step {
+        double x, y;
+    };
+    std::vector<Station> stations;
+    std::vector<Track> tracks;
+    std::vector<int64_t> refs;
+    std::vector<std::pair<int64_t, osmium::Location>> locations;
+    std::map<std::pair<int, int>, std::vector<size_t>> grid;
+    // Tracks that touch the end of another one, with the place in refs
+    std::unordered_map<int64_t, std::vector<std::pair<size_t, size_t>>> joints;
+    std::unordered_map<int64_t, std::array<const Station*, 2>> found;
+
+    static std::pair<int, int> cell_of(const osmium::Location& location) {
+        return {int(std::floor(location.lat() * 200)), int(std::floor(location.lon() * 200))};
+    }
+
+    osmium::Location locate(size_t index) const {
+        const auto entry = std::lower_bound(locations.begin(), locations.end(), refs[index], [](const auto& a, int64_t id) { return a.first < id; });
+        return entry != locations.end() && entry->first == refs[index] ? entry->second : osmium::Location{};
+    }
+
+    // Returns the way in meters between two places that are close to each other
+    static Step step(const osmium::Location& a, const osmium::Location& b) {
+        return {(b.lon() - a.lon()) * 111320 * std::cos(a.lat() * M_PI / 180), (b.lat() - a.lat()) * 111320};
+    }
+
+    static double cosine(const Step& a, const Step& b) {
+        const double product = std::hypot(a.x, a.y) * std::hypot(b.x, b.y);
+        return product > 0 ? (a.x * b.x + a.y * b.y) / product : -1;
+    }
+
+    const Station* find_station(const osmium::Location& from, const osmium::Location& to, unsigned kind) const {
+        const Step way = step(from, to);
+        const double length = std::hypot(way.x, way.y);
+        const int count = std::max(1, int(std::ceil(length / 200)));
+        const Station* best = nullptr;
+        double best_along = HUGE_VAL;
+        std::set<std::pair<int, int>> cells;
+        for (int i = 0; i <= count; i++) {
+            const double t = double(i) / count;
+            const auto [row, column] = cell_of(osmium::Location{from.lon() + t * (to.lon() - from.lon()), from.lat() + t * (to.lat() - from.lat())});
+            for (int j = 0; j < 9; j++) {
+                cells.insert({row + j / 3 - 1, column + j % 3 - 1});
+            }
+        }
+        for (const auto& cell : cells) {
+            const auto entry = grid.find(cell);
+            if (entry == grid.end()) {
+                continue;
+            }
+            for (const size_t index : entry->second) {
+                const Station& station = stations[index];
+                const Step beside = step(from, station.location);
+                const double along = length > 0 ? std::clamp((beside.x * way.x + beside.y * way.y) / length, 0.0, length) : 0;
+                const double share = length > 0 ? along / length : 0;
+                if (station.kinds >> kind & 1 && along < best_along && std::hypot(beside.x - share * way.x, beside.y - share * way.y) < station.reach) {
+                    best = &station;
+                    best_along = along;
+                }
+            }
+        }
+        return best;
+    }
+
+    const Station* follow(size_t index, bool is_forward) const {
+        size_t at = is_forward ? tracks[index].last : tracks[index].first;
+        const unsigned kind = tracks[index].kind;
+        osmium::Location place = locate(at), before = locate(is_forward ? at - 1 : at + 1);
+        double length = 0;
+        for (size_t count = 0; count < MOST_TRACKS && length < LONGEST_TRIP && place.valid() && before.valid(); count++) {
+            const auto touching = joints.find(refs[at]);
+            if (touching == joints.end()) {
+                break;
+            }
+            const Step heading = step(before, place);
+            double best = MIN_COSINE;
+            bool is_onward = false;
+            size_t next = 0, next_at = 0;
+            for (const auto& [other, start] : touching->second) {
+                if (other == index || tracks[other].kind != kind) {
+                    continue;
+                }
+                for (const bool side : {false, true}) {
+                    if (start == (side ? tracks[other].last : tracks[other].first)) {
+                        continue;
+                    }
+                    const auto ahead = locate(side ? start + 1 : start - 1);
+                    const double score = ahead.valid() ? cosine(heading, step(place, ahead)) : -1;
+                    if (score > MIN_COSINE && score + tracks[other].rank > best) {
+                        best = score + tracks[other].rank;
+                        next = other;
+                        next_at = start;
+                        is_onward = side;
+                    }
+                }
+            }
+            if (best <= MIN_COSINE) {
+                break;
+            }
+            index = next;
+            at = next_at;
+            const size_t end = is_onward ? tracks[index].last : tracks[index].first;
+            while (at != end) {
+                at = is_onward ? at + 1 : at - 1;
+                before = place;
+                place = locate(at);
+                if (!place.valid()) {
+                    return nullptr;
+                }
+                const Step way = step(before, place);
+                length += std::hypot(way.x, way.y);
+                if (const Station* station = find_station(before, place, kind)) {
+                    return station;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+public:
+    void add_node(const osmium::Node& node) {
+        const auto& tags = node.tags();
+        const std::string railway = tags.get_value_by_key("railway", ""), name = tags.get_value_by_key("name", "");
+        const bool is_stop = railway == "stop" || tags.has_tag("public_transport", "stop_position");
+        if (name.empty() || !node.location().valid() || !(is_stop || railway == "station" || railway == "halt")) {
+            return;
+        }
+        const std::string station = tags.get_value_by_key("station", "");
+        unsigned kinds = 0;
+        for (unsigned i = 0; i < std::size(RAILWAYS); i++) {
+            kinds |= unsigned(station == RAILWAYS[i] || tags.has_tag(RAILWAYS[i], "yes") || (i < 2 && tags.has_tag("train", "yes"))) << i;
+        }
+        if (is_stop && !kinds && railway != "stop") {
+            return;
+        }
+        stations.push_back({node.location(), name, tags.get_value_by_key("name:en", ""), kinds ? kinds : ~0u, is_stop ? STOP_METERS : STATION_METERS});
+    }
+
+    void add_way(const osmium::Way& way, bool is_wanted) {
+        const char* railway = way.tags().get_value_by_key("railway", "");
+        const std::string service = way.tags().get_value_by_key("service", "");
+        const auto kind = std::find_if(std::begin(RAILWAYS), std::end(RAILWAYS), [&](const char* value) { return !std::strcmp(railway, value); }) - std::begin(RAILWAYS);
+        if (kind == std::size(RAILWAYS) || service == "yard" || service == "spur" || way.nodes().size() < 2) {
+            return;
+        }
+        const size_t first = refs.size();
+        for (const auto& ref : way.nodes()) {
+            refs.push_back(ref.ref());
+        }
+        tracks.push_back({way.id(), unsigned(kind), is_wanted, !service.empty() ? 0 : way.tags().has_tag("usage", "main") ? 2 : 1, first, refs.size() - 1});
+    }
+
+    // Prepares for the places, which come in the order of their ids
+    void sort() {
+        for (const int64_t id : std::set<int64_t>(refs.begin(), refs.end())) {
+            locations.emplace_back(id, osmium::Location{});
+        }
+    }
+
+    void locate_node(const osmium::Node& node) {
+        const auto entry = std::lower_bound(locations.begin(), locations.end(), node.id(), [](const auto& a, int64_t id) { return a.first < id; });
+        if (entry != locations.end() && entry->first == node.id()) {
+            entry->second = node.location();
+        }
+    }
+
+    void finish() {
+        for (size_t i = 0; i < stations.size(); i++) {
+            grid[cell_of(stations[i].location)].push_back(i);
+        }
+        for (const auto& track : tracks) {
+            joints[refs[track.first]];
+            joints[refs[track.last]];
+        }
+        for (size_t i = 0; i < tracks.size(); i++) {
+            for (size_t at = tracks[i].first; at <= tracks[i].last; at++) {
+                const auto joint = joints.find(refs[at]);
+                if (joint != joints.end()) {
+                    joint->second.push_back({i, at});
+                }
+            }
+        }
+        for (size_t i = 0; i < tracks.size(); i++) {
+            if (tracks[i].is_wanted) {
+                found[tracks[i].id] = {follow(i, true), follow(i, false)};
+            }
+        }
+    }
+
+    // Writes a way, and the game reads the next stations beyond its last and its first node from its tags
+    void write(osmium::io::Writer& writer, const osmium::Way& way) const {
+        const auto entry = found.find(way.id());
+        if (entry == found.end() || (!entry->second[0] && !entry->second[1])) {
+            writer(way);
+            return;
+        }
+        osmium::memory::Buffer buffer{1024, osmium::memory::Buffer::auto_grow::yes};
+        {
+            osmium::builder::WayBuilder builder{buffer};
+            builder.set_id(way.id());
+            {
+                osmium::builder::TagListBuilder tags{builder};
+                for (const auto& tag : way.tags()) {
+                    tags.add_tag(tag);
+                }
+                for (int side = 0; side < 2; side++) {
+                    if (const Station* station = entry->second[side]) {
+                        const std::string key = side ? "next_station:backward" : "next_station:forward";
+                        tags.add_tag(key, std::to_string(station->location.lat()) + " " + std::to_string(station->location.lon()) + " " + station->name);
+                        if (!station->english.empty()) {
+                            tags.add_tag(key + ":en", station->english);
+                        }
+                    }
+                }
+            }
+            builder.add_item(way.nodes());
+        }
+        buffer.commit();
+        writer(std::move(buffer));
+    }
+};
+
 // -- regions ------------------------------------------------------------------
 
 struct Selection {
     osmium::Box box;
     size_t max_nodes;
     Ids nodes, way_nodes, ways, member_ways, relations, areas;
+    Railways railways;
 };
 
 // Extracts list nodes before ways and ways before relations, which this handler needs
@@ -142,16 +394,19 @@ struct Select : osmium::handler::Handler {
                 throw TooMuch{};
             }
         }
+        s.railways.add_node(node);
     }
 
     void way(const osmium::Way& way) {
         finish_until(item_type::way);
-        if (std::any_of(way.nodes().begin(), way.nodes().end(), [&](const auto& ref) { return s.nodes.has(ref.ref()); })) {
+        const bool is_wanted = std::any_of(way.nodes().begin(), way.nodes().end(), [&](const auto& ref) { return s.nodes.has(ref.ref()); });
+        if (is_wanted) {
             s.ways.add(way.id());
             for (const auto& ref : way.nodes()) {
                 s.way_nodes.add(ref.ref());
             }
         }
+        s.railways.add_way(way, is_wanted);
     }
 
     // The game only reads multipolygons
@@ -201,17 +456,27 @@ void cut_region(const osmium::Box& box, size_t max_nodes, const std::string& out
         reader.close();
     }
     s.way_nodes.sort();
+    s.railways.sort();
 
     osmium::io::Reader reader{input, osmium::io::read_meta::no};
     osmium::io::Header header = reader.header();
     osmium::io::Writer writer{osmium::io::File{output, "pbf,add_metadata=false"}, header, osmium::io::overwrite::allow};
+    bool knows_places = false;
     while (const auto buffer = reader.read()) {
         for (const auto& object : buffer.select<osmium::OSMObject>()) {
             const auto id = object.id();
+            if (object.type() == item_type::node) {
+                s.railways.locate_node(static_cast<const osmium::Node&>(object));
+            } else if (!knows_places) {
+                s.railways.finish();
+                knows_places = true;
+            }
             const bool is_wanted = object.type() == item_type::node ? s.nodes.has(id) || s.way_nodes.has(id)
                 : object.type() == item_type::way                    ? s.ways.has(id) || s.member_ways.has(id)
                                                                      : s.relations.has(id);
-            if (is_wanted) {
+            if (is_wanted && object.type() == item_type::way) {
+                s.railways.write(writer, static_cast<const osmium::Way&>(object));
+            } else if (is_wanted) {
                 writer(object);
             }
         }
