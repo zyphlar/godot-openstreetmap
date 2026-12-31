@@ -19,6 +19,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 
 ## Flight controls
+- Helipads should always be flat and level
 - The up/down controls separate from the D-pad should look llike what they do (throttle, elevation, etc)
 - Find out why people and planes seem less nimble when they turn left than when they turn right, with the joystick straight to the side (90 degrees). The code treats both sides the same at first sight, so look at the touch stick too, whose left side is close to the edge of the screen.
 - Put hang gliders on the tallest points in about 100 kilometers.
@@ -30,7 +31,13 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Trains
 - Let people take control of a train when they're near the locomotive.
 - Put other passengers on the seats and platforms.
+- Platforms should extend to match the elevation of their surroundings so players don't get caught at the lip. It's better for them to be a little wider and non-level than a short blocky bar that's hard to walk around
 - Let several trains run at the same time, now that they keep out of each other's way. Boards could then show the next train at every station.
+- Train stations are often hollow with no inner texture, causing z-fighting. Multi-level footways are often glitchy, diaconnected, and unwalkable. Some train platforms also become formed into many indoor tunnels, when there should be no wall presumed (building_passage doesn't imply walls). Check for steps support.
+- Ensure train stop locations are for the direction in question so they stop in the middle of the station not the end.
+- Show which track trains are arriving on and the destination.
+- Allow the player to sit in the train car and walk in or out of the open doors to board/disembark. If there's a large vertical gap, extend stairs from doors.
+- Show next station and ETA inside the train car (this exists for light rail but not amtrak etc)
 - Draw signals beside the tracks that show whether the way ahead is free.
 - The track on SW Yamhill Street in Portland lies up to a meter too low where the street climbs to the bridge over I-405. Tracks in a street should follow its ramps.
 
