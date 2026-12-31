@@ -60,7 +60,7 @@ static func has_profile(way: Dictionary) -> bool:
 	if way.refs.size() < 2 or tags.get("area", "no") == "yes" or tags.get("indoor", "no") == "yes":
 		return false
 	if is_track(tags):
-		return tags.get("tunnel", "no") in [ "no", "", "building_passage" ]
+		return tags.get("tunnel", "no") in [ "no", "", "building_passage" ] and Elevation._layer(tags) > Elevation.DEEP_LAYER
 	return tags.has("highway") and !(tags.highway in RoadNetwork.HIDDEN+RoadNetwork.PATHS)
 
 # Tells whether a way carries its own ground
@@ -356,6 +356,8 @@ static func strips(ways: Dictionary, nodes: Dictionary, cells: Dictionary, profi
 		var tags = way.tags
 		if tags.get("tunnel", "no") == "yes" and !Elevation.is_bridge(tags):
 			continue
+		# Many tracks on a viaduct only have a layer, and the ground below them belongs to the streets
+		var is_viaduct = is_track(tags) and Elevation._layer(tags) > 0
 		var reach = 0.5*TRACK_WIDTH*scale
 		if !is_track(tags):
 			var bounds = RoadNetwork.lane_bounds(Lanes.parse(tags, false), tags, scale, false)
@@ -365,7 +367,7 @@ static func strips(ways: Dictionary, nodes: Dictionary, cells: Dictionary, profi
 		var line = _simplify(way, nodes, profiles[id])
 		for i in range(line.size()-1):
 			if Rect2(line[i].point, Vector2.ZERO).expand(line[i+1].point).grow(reach).intersects(area, true):
-				result.append({ from = line[i].point, to = line[i+1].point, from_height = scale*line[i].height, to_height = scale*line[i+1].height, reach = reach, is_bridge = !is_on_ground(tags), cells = cells.get(id, 1),
+				result.append({ from = line[i].point, to = line[i+1].point, from_height = scale*line[i].height, to_height = scale*line[i+1].height, reach = reach, is_bridge = !is_on_ground(tags) or is_viaduct, is_rail_bridge = is_track(tags) and (!is_on_ground(tags) or is_viaduct), cells = cells.get(id, 1),
 					clearance = scale*(BELOW_CURBLESS if tags.get("highway", "") in CURBLESS else BELOW_ROAD) })
 	return result
 
@@ -395,6 +397,13 @@ static func add_supports(elevations: Dictionary, ways: Dictionary, nodes: Dictio
 				var ground = terrain.drawn_at(from.lerp(to, float(j)/count))/scale
 				result.distances.append(at)
 				var height = smooth_height_at(profile, at)-ground
+				if is_rail and known != null:
+					# Raised tracks already know their height above the sea, which is level in stations
+					result.heights.append(max(0.0, Elevation.height_at(known, at)+Elevation.height_at(known, at, "grounds")-ground))
+					result.grounds.append(ground)
+					result.supports.append(1.0)
+					is_needed = true
+					continue
 				if is_rail:
 					is_needed = is_needed or height > RAIL_GAPS[1]
 					height *= smoothstep(RAIL_GAPS[0], RAIL_GAPS[1], height)

@@ -288,6 +288,7 @@ func shape_at(p: Vector2, strips: Array, view: int = 0) -> float:
 	var cap = INF
 	var cap_weight = 0.0
 	var top = INF
+	var rail_top = INF
 	for strip in strips:
 		var along = strip.to-strip.from
 		var ahead = (p-strip.from).dot(along)/maxf(along.length_squared(), 0.0001)
@@ -301,7 +302,11 @@ func shape_at(p: Vector2, strips: Array, view: int = 0) -> float:
 		var height = lerpf(strip.from_height, strip.to_height, t)
 		if distance < inner:
 			# Triangles that reach below this stretch end here, and its slope tells how high they may go
-			top = minf(top, lerpf(strip.from_height, strip.to_height, ahead)-strip.clearance)
+			var end = lerpf(strip.from_height, strip.to_height, ahead)-strip.clearance
+			if strip.is_rail_bridge:
+				rail_top = minf(rail_top, end)
+			else:
+				top = minf(top, end)
 		# Roads that overlap share the ground, and beside them it belongs to the closest one
 		var beside = maxf(0.0, distance-strip.reach)*CELLS/size
 		var share = weight*weight/(0.02+pow(minf(distance/strip.reach, 1.0), 4))*pow(2.0, -SHARPNESS*beside)
@@ -326,6 +331,14 @@ func shape_at(p: Vector2, strips: Array, view: int = 0) -> float:
 	cap -= BELOW_BRIDGE*units
 	if result > cap:
 		result = lerpf(result, cap, cap_weight*(1.0-best))
+	if level != null:
+		# Streets on an embankment beside a station end there with a wall
+		var station = level.find_station(p, view)
+		if station[1] > 0.0:
+			result = lerpf(result, minf(result, station[0]*units), station[1])
+	# Streets below a railway bridge keep their ground
+	if best < 1.0:
+		top = minf(top, rail_top)
 	# No triangle that reaches below a road may cover it
 	return minf(result, top)
 

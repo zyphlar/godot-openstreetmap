@@ -24,6 +24,17 @@ const WORDS = {
 const LINE_LENGTH = 22
 const PLATE_LENGTH = 20
 
+# Letters from here on are missing in the font of the engine
+const FOREIGN = 0x0590
+
+# Returns the name of a station from its tags, with the English one behind it when many fonts can't write the local one
+static func name_of(tags: Dictionary) -> String:
+	var result = tags.get("name", "")
+	var english = tags.get("name:en", tags.get("int_name", tags.get("name:ja-Latn", "")))
+	if result == "" or english == "" or !range(result.length()).any(func(i): return result.unicode_at(i) >= FOREIGN) or result.contains(english):
+		return result
+	return result+" "+english
+
 static func shorten(place: String, limit: int = PLATE_LENGTH, shorter_words: bool = true) -> String:
 	var words = Array(place.split(" ", false))
 	# The last word tells what kind of street it is, unless a direction follows it. Names like North Street keep their only word

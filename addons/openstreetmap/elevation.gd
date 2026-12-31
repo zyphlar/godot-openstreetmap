@@ -53,6 +53,8 @@ const EDGE = 0.5
 const TUNNEL_SLOPE = 0.1
 # Ramps may be this steep after a crosswalk
 const CROSSWALK_SLOPE = 0.075
+# Stands in place of a depth for tunnels that only have raised tracks above them, and nothing has to climb over these
+const BELOW_TRACKS = -1.0
 # Large roads run through a hill or below a lid and stay on the ground, and all other streets dip below it
 const LEVEL_TUNNELS = [ "motorway", "trunk" ]
 # Tunnels keep their straight line where it runs above the ground by up to this much
@@ -70,6 +72,21 @@ const MIN_COMPANION = 20.0
 const MAX_COMPANION = 30.0
 # Tracks beside each other on the same layer share their height, also with a platform between them
 const TRACK_GAP = 20.0
+# Platforms without a layer only level tracks that are this close
+const PLATFORM_REACH = 6.0
+# Tracks with a larger difference than this in meters along the platforms of a station really climb
+const MAX_STATION_RISE = 8.0
+const STATION_SLOPE = 0.025
+# Steepest slopes of long trains on viaducts, and on the ramps that lead there
+const HEAVY_RAILWAYS = [ "rail", "subway", "narrow_gauge", "monorail" ]
+const HEAVY_SLOPE = 0.03
+const EMBANKMENT_SLOPE = 0.045
+# Platforms that are closer to each other than this belong to the same station
+const STATION_GAP = 25.0
+# Tracks on this layer and below it stay hidden like tunnels, because only gaps between tunnels lie that deep
+const DEEP_LAYER = -2
+# Units from a station to where all corners of a tile count again
+const OWNER_FADE = 110.0
 # Floors of a station follow the closest track within this distance
 const FLOOR_REACH = 60.0
 # Stairs climb this much faster than paths
@@ -90,7 +107,7 @@ static func is_rail_bridge(tags: Dictionary) -> bool:
 static func is_road_tunnel(tags: Dictionary) -> bool:
 	return tags.get("highway", "") != "" and !(tags.highway in RoadNetwork.HIDDEN+RoadNetwork.PATHS+[ "service" ]) and tags.get("tunnel", "no") == "yes" and tags.get("indoor", "no") != "yes" and tags.get("area", "no") != "yes"
 
-# Returns how deep every road tunnel runs that is short enough to draw, by way id, and zero for those on the ground
+# Returns how deep every road tunnel runs that is short enough to draw, by way id, and zero for those on the ground that other roads have to climb over
 static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float, terrain = null) -> Dictionary:
 	var garages = _underground_parking(ways, nodes)
 	var waiting = ways.values().filter(func(way): return way.refs.size() > 1 and (is_road_tunnel(way.tags) or _leads_underground(way, garages, nodes)))
@@ -118,9 +135,35 @@ static func short_tunnels(ways: Dictionary, nodes: Dictionary, scale: float, ter
 			var is_level = is_large and hill <= HILL
 			# Every tile has to choose the same depth, but only those at the end of a long tunnel know about a bridge there
 			var depth = 0.0 if is_level or hill <= HIGH_HILL and chain.any(func(way): return way.refs.any(func(ref): return bridge_ends.has(ref))) else _depth_of(chain)
+			if hill <= HILL and _is_below_tracks(chain, box, ways, nodes):
+				depth = BELOW_TRACKS
 			for way in chain:
 				result[way.id] = depth
 	return result
+
+# Tells whether only raised tracks pass above a tunnel. Such streets stay on the ground, whatever their layer says
+static func _is_below_tracks(chain: Array, box: Rect2, ways: Dictionary, nodes: Dictionary) -> bool:
+	var result = false
+	for way in ways.values():
+		var is_track = way.tags.get("railway", "") in RAILWAYS
+		if way.refs.size() < 2 or chain.has(way) or !(is_track or way.tags.has("highway") and !(way.tags.highway in RoadNetwork.HIDDEN)) or way.tags.get("indoor", "no") != "no":
+			continue
+		if !(way.tags.get("tunnel", "no") in [ "no", "" ]) or !_box(way, nodes).intersects(box, true) or !chain.any(func(tunnel): return _crosses(tunnel, way, nodes)):
+			continue
+		if _layer(way.tags) < 1:
+			return false
+		result = result or is_track
+	return result
+
+# Ways that share a node there only meet
+static func _crosses(way: Dictionary, other: Dictionary, nodes: Dictionary) -> bool:
+	for i in range(1, way.refs.size()):
+		for j in range(1, other.refs.size()):
+			if other.refs[j] in [ way.refs[i-1], way.refs[i] ] or other.refs[j-1] in [ way.refs[i-1], way.refs[i] ]:
+				continue
+			if Geometry2D.segment_intersects_segment(nodes[way.refs[i-1]], nodes[way.refs[i]], nodes[other.refs[j-1]], nodes[other.refs[j]]) != null:
+				return true
+	return false
 
 static func _underground_parking(ways: Dictionary, nodes: Dictionary) -> Array:
 	return ways.values().filter(func(way): return way.tags.get("amenity", "") == "parking" and way.tags.get("parking", "") == "underground" and way.refs.size() > 3 and way.refs[0] == way.refs[-1]).map(func(way): return PackedVector2Array(way.refs.map(func(ref): return nodes[ref])))
@@ -197,11 +240,12 @@ static func build_tile(ways: Dictionary, nodes: Dictionary, cells: Dictionary, s
 		# Tiles at the edge of the stored maps may know fewer ways
 		var key = [ "bridges", place+corner, hash(own.keys()), hash(own.keys().map(func(id): return tunnel_ids.get(id))), terrain.level_key(i+1) if terrain != null else [ ] ]
 		views.append(solve_once(key, build.bind(own, nodes, Rect2(size*Vector2(corner-Vector2i.ONE), 2.0*size*Vector2.ONE), scale, tunnel_ids, terrain.corner_view(i) if terrain != null else null)))
+	var owners = find_owners(ways, nodes, size, scale)
 	var result = { }
 	for id in ways:
 		var profiles = views.map(func(view): return view.get(id))
 		if profiles.any(func(profile): return profile != null):
-			var profile = blend(profiles, ways[id], nodes, size)
+			var profile = blend(profiles, ways[id], nodes, size, owners)
 			if Array(profile.heights).max() > 0.02 or Cuttings.is_cut(profile.heights):
 				result[id] = profile
 	return result
@@ -244,8 +288,41 @@ static func solve_once(key: Array, method: Callable) -> Dictionary:
 	entry.lock.unlock()
 	return entry.profiles
 
-# Every corner counts fully beside it and not at all on the opposite sides of the tile
-static func blend(profiles: Array, way, nodes, size: float) -> Dictionary:
+# Joins platforms that are closer to each other than a gap to stations. Pass their points by their way id
+static func group_platforms(platforms: Dictionary, gap: float) -> Array:
+	var ids = platforms.keys()
+	ids.sort()
+	var groups = [ ]
+	for id in ids:
+		var box = Rect2(platforms[id][0], Vector2.ZERO)
+		for p in platforms[id]:
+			box = box.expand(p)
+		var group = { box = box, platforms = [ { box = box, points = platforms[id] } ] }
+		for other in groups.duplicate():
+			if other.platforms.any(func(platform): return platform.box.grow(gap).intersects(box)):
+				group.box = group.box.merge(other.box)
+				group.platforms.append_array(other.platforms)
+				groups.erase(other)
+		groups.append(group)
+	return groups
+
+# Lists the stations around a tile that belong to one of its corners, because blending would tilt their platforms
+static func find_owners(ways: Dictionary, nodes: Dictionary, size: float, scale: float) -> Array:
+	var platforms = { }
+	for id in ways:
+		if ways[id].refs.size() > 1 and Platforms.is_platform(ways[id].tags):
+			platforms[id] = PackedVector2Array(ways[id].refs.map(func(ref): return nodes[ref]))
+	var result = [ ]
+	for group in group_platforms(platforms, STATION_GAP*scale):
+		group.corner = CORNERS.find(Vector2i((group.box.get_center()/size).round()))
+		if group.corner >= 0:
+			result.append(group)
+	return result
+
+# Every corner counts fully beside it and not at all on the opposite sides of the tile, and stations only follow the corner that owns them
+static func blend(profiles: Array, way, nodes, size: float, owners: Array = [ ]) -> Dictionary:
+	var box = _box(way, nodes)
+	owners = owners.filter(func(station): return station.box.grow(OWNER_FADE).intersects(box, true))
 	var places = { }
 	for profile in profiles:
 		if profile != null:
@@ -272,8 +349,15 @@ static func blend(profiles: Array, way, nodes, size: float) -> Dictionary:
 		var height = 0.0
 		var ground = 0.0
 		var total = 0.0
+		var share = 0.0
+		var owner = -1
+		for station in owners:
+			var near = 1.0-smoothstep(0.3*OWNER_FADE, OWNER_FADE, point.distance_to(point.clamp(station.box.position, station.box.end)))
+			if near > share:
+				share = near
+				owner = station.corner
 		for i in range(CORNERS.size()):
-			var weight = max((right if CORNERS[i].x == 1 else 1.0-right)*(bottom if CORNERS[i].y == 1 else 1.0-bottom), 0.000001)
+			var weight = maxf(lerpf((right if CORNERS[i].x == 1 else 1.0-right)*(bottom if CORNERS[i].y == 1 else 1.0-bottom), 1.0 if i == owner else 0.0, share), 0.000001)
 			if profiles[i] != null:
 				total += weight
 				height += weight*height_at(profiles[i], distance)
@@ -361,6 +445,8 @@ static func build(ways: Dictionary, nodes: Dictionary, rect: Rect2, scale: float
 				fixed_rails[rails.ids[ref]] = 0.0
 		rail_heights = _solve(rails, _find_crossings(rail_bridges, ways, boxes, creeks, nodes), roads, road_heights, fixed_rails, [ ], terrain, scale)
 		_align_tracks(rails, rail_heights, ways, fixed_rails, scale)
+		var level = _level_stations(rails, rail_heights, ways, nodes, fixed_rails, scale)
+		_soften_tracks(rails, rail_heights, ways, fixed_rails, level, _find_crossings(bridges+rail_bridges, ways, boxes, { }, nodes))
 		_reach_platforms(paths, path_heights, rails, rail_heights, ways, nodes, fixed, scale)
 		_place_floors(paths, path_heights, rails, rail_heights, ways, scale)
 	_straighten_stairs(paths, path_heights, ways)
@@ -447,6 +533,83 @@ static func _align_tracks(rails, heights: PackedFloat32Array, ways, fixed: Dicti
 		if change > 0.02:
 			changes[index] = change
 	_pull(rails, heights, changes, fixed, SLOPE)
+
+# Trains stop on level tracks. Everything beside the platforms of a station goes up to its highest track
+static func _level_stations(rails, heights: PackedFloat32Array, ways, nodes, fixed: Dictionary, scale: float) -> Dictionary:
+	var reach = TRACK_GAP*scale
+	var grid = _track_grid(rails, ways, reach)
+	var groups = [ ]
+	for way in ways.values() if !grid.is_empty() else [ ]:
+		if !Platforms.is_platform(way.tags) or way.refs.size() < 2:
+			continue
+		var is_raised = max(int(way.tags.get("layer", "0")), int(way.tags.get("level", "0"))) > 0 or !(way.tags.get("bridge", "no") in [ "no", "" ])
+		var members = { }
+		for i in range(1, way.refs.size()):
+			var from = nodes[way.refs[i-1]]
+			var to = nodes[way.refs[i]]
+			var steps = maxi(1, ceili(from.distance_to(to)/(STEP*scale)))
+			for j in range(steps+1):
+				for track in _tracks_near(from.lerp(to, float(j)/steps), rails, grid, reach if is_raised else PLATFORM_REACH*scale):
+					members[track[1]] = true
+					members[track[2]] = true
+		if members.is_empty():
+			continue
+		for group in groups.duplicate():
+			if members.keys().any(func(index): return group.has(index)):
+				members.merge(group)
+				groups.erase(group)
+		groups.append(members)
+	var changes = { }
+	for group in groups:
+		var tops = group.keys().map(func(index): return _above_sea(rails, heights, index))
+		var top = tops.max()
+		if top-tops.min() > MAX_STATION_RISE:
+			continue
+		for i in range(tops.size()):
+			changes[group.keys()[i]] = top-tops[i]
+	_pull(rails, heights, changes, fixed, STATION_SLOPE)
+	return changes
+
+# Holds viaducts up between stations and hills, because trains climb much less than the ground below them
+static func _soften_tracks(rails, heights: PackedFloat32Array, ways, fixed: Dictionary, level: Dictionary, crossings: Array):
+	var is_heavy = { }
+	for id in rails.samples:
+		if ways[id].tags.get("railway", "") in HEAVY_RAILWAYS:
+			for index in rails.samples[id].indexes:
+				is_heavy[index] = true
+	# Level crossings, stations and tracks below a bridge stay where they are
+	var limits = { }
+	for index in fixed.keys()+level.keys():
+		limits[index] = _above_sea(rails, heights, index)
+	for crossing in crossings:
+		if rails.samples.has(crossing.other):
+			var index = _sample_at(rails.samples[crossing.other], crossing.other_distance)
+			limits[index] = _above_sea(rails, heights, index)
+	var tops = { }
+	for index in is_heavy:
+		if rails.on_bridge[index]:
+			tops[index] = _above_sea(rails, heights, index)
+	for list in [ [ limits, 1.0 ], [ tops, -1.0 ] ]:
+		var values = list[0]
+		var side = list[1]
+		var queue = values.keys()
+		queue.sort_custom(func(a, b): return side*values[a] < side*values[b])
+		while !queue.is_empty():
+			var next = { }
+			for index in queue:
+				for i in range(rails.to[index].size()):
+					var other = rails.to[index][i]
+					var slope = EMBANKMENT_SLOPE if side > 0.0 else HEAVY_SLOPE if rails.on_bridge[other] else EMBANKMENT_SLOPE
+					var value = values[index]+side*slope*rails.cost[index][i]
+					# Ramps end where they reach the ground
+					if is_heavy.has(other) and side*value < side*values.get(other, side*INF)-0.01 and (side > 0.0 or value > _above_sea(rails, heights, other)+0.01):
+						values[other] = value
+						next[other] = true
+			queue = next.keys()
+	for index in tops:
+		var top = min(tops[index], limits.get(index, INF))
+		if top > _above_sea(rails, heights, index)+0.02:
+			heights[index] = _height_for(rails, index, top)
 
 # Moves the ends of walkways to the height of the platform that they lead to
 static func _reach_platforms(paths, heights: PackedFloat32Array, rails, rail_heights: PackedFloat32Array, ways, nodes, fixed: Dictionary, scale: float):

@@ -3,6 +3,7 @@ extends RefCounted
 # Turns railways into pieces like those of roads, and finds the places where they cross a road
 
 const Network = preload("res://addons/openstreetmap/road_network.gd")
+const SignNames = preload("res://addons/openstreetmap/sign_names.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 
 const DRAWN = [ "rail", "light_rail", "tram", "narrow_gauge", "subway", "monorail" ]
@@ -42,7 +43,7 @@ static func find_stops(map: Dictionary, scale: float) -> Array:
 	for id in map.node_tags:
 		var tags = map.node_tags[id]
 		if (_is_stop(tags) or tags.get("railway", "") in [ "station", "halt" ]) and map.nodes.has(id):
-			result.append({ position = map.nodes[id], name = tags.get("name", ""), is_on_track = !(tags.get("railway", "") in [ "station", "halt" ]) })
+			result.append({ position = map.nodes[id], name = SignNames.name_of(tags), is_on_track = !(tags.get("railway", "") in [ "station", "halt" ]) })
 	# Stops without a name belong to the closest station that has one
 	var named = result.filter(func(stop): return stop.name != "")
 	for stop in result:
@@ -77,7 +78,7 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 	var station_ways = _find_station_ways(ways, node_tags)
 	var grid = Network._segment_grid(road_pieces, Network.CELL*scale) if !ways.is_empty() else { }
 	for way in ways:
-		if !(way.tags.get("tunnel", "no") in [ "no", "building_passage" ]) or way.tags.get("indoor", "no") == "yes":
+		if !(way.tags.get("tunnel", "no") in [ "no", "building_passage" ]) or way.tags.get("indoor", "no") == "yes" or Network.Elevation._layer(way.tags) <= Network.Elevation.DEEP_LAYER:
 			continue
 		var refs = [ ]
 		for ref in way.refs:

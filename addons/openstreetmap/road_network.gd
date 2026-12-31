@@ -15,6 +15,7 @@ const Roofs = preload("res://addons/openstreetmap/thirdparty/osm2world/roofs.gd"
 const Structures = preload("res://addons/openstreetmap/bridge_structures.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
 const LaneAlignment = preload("res://addons/openstreetmap/lane_alignment.gd")
+const Walkways = preload("res://addons/openstreetmap/walkways.gd")
 
 enum { PATH, SERVICE, ROAD }
 
@@ -193,6 +194,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	Passages.open_roofs(pieces, buildings, scale, terrain)
 	Railways.add_crossings(network, pieces, rails, node_tags, scale, drive_on_left)
 	_add_decks(network, pieces+rails, raised+rails.filter(func(piece): return piece.is_raised), creeks, scale, bridges, rect, terrain)
+	Walkways.open(network, pieces, scale)
 	_open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain, Garages.add_rooms(network, map_ways, nodes, pieces, rect, scale, terrain))
 	_order_footways(pieces, scale)
 	for piece in pieces+rails:
@@ -1078,8 +1080,18 @@ static func height_at(piece: Dictionary, s: float, offset: float = 0.0) -> float
 static func slant_at(piece: Dictionary, i: int, t: float, point: Vector2) -> float:
 	if !piece.is_raised or piece.get("terrain") == null:
 		return 0.0
+	return _slant(piece, i, t, point, piece.terrain)
+
+# Returns the height of a corner of a piece above the sea. Never add the ground to heights without this, because raised pieces ignore its bumps
+static func height_above_sea(piece: Dictionary, i: int, terrain) -> float:
+	if terrain == null:
+		return piece.heights[i]
+	var segment = mini(i, piece.heights.size()-2)
+	return piece.heights[i]+terrain.ground_at(piece.positions[i])+(_slant(piece, segment, i-segment, piece.positions[i], terrain) if piece.is_raised else 0.0)
+
+static func _slant(piece: Dictionary, i: int, t: float, point: Vector2, terrain) -> float:
 	var share = 1.0 if piece.is_bridge else max(smoothstep(0.0, LOW, abs(lerp(piece.heights[i], piece.heights[i+1], t))), lerp(piece.supports[i], piece.supports[i+1], t))
-	return share*(lerp(piece.grounds[i], piece.grounds[i+1], t)-piece.terrain.ground_at(point)) if share > 0 else 0.0
+	return share*(lerp(piece.grounds[i], piece.grounds[i+1], t)-terrain.ground_at(point)) if share > 0 else 0.0
 
 # Ramps and the ends of walls bend with the ground until they reach this height in units, and become as straight as a bridge on the way
 const LOW = 1.5
@@ -1537,6 +1549,8 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 	network.piers = structures.piers
 	for piece in raised:
 		var near = range(crowns.size()).filter(func(i): return boxes[i].intersects(piece.area)).map(func(i): return crowns[i])
+		# Raised tracks are open decks on piers without railings
+		var is_rail = piece.level == Railways.LEVEL
 		var next_pier = 0.5*PIER_SPACING*scale
 		var limits = _deck_range(piece, scale)
 		var start = limits[0]
@@ -1563,11 +1577,11 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 				var overlaps = ends.map(func(point): return _deck_overlap(point, 0.5*(heights[0]+heights[1]), [ piece ], grid, near, links, scale))
 				var outside = (quad[side]-quad[1-side]).normalized()
 				var is_blocking = range(3).any(func(j): return _is_in_lane(ends[j], _surface_height(piece, i, i+1, 0.5*j), piece, below, scale))
-				walls.append(!piece.get("is_in_hall", false) and overlaps.max() < INF and !is_blocking and (piece.is_bridge or [ 0, 2 ].any(func(end): return _has_drop(terrain, quad[side+end], quad_heights[side+end], outside, scale))))
+				walls.append(!is_rail and !piece.get("is_in_hall", false) and overlaps.max() < INF and !is_blocking and (piece.is_bridge or [ 0, 2 ].any(func(end): return _has_drop(terrain, quad[side+end], quad_heights[side+end], outside, scale))))
 				insets[side] = 0.5*overlaps[0]
 				insets[side+2] = 0.5*overlaps[2]
 			var is_open = _is_above_road(PackedVector2Array([ quad[0], quad[1], quad[3], quad[2] ]), min(heights[0], heights[1]), below, scale) or (piece.is_bridge and min(heights[0], heights[1]) > (DECK_THICKNESS+CREEK_SPACE)*scale and _is_above_creek([ quad[0], quad[1], quad[3], quad[2] ], creeks))
-			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_bridge = !is_low(piece, i), is_flush = is_flush, is_grounded = !is_open and (!(piece.is_bridge or piece.get("is_in_hall", false)) or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
+			var deck = { points = PackedVector2Array(quad), heights = quad_heights, walls = walls, insets = insets, ends = [ false, false ], is_bridge = !is_low(piece, i), is_flush = is_flush, is_grounded = !is_open and (!(is_rail or piece.is_bridge or piece.get("is_in_hall", false)) or min(heights[0], heights[1]) < WALL_HEIGHT*scale) }
 			# Decks are hollow, so their ends get closed wherever the same kind doesn't continue
 			var continues = last != null and last_index == i-1 and last.is_grounded == deck.is_grounded
 			deck.ends = [ !continues, true ]
@@ -1580,7 +1594,7 @@ static func _add_decks(network, pieces, raised, creeks, scale, bridges, rect, te
 				deck.is_covered = true
 				if piece.get("terrain") != null:
 					deck.is_below_hill = true
-			if piece.is_bridge and piece.s[i+1] > next_pier and heights[1] > WALL_HEIGHT*scale:
+			if (is_rail or piece.is_bridge) and piece.s[i+1] > next_pier and heights[1] > WALL_HEIGHT*scale:
 				var width = piece.base_bounds[-1]-piece.base_bounds[0]
 				var pier = {
 					position = point_at(piece, s[1], 0.5*(piece.base_bounds[0]+piece.base_bounds[-1])), direction = (piece.positions[i+1]-piece.positions[i]).normalized(),

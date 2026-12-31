@@ -78,16 +78,20 @@ static func _box(points: PackedVector2Array) -> Rect2:
 		box = box.expand(p)
 	return box
 
-# Returns the outlines of station buildings and the areas around platforms, each with its box and its highest level and layer
+# Returns the outlines of station buildings and of others above platforms, and the areas around platforms, each with its box and its highest level and layer
 static func _find_halls(map: Dictionary) -> Array:
 	var outlines = [ ]
 	var platforms = [ ]
+	# Other buildings only count when they stand over a platform
+	var others = [ ]
 	for way in map.ways.values():
 		var points = _points(way.refs, map.nodes)
 		if points.size() < 3 or _is_below(way.tags):
 			continue
 		if is_hall(way.tags) and way.refs[0] == way.refs[-1]:
 			outlines.append(points.slice(1))
+		elif way.tags.has("building") and !(way.tags.building in ROOFED) and way.refs[0] == way.refs[-1]:
+			others.append(points.slice(1))
 		elif way.tags.get("railway", "") == "platform" and way.tags.get("tunnel", "no") == "no":
 			platforms.append({ box = _box(points), points = points, level = float(way.tags.get("level", "0")), layer = float(way.tags.get("layer", "0")) })
 	for relation in map.relations:
@@ -96,6 +100,10 @@ static func _find_halls(map: Dictionary) -> Array:
 				var points = _points(ring.slice(1), map.nodes)
 				if points.size() > 2:
 					outlines.append(points)
+	for platform in platforms:
+		for points in others.filter(func(points): return platform.box.intersects(_box(points))):
+			if !outlines.has(points) and Array(platform.points).any(func(p): return Geometry2D.is_point_in_polygon(p, points)):
+				outlines.append(points)
 	for platform in platforms:
 		platform.is_raised = max(platform.level, platform.layer) > 0 or _is_beside_raised_track(platform, map)
 		if platform.is_raised and max(platform.level, platform.layer) <= 0:

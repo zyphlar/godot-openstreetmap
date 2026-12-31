@@ -30,9 +30,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 ## Trains
 - Let people take control of a train when they're near the locomotive.
 - Put other passengers on the seats and platforms.
-- Platforms should extend to match the elevation of their surroundings so players don't get caught at the lip. It's better for them to be a little wider and non-level than a short blocky bar that's hard to walk around
 - Let several trains run at the same time, now that they keep out of each other's way. Boards could then show the next train at every station.
-- Train stations are often hollow with no inner texture, causing z-fighting. Multi-level footways are often glitchy, diaconnected, and unwalkable. Some train platforms also become formed into many indoor tunnels, when there should be no wall presumed (building_passage doesn't imply walls). Check for steps support.
 - Ensure train stop locations are for the direction in question so they stop in the middle of the station not the end.
 - Show which track trains are arriving on and the destination.
 - Allow the player to sit in the train car and walk in or out of the open doors to board/disembark. If there's a large vertical gap, extend stairs from doors.
@@ -61,7 +59,7 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Find out why the parking garage at Honolulu airport (HNL) is stacked so high. Its tags may be wrong.
 - Make stairs passable where they aren't, such as at the Lagoon Drive station of the Skyline trains near HNL, and at many entrances to elevated walkways in Portland.
 - Draw stations below the ground with their platforms and trains, such as Grand Central and Penn Station in New York, the subways of Tokyo and the lower level of Berlin Hbf. Only their buildings and streets are there now.
-- Reach the last few raised platforms without a mapped path, such as three at Tokyo Station, three at Shinjuku and some platform parts at Berlin Hbf.
+- Reach the last few raised platforms without a mapped path, such as three at Tokyo Station, three at Shinjuku and some platform parts at Berlin Hbf. Newark Penn Station has no mapped path to any of its platforms.
 
 ## Land use and barriers
 - Show gates as real gates that are held open. `barriers.gd` only leaves a gap for them today.

@@ -9,6 +9,8 @@ const ROOF_THICKNESS = 0.3
 const WINDOWLESS = [ "greenhouse", "garage", "garages", "carport", "roof", "church", "chapel", "cathedral", "hangar", "industrial", "warehouse", "shed", "silo", "storage_tank", "chimney" ]
 const SINGLE_LEVEL = [ "greenhouse", "garage", "garages", "carport", "hut", "shed", "cabin", "roof", "kiosk" ]
 const WALLLESS = [ "carport", "roof" ]
+# Skybridges without a mapped height start this many meters above the street
+const BRIDGE_BOTTOM = 4.6
 
 # Returns meters, or a negative number when the value isn't a length
 static func parse_length(value: String) -> float:
@@ -83,8 +85,9 @@ static func resolve(part_tags: Dictionary, building_tags: Dictionary, shape: Str
 			rise = 0.5*size
 		else:
 			rise = 1.0 if levels == 1 else min(RIDGE_HEIGHT, 0.35*size)
+	var is_skybridge = type == "bridge" and int(all_tags.get("layer", "0")) > 0 and min_level == 0
 	if height < 0:
-		height = levels*LEVEL_HEIGHT+rise
+		height = levels*LEVEL_HEIGHT+rise+(BRIDGE_BOTTOM if is_skybridge else 0.0)
 	height = max(height, 0.1)
 	rise = min(rise, height)
 	var eave = height-rise
@@ -96,6 +99,8 @@ static func resolve(part_tags: Dictionary, building_tags: Dictionary, shape: Str
 			bottom = eave/levels*min_level
 		elif !has_walls:
 			bottom = eave-ROOF_THICKNESS
+		elif is_skybridge:
+			bottom = min(BRIDGE_BOTTOM, 0.6*eave)
 	if bottom > eave:
 		bottom = max(0.0, eave-0.1)
 	var rows = levels-min_level if levels > min_level else round((eave-bottom)/LEVEL_HEIGHT)

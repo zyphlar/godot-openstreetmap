@@ -637,6 +637,9 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	for building in buildings:
 		if building.get("is_open", false) and !building.is_level and building.bottom < scale:
 			network.lots.append({ pieces = building.pieces, surface = "asphalt" })
+		# Halls and canopies of stations have a floor instead of grass
+		elif building.get("is_hall", false) and building.bottom <= 0.1 or building.bottom > scale and network.platforms.slabs.any(func(slab): return slab.lifts[0] < 2.0*scale and !Geometry2D.intersect_polygons(slab.points, building.points).is_empty()):
+			network.lots.append({ pieces = building.pieces, surface = "concrete" })
 	for garage in network.garages:
 		for line in garage.lines if garage.has_ground else [ ]:
 			network.space_lines.append_array(line)

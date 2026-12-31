@@ -43,7 +43,7 @@ func update_data(data):
 
 # Tiles call this outside the main thread, so it only returns the faces
 func build(data) -> Dictionary:
-	return { ground = ground_faces(data.road_network, data.terrain), bridges = Bridges.collision_faces(data.road_network, data.terrain) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data)+Barriers.collision_faces(data.road_network.barriers, data.terrain, data.road_network.scale)+Platforms.collision_faces(data.road_network.platforms, data.terrain, data.road_network.scale)+Airfields.collision_faces(data.road_network.pads) if walls else PackedVector3Array(), roofs = roof_faces(data.buildings) if walls else PackedVector3Array() }
+	return { ground = ground_faces(data.road_network, data.terrain), bridges = Bridges.collision_faces(data.road_network, data.terrain) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data)+Barriers.collision_faces(data.road_network.barriers, data.terrain, data.road_network.scale)+Platforms.collision_faces(data)+Airfields.collision_faces(data.road_network.pads) if walls else PackedVector3Array(), roofs = roof_faces(data.buildings, data.road_network.scale) if walls else PackedVector3Array() }
 
 # Returns no triangles for flat tiles without openings and water
 static func ground_faces(network: Dictionary, terrain) -> PackedVector3Array:
@@ -154,17 +154,21 @@ static func wall_faces(buildings: Array) -> PackedVector3Array:
 					var from = wall[0]
 					var to = wall[1]
 					var corners = [ Vector3(from.x, wall[2], from.y), Vector3(from.x, wall[3], from.y), Vector3(to.x, wall[2], to.y), Vector3(to.x, wall[3], to.y) ]
-					for i in [ 0, 1, 2, 1, 3, 2 ]:
+					# People also walk into the walls of a hall from the inside
+					for i in [ 0, 1, 2, 1, 3, 2, 0, 2, 1, 1, 2, 3 ] if b.get("is_hall", false) else [ 0, 1, 2, 1, 3, 2 ]:
 						faces.append(corners[i]+Vector3(0, b.get("base", 0.0), 0))
 				p1 = p2
 	return faces
 
-static func roof_faces(buildings: Array) -> PackedVector3Array:
+# Nobody jumps through a ceiling or a canopy from below
+static func roof_faces(buildings: Array, scale: float) -> PackedVector3Array:
 	var faces = PackedVector3Array()
 	for b in buildings:
 		if b.get("is_open", false):
 			continue
 		var base = Vector3(0, b.get("base", 0.0), 0)
+		for p in Passages.ceiling_faces(b, scale):
+			faces.append(p+base)
 		if base == Vector3.ZERO:
 			faces.append_array(b.roof_vertices)
 		else:

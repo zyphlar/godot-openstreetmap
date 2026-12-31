@@ -1,11 +1,12 @@
 extends RefCounted
 
-# Levels the sea and airfields, because elevation pictures show waves and bumps there. Terrain asks for the ground in views, and view 0 is the tile with all of its neighbors
+# Levels the sea, airfields and stations, because elevation pictures show waves and bumps there. Terrain asks for the ground in views, and view 0 is the tile with all of its neighbors
 # Views 1 to 4 only use the four maps around a corner. Everything that neighbors solve together has to use those
 
 const Elevation = preload("res://addons/openstreetmap/elevation.gd")
 const Areas = preload("res://addons/openstreetmap/areas.gd")
 const Airfields = preload("res://addons/openstreetmap/airfields.gd")
+const Platforms = preload("res://addons/openstreetmap/platforms.gd")
 
 # The coarse grid covers three tiles in each direction with this many steps in each of them
 const STEPS = 16
@@ -18,6 +19,15 @@ const FIELD_REACH = 8
 const APRON = 40.0
 const FADE = 100.0
 const NUDGE = 0.01
+# Meters beside a platform that get level, and from there to the natural ground
+const STATION_SPACE = 14.0
+const STATION_FADE = 32.0
+# Streets on an embankment stay this far away from platforms, in meters
+const STATION_CORE = 6.0
+# Elevation pictures show roofs and viaducts as hills, and the ground of a station lies lower than most of them
+const STATION_SHARE = 0.3
+# Platforms above a river or on a slope with more meters than this leave the ground alone
+const STATION_BUMPS = 20.0
 
 var size : float
 var scale : float
@@ -26,6 +36,7 @@ var raw : Callable
 # The sea and the pavement of every known tile by its offset
 var cells = { }
 var views = { }
+var stations = { }
 
 # Pass the maps of the tile and its neighbors by their offset
 func _init(maps: Dictionary, new_size: float, new_scale: float, new_raw: Callable):
@@ -38,7 +49,13 @@ func _init(maps: Dictionary, new_size: float, new_scale: float, new_raw: Callabl
 		var cell = Areas.sea_areas(map.ways, map.nodes, rect, map.is_sea)
 		cell.lines = [ ]
 		cell.aprons = [ ]
+		cell.platforms = { }
+		cell.rivers = { }
 		for way in map.ways.values():
+			if way.refs.size() > 1 and Platforms.is_platform(way.tags):
+				cell.platforms[way.id] = PackedVector2Array(way.refs.map(func(ref): return map.nodes[ref]+size*Vector2(offset)))
+			if way.refs.size() > 1 and way.tags.get("waterway", "") in [ "river", "canal", "stream" ] and way.tags.get("tunnel", "no") == "no":
+				cell.rivers[way.id] = PackedVector2Array(way.refs.map(func(ref): return map.nodes[ref]+size*Vector2(offset)))
 			var kind = way.tags.get("aeroway", "")
 			if way.refs.size() < 2 or !(kind == "apron" or Airfields.PAVED.has(kind)):
 				continue
@@ -62,9 +79,12 @@ static func _offsets(view: int) -> Array:
 
 # Returns the level heights of a tile in meters, or the natural ones when nothing changes there
 func block(offset: Vector2i, view: int) -> PackedFloat32Array:
-	var heights = raw.call(offset)
 	if !(offset in _offsets(view)):
-		return heights
+		return raw.call(offset)
+	return _level_stations(_level_fields(offset, view), offset, view)
+
+func _level_fields(offset: Vector2i, view: int) -> PackedFloat32Array:
+	var heights = raw.call(offset)
 	if !views.has(view):
 		views[view] = _make_view(view)
 	var fields = views[view]
@@ -84,6 +104,96 @@ func block(offset: Vector2i, view: int) -> PackedFloat32Array:
 			var height = maxf(0.0, heights[i]-_sample(fields.errors, x, y))
 			heights[i] = lerpf(height, _sample(fields.level, x, y), _sample(fields.weights, x, y))
 	return heights
+
+# Returns the level height of the station around a place in meters, and how much it counts from 0 to 1
+func find_station(p: Vector2, view: int) -> Array:
+	if !stations.has(view):
+		stations[view] = _find_stations(view)
+	var reach = STATION_SPACE*scale
+	for station in stations[view]:
+		if !station.box.grow(reach).has_point(p):
+			continue
+		var distance = _distance_to_station(p, station, reach)
+		if distance < reach:
+			return [ station.height, 1.0-smoothstep(STATION_CORE*scale, reach, distance) ]
+	return [ 0.0, 0.0 ]
+
+static func _distance_to_station(p: Vector2, station: Dictionary, reach: float) -> float:
+	var distance = INF
+	for platform in station.platforms:
+		if platform.box.grow(min(distance, reach)).has_point(p):
+			distance = min(distance, _distance_to(p, platform.points))
+	return distance
+
+# Every station gets a single height
+func _level_stations(heights: PackedFloat32Array, offset: Vector2i, view: int) -> PackedFloat32Array:
+	if !stations.has(view):
+		stations[view] = _find_stations(view)
+	var reach = (STATION_SPACE+STATION_FADE)*scale
+	var rect = Rect2(size*Vector2(offset), size*Vector2.ONE).grow(0.01)
+	var near = stations[view].filter(func(station): return station.box.grow(reach).intersects(rect))
+	if near.is_empty():
+		return heights
+	heights = heights.duplicate()
+	var count = roundi(sqrt(heights.size()))
+	for row in range(count):
+		for column in range(count):
+			var p = size*Vector2(offset)+size/(count-1)*Vector2(column, row)
+			for station in near:
+				if !station.box.grow(reach).has_point(p):
+					continue
+				var distance = _distance_to_station(p, station, reach)
+				if distance < reach:
+					heights[row*count+column] = lerpf(station.height, heights[row*count+column], smoothstep(STATION_SPACE*scale, reach, distance))
+	return heights
+
+static func _distance_to(p: Vector2, points: PackedVector2Array) -> float:
+	if points.size() > 3 and points[0] == points[-1] and Geometry2D.is_point_in_polygon(p, points):
+		return 0.0
+	var result = INF
+	for i in range(1, points.size()):
+		result = min(result, p.distance_to(Geometry2D.get_closest_point_to_segment(p, points[i-1], points[i])))
+	return result
+
+# Lists the stations that a view knows, with a height in meters for each. The natural heights are the same for every view
+func _find_stations(view: int) -> Array:
+	var found = { }
+	var rivers = { }
+	for offset in _offsets(view):
+		if cells.has(offset):
+			found.merge(cells[offset].platforms)
+			rivers.merge(cells[offset].rivers)
+	var result = [ ]
+	for group in Elevation.group_platforms(found, Elevation.STATION_GAP*scale):
+		var heights = [ ]
+		var is_wet = false
+		for platform in group.platforms:
+			is_wet = is_wet or rivers.values().any(func(river): return _crosses(river, platform.points))
+			for i in range(1, platform.points.size()):
+				var steps = maxi(1, ceili(platform.points[i-1].distance_to(platform.points[i])/(10.0*scale)))
+				for j in range(steps):
+					var p = platform.points[i-1].lerp(platform.points[i], float(j)/steps)
+					var offset = Vector2i((p/size).floor())
+					is_wet = is_wet or _is_sea(p, view)
+					heights.append(_sample_block(raw.call(offset), p/size-Vector2(offset)))
+		heights.sort()
+		if !is_wet and heights[-1-heights.size()/20]-heights[heights.size()/20] < STATION_BUMPS:
+			group.height = heights[int(STATION_SHARE*heights.size())]
+			result.append(group)
+	return result
+
+static func _crosses(line: PackedVector2Array, points: PackedVector2Array) -> bool:
+	for i in range(1, line.size()):
+		for j in range(1, points.size()):
+			if Geometry2D.segment_intersects_segment(line[i-1], line[i], points[j-1], points[j]) != null:
+				return true
+	return false
+
+static func _sample_block(heights: PackedFloat32Array, share: Vector2) -> float:
+	var count = roundi(sqrt(heights.size()))
+	var p = (share*(count-1)).clamp(Vector2.ZERO, (count-1.001)*Vector2.ONE)
+	var i = int(p.y)*count+int(p.x)
+	return lerpf(lerpf(heights[i], heights[i+1], fmod(p.x, 1.0)), lerpf(heights[i+count], heights[i+count+1], fmod(p.x, 1.0)), fmod(p.y, 1.0))
 
 static func _is_changed(fields: Dictionary, offset: Vector2i) -> bool:
 	for row in range((offset.y+1)*STEPS, (offset.y+2)*STEPS+1):

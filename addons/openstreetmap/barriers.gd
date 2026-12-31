@@ -50,6 +50,8 @@ const BOLLARD_SPACING = 1.6
 # Meters between the checks for roads, which make gaps, and the distance kept from them
 const STEP = 0.6
 const ROAD_GAP = 0.4
+# Half of the width that stays open where a barrier runs along a path
+const BODY_ROOM = 0.6
 # Roads this far above or below the ground pass a barrier without a gap
 const LEVEL_HEIGHT = 2.5
 # Shorter remains disappear
@@ -168,6 +170,9 @@ static func _is_free(p: Vector2, along: Vector2, gates: Array, grid: Dictionary,
 		# Barriers beside a road may stand on its sidewalk, and the ones that cross it leave out everything
 		if abs(place.along.dot(along)) > 0.8:
 			if piece.level > Network.PATH and place.offset > place.lanes.x and place.offset < place.lanes.y:
+				return false
+			# People need the middle of a path
+			if piece.level == Network.PATH and abs(place.offset-0.5*(place.edges.x+place.edges.y)) < BODY_ROOM*scale:
 				return false
 		elif place.offset > place.edges.x-ROAD_GAP*scale and place.offset < place.edges.y+ROAD_GAP*scale:
 			return false

@@ -72,17 +72,18 @@ class Walls:
 	func add_uv2(x, y):
 		uv2s.append(Vector2(x, y))
 
-	func add(polygon, color, height, texture_width, texture_height, texture2_width, bottom = 0.0, tops = null):
-		# Pass tops for walls that end at a different height in every corner
+	func add(polygon, color, height, texture_width, texture_height, texture2_width, bottom = 0.0, tops = null, is_ring = true):
+		# Pass tops for walls that end at a different height in every corner, and false for a line that is only solid from one side
 		if tops == null:
 			tops = PackedFloat32Array()
 			tops.resize(polygon.size())
 			tops.fill(height)
 		var levels_per_unit = texture_height/max(height-bottom, 0.001)
 		polygon = polygon.duplicate()
-		polygon.append(polygon[0])
 		tops = tops.duplicate()
-		tops.append(tops[0])
+		if is_ring:
+			polygon.append(polygon[0])
+			tops.append(tops[0])
 		var p0 = polygon[0]
 		var t0 = PackedFloat32Array([0, 0, 0, 0])
 		vertices.append(Vector3(p0.x, tops[0], p0.y))
@@ -144,7 +145,7 @@ class Walls:
 				colors.append(color)
 				colors.append(color)
 				colors.append(color)
-		vertices.append(Vector3(p0.x, bottom, p0.y))
+		vertices.append(Vector3(polygon[-1].x, bottom, polygon[-1].y))
 		if colors != null: colors.append(color)
 		normals.append(Vector3(0, 0, 0))
 		tangents.append_array(t0)

@@ -13,6 +13,7 @@ const CURVE_STEP = 5.0
 
 # Many signs share a name, and all tiles share these triangles
 static var texts = { }
+static var readables = { }
 static var glyphs = { }
 static var lock = Mutex.new()
 
@@ -25,11 +26,38 @@ static func get_text(text: String) -> Dictionary:
 	lock.unlock()
 	return result
 
-static func _build(text: String) -> Dictionary:
+# Returns the part of a text that some font here can write. Browsers and servers only have the font of the engine
+static func readable(text: String) -> String:
+	lock.lock()
+	if !readables.has(text):
+		readables[text] = _find_readable(text)
+	var result = readables[text]
+	lock.unlock()
+	return result
+
+static func _find_readable(text: String) -> String:
 	var server = TextServerManager.get_primary_interface()
+	var line = _shape(server, text)
+	var result = ""
+	var is_whole = true
+	for glyph in server.shaped_text_get_glyphs(line):
+		if glyph.font_rid.is_valid() or text.substr(glyph.start, 1) == " ":
+			result += text.substr(glyph.start, glyph.end-glyph.start) if glyph.count > 0 else ""
+		else:
+			is_whole = false
+	server.free_rid(line)
+	result = " ".join(result.split(" ", false))
+	return text if is_whole or result == "" else result
+
+static func _shape(server, text: String) -> RID:
 	var line = server.create_shaped_text()
 	server.shaped_text_add_string(line, text, ThemeDB.fallback_font.get_rids(), FONT_SIZE)
 	server.shaped_text_shape(line)
+	return line
+
+static func _build(text: String) -> Dictionary:
+	var server = TextServerManager.get_primary_interface()
+	var line = _shape(server, _find_readable(text))
 	var size = server.shaped_text_get_size(line)
 	var pen = Vector2(-0.5*size.x, server.shaped_text_get_ascent(line)-0.5*size.y)
 	var vertices = PackedVector3Array()
