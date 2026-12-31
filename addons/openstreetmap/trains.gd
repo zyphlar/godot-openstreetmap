@@ -98,6 +98,17 @@ const TURN_DISTANCE = 250.0
 const DETOUR = 1.1
 const SCHEDULED = "scheduled_trains"
 const WHITE = 0.0
+# These are for players at the controls, in meters and seconds
+const DRIVER_SPEED = 27.0
+const TRAM_SPEED = 20.0
+const BACK_SPEED = 8.0
+const DRIVER_ACCELERATION = 1.6
+const DRIVER_BRAKING = 3.5
+const ROLLING_BRAKE = 0.15
+# Players see this much track ahead of the train and behind it, in scene units
+const DRIVER_VIEW = 900.0
+# Trains with a player count as stopping at a station up to this far from the best place, in scene units
+const STOP_ROOM = 90.0
 
 var route : Route = null
 # Stations ahead with their name, the place of the nose where the train stops and the sides of their platforms, and the place of the last one
@@ -122,6 +133,10 @@ var drops = { }
 var drop_wait = 0.0
 # The player on board of this train, who needs is_driven
 var seat = null
+# The player at the controls, who needs is_driven, throttle and is_blowing
+var driver = null
+# Braking ends when the train stands, and going back needs the key again
+var has_braked = false
 var kind = ""
 # Models from the front to the back, with their distance behind the nose and their colors
 var cars = [ ]
@@ -340,8 +355,12 @@ func remove_train():
 	cars = [ ]
 	pause = random.randf_range(pause_min, pause_max)*(1.0 if kind == "rail" else passenger_factor)
 
+# Tells whether a player is on board, also at the controls
 func has_passenger() -> bool:
-	return is_instance_valid(seat) and seat.is_driven
+	return has_driver() or (is_instance_valid(seat) and seat.is_driven)
+
+func has_driver() -> bool:
+	return is_instance_valid(driver) and driver.is_driven
 
 func carries_people() -> bool:
 	return cars.any(func(car): return car.model in PASSENGER_CARS)
@@ -437,10 +456,7 @@ func is_dead_end(option: Route) -> bool:
 
 # The back of the train becomes its front, and people on board stay where they are
 func turn_back():
-	var added = route.restore_start()
-	head += added
-	last_stop += added
-	last_mark += added
+	move_start(route.restore_start())
 	var whole = route.length()
 	route.reverse()
 	var end = length-Models.COUPLING*osm.units_per_meter(int(map.y))
@@ -452,12 +468,22 @@ func turn_back():
 		car.at = end-car.at-car.size
 		car.is_flipped = !car.is_flipped
 	cars.reverse()
+	drops.clear()
 	open_sides = open_sides.map(func(side): return -side)
-	if has_passenger():
+	if is_instance_valid(seat) and seat.is_driven:
 		seat.turn_around(end)
 	stops = [ ]
 	extend_route(route, route.length()+osm.TILE_SIZE)
 	find_stops()
+
+# Call this when the route got longer at its start
+func move_start(added: float):
+	head += added
+	last_stop += added
+	last_mark += added
+	for stop in stops:
+		stop.nose += added
+		stop.mark += added
 
 # Lets a train start closer to the station where people wait, and still out of sight
 func shorten_way(station: Vector3):
@@ -652,6 +678,9 @@ func update_hold(delta, limit: float):
 func move_train(delta):
 	if head > 0.0 and Engine.get_process_frames()%6 == 0:
 		watch_trains()
+	if has_driver():
+		drive_train(delta)
+		return
 	if head > 0.0 and Engine.get_process_frames()%60 == 30:
 		dispatch()
 	# Tiles that load meanwhile make the route longer
@@ -699,6 +728,95 @@ func move_train(delta):
 	if (head-length > route.length() or unseen > 10.0) and !has_passenger():
 		remove_train()
 
+# Moves the train as the player at the controls wants. It only stops by itself before other trains and where the track ends
+func drive_train(delta):
+	var scale_factor = osm.units_per_meter(int(map.y))
+	var throttle = driver.throttle
+	if Engine.get_process_frames()%20 == 0:
+		var old = route.length()
+		move_start(route.look_ahead(get_parent().loaded_tiles(), head-length, head, DRIVER_VIEW))
+		if route.length() != old:
+			find_stops()
+	held_seconds = 0.0
+	is_held = false
+	unseen = 0.0
+	has_braked = has_braked and throttle != 0.0
+	if speed == 0.0:
+		if throttle == 0.0 or has_braked:
+			wait_at_platform()
+			return
+		# The doors have to close first
+		dwell = 0.0
+		if door_opening > 0.0:
+			return
+	is_backing = speed < 0.0 or (speed == 0.0 and throttle < 0.0)
+	var units = scale_factor*delta
+	if throttle == 0.0:
+		speed = move_toward(speed, 0.0, ROLLING_BRAKE*units)
+	elif throttle*speed < 0.0:
+		speed = move_toward(speed, 0.0, DRIVER_BRAKING*abs(throttle)*units)
+		has_braked = speed == 0.0
+	else:
+		var fastest = DRIVER_SPEED if kind == "rail" else TRAM_SPEED
+		speed = move_toward(speed, (fastest if throttle > 0.0 else -BACK_SPEED)*scale_factor, DRIVER_ACCELERATION*abs(throttle)*units)
+	var rooms = [ head-length-2.0, route.length()-head-5.0 ].map(func(room): return min(train_limit, sqrt(2.0*DRIVER_BRAKING*scale_factor*max(room, 0.0))))
+	speed = clamp(speed, -rooms[0], rooms[1])
+	head += speed*delta
+	stops = stops.filter(func(stop): return stop.nose > head-STOP_ROOM)
+
+# Opens the doors of a train that a player stopped, when it has a platform beside it
+func wait_at_platform():
+	if dwell > 0.0:
+		dwell = STATION_SECONDS
+		return
+	if !carries_people() or range(0, ceili(length), int(PLATFORM_STEP)).all(func(behind): return find_platforms(head-behind).is_empty()):
+		return
+	var near = stops.filter(func(stop): return abs(stop.nose-head) < STOP_ROOM)
+	if !near.is_empty():
+		last_mark = near[0].mark
+		station_name = near[0].name
+		last_track = near[0].track
+		stops.erase(near[0])
+	elif abs(last_stop-head) > STATION_SPACING+0.5*length:
+		station_name = ""
+		last_track = ""
+	last_stop = head
+	open_sides = find_sides(head-0.5*length)
+	dwell = STATION_SECONDS
+
+# Takes the leftmost or rightmost track at the next switch for the player at the controls, and side is 1 for left
+func choose_track(side: int):
+	move_start(route.choose_track(get_parent().loaded_tiles(), head-length, head, speed < 0.0, side, DRIVER_VIEW))
+	stops.clear()
+	find_stops()
+
+# The player left the controls. A train that stands waits as long as at a station before it goes on
+func drive_alone():
+	if route == null:
+		return
+	is_backing = false
+	has_braked = false
+	if abs(speed) < 1.0:
+		speed = 0.0
+		if dwell <= 0.0:
+			open_sides = [ ]
+			station_name = ""
+		dwell = STATION_SECONDS
+	stops.clear()
+	find_stops()
+
+# Returns two lines for the player at the controls
+func get_driver_notice() -> Array:
+	if train_limit < 1.0:
+		return [ "Another train is ahead", "Wait or go back" ]
+	if dwell > 0.0:
+		return [ Text.readable(station_name) if station_name != "" else "Station", "Doors are open" ]
+	var next = { name = stops[0].name, distance = stops[0].nose-head } if !stops.is_empty() else find_next_station()
+	if next.is_empty():
+		return [ ]
+	var meters = next.distance/osm.units_per_meter(int(map.y))
+	return [ "Next stop  "+Text.readable(next.name) if next.name != "" else "Next stop", "Stop here" if meters < 25.0 else "%d m" % (10*roundi(0.1*meters)) if meters < 1000.0 else "%.1f km" % (0.001*meters) ]
+
 # Returns the speed that still allows a stop before players, and before the cars and people on tracks in a street
 func find_gap() -> float:
 	if head < 0.0:
@@ -737,13 +855,16 @@ func update_sounds():
 	sounds.move_to(nearest, place_at(head-engine.at-0.5*engine.size))
 	var is_diesel = kind == "rail"
 	var has_horn = is_diesel and route.nodes.any(func(node): return node[0] > head and node[0] < head+HORN_SECONDS*speed)
+	if has_driver():
+		sounds.play_train(speed/osm.units_per_meter(int(map.y)), abs(driver.throttle), is_diesel, driver.is_blowing)
+		return
 	sounds.play_train(speed/osm.units_per_meter(int(map.y)), 0.5, is_diesel, has_horn)
 
 # Finds the crossings that any train is close to
 func update_crossings(delta):
 	var coming = [ ]
 	if route != null:
-		coming.append_array(find_closing(route, head-length-4.0+min(speed, 0.0)*WARNING, head+(0.0 if is_backing else WARNING*cruising_speed)))
+		coming.append_array(find_closing(route, head-length-4.0+min(speed, 0.0)*WARNING, head+(0.0 if is_backing else WARNING*max(speed, 0.0)+4.0 if has_driver() else WARNING*cruising_speed)))
 	for train in get_tree().get_nodes_in_group(DRIVEN):
 		coming.append_array(train.get_closing())
 	var warned = { }

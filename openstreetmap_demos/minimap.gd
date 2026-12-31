@@ -459,7 +459,7 @@ func _draw():
 	var turn = 0.0 if is_large else get_heading()
 	for vehicle in get_tree().get_nodes_in_group("vehicles") if !is_large or shown_range < TILE_RANGE else [ ]:
 		var at = to_screen(Vector2(vehicle.position.x, vehicle.position.z))
-		if !vehicle.has_method("get_car_doors") and vehicle != driver.body and (Rect2(Vector2.ZERO, size).grow(-8).has_point(at) if is_large else at.distance_to(0.5*size) < 0.5*size.x-8):
+		if !vehicle.has_method("get_next") and vehicle != driver.body and (Rect2(Vector2.ZERO, size).grow(-8).has_point(at) if is_large else at.distance_to(0.5*size) < 0.5*size.x-8):
 			var radius = 2.5 if vehicle.is_in_group("bicycles") else 4.5
 			draw_circle(at, radius+1.5, Color.WHITE, true, -1.0, true)
 			draw_circle(at, radius, VEHICLE, true, -1.0, true)

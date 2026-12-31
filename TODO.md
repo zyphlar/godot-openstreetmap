@@ -28,7 +28,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Give the player a random race, gender and clothing.
 
 ## Trains
-- Let people take control of a train when they're near the locomotive.
 - Put other passengers on the seats and platforms.
 - Let several trains run at the same time, now that they keep out of each other's way. Boards could then show the next train at every station.
 - Draw signals beside the tracks that show whether the way ahead is free.

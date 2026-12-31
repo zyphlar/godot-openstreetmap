@@ -35,6 +35,8 @@ var linear_velocity = Vector3.ZERO
 var angular_velocity = Vector3.ZERO
 var map
 var trains = null
+# The controls at the ends of the train
+var cab = null
 # Distance behind the nose of the train, and to the right of the middle of the aisle
 var behind = 0.0
 var across = 0.0
@@ -182,10 +184,26 @@ func leave_bench():
 func get_offer() -> String:
 	if bench != null:
 		return "Stand up"
+	if cab.is_within_reach(behind):
+		return cab.entry
 	var is_beside_door = get_cars().any(func(car): return get_car_doors(car).any(func(door): return abs(door-behind) < get_scale_factor()))
 	if can_leave() and (is_beside_door or find_bench() == null):
 		return "Get out"
 	return "Sit down" if find_bench() != null else ""
+
+# Returns the controls when the person stands in front of them
+func get_next():
+	return cab if bench == null and cab.is_within_reach(behind) else null
+
+# Puts a person who drove the train into the aisle behind the controls
+func stand_in_front(train):
+	trains = train
+	trains.seat = self
+	behind = get_range().x
+	across = 0.0
+	facing = 0.0
+	camera.look_forward(facing)
+	stand()
 
 # Returns false when the person gets out
 func use() -> bool:

@@ -17,8 +17,6 @@ const BRAKING = 3.5
 const ROLLING_BRAKE = 0.15
 # The route goes on this far ahead of the train and behind it, in scene units
 const VIEW = 450.0
-# Trains can't take a switch any more when it's closer than this
-const SWITCH_ROOM = 6.0
 const MAX_WAGONS = 7
 # Free track that stays between two trains, in scene units
 const GAP = 7.0
@@ -150,41 +148,11 @@ func get_tiles() -> Array:
 
 # Keeps enough track in both directions while tiles load
 func look_ahead():
-	var tiles = get_tiles()
-	route.extend(tiles, head+VIEW)
-	if head-length < 0.5*VIEW:
-		var old = route.length()
-		route.reverse()
-		route.extend(tiles, old+VIEW)
-		var added = route.length()-old
-		route.reverse()
-		head += added
+	head += route.look_ahead(get_tiles(), head-length, head, VIEW)
 
 # Takes the leftmost or rightmost track at the next switch that has one, and side is 1 for left
 func choose_track(side: int):
-	var tiles = get_tiles()
-	var is_back = speed < 0
-	var nose = head
-	if is_back:
-		nose = route.length()-(head-length)
-		route.reverse()
-		side = -side
-	for joint in route.joints:
-		if joint < nose+SWITCH_ROOM:
-			continue
-		var before = route.direction_at(joint-1.5)
-		var options = Route.find_next(tiles, route.place_at(joint), before)
-		if options.size() < 2:
-			continue
-		options.sort_custom(func(a, b): return a.turn*side > b.turn*side)
-		route.cut(joint)
-		route.add(options[0].rail, options[0].origin, options[0].forward)
-		route.extend(tiles, nose+VIEW)
-		break
-	if is_back:
-		var whole = route.length()
-		route.reverse()
-		head = whole-nose+length
+	head += route.choose_track(get_tiles(), head-length, head, speed < 0, side, VIEW)
 
 func _physics_process(delta):
 	if route == null:

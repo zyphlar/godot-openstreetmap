@@ -1,12 +1,13 @@
 extends Node
 
 # Decides what the player controls. The use_vehicle action gets out of a vehicle that stands still, and into the nearest one. People also walk in and out of trains
-# Every node in the group of vehicles needs is_driven, map, a cambase/Camera, can_leave, and get_doors for the places beside it where people get out. Long ones also have get_distance, and those with get_offer and use do more than letting people out
+# Every node in the group of vehicles needs is_driven, map, a cambase/Camera, can_leave, and get_doors for the places beside it where people get out. Long ones also have get_distance, and those with get_offer and use do more than letting people out. The get_next of a vehicle returns another one that the action changes to, get_inside one for places without a way out, and entry is its text for people outside
 
 signal changed
 
 const Person = preload("res://openstreetmap_demos/person/person.tscn")
 const Passenger = preload("res://openstreetmap_demos/train/passenger.gd")
+const Cab = preload("res://openstreetmap_demos/train/cab.gd")
 const VEHICLES = "vehicles"
 # Distance to the middle of a vehicle that a person can get into
 const REACH = 5.0
@@ -24,9 +25,13 @@ var passenger = null
 func _ready():
 	control(scene.get_node("Car"))
 	passenger = Passenger.new()
-	passenger.map = scene.get_node("Map")
-	passenger.add_to_group(VEHICLES)
-	scene.add_child.call_deferred(passenger)
+	var cab = Cab.new()
+	passenger.cab = cab
+	cab.passenger = passenger
+	for vehicle in [ passenger, cab ]:
+		vehicle.map = scene.get_node("Map")
+		vehicle.add_to_group(VEHICLES)
+		scene.add_child.call_deferred(vehicle)
 
 func is_walking() -> bool:
 	return body is CharacterBody3D
@@ -47,7 +52,8 @@ func find_vehicle():
 # Returns what the action would do right now, or an empty text
 func get_offer() -> String:
 	if is_walking():
-		return "Get in" if find_vehicle() != null else ""
+		var vehicle = find_vehicle()
+		return "" if vehicle == null else vehicle.entry if "entry" in vehicle else "Get in"
 	if body != null and body.has_method("get_offer"):
 		return body.get_offer()
 	return "Get out" if body != null and body.can_leave() else ""
@@ -58,8 +64,12 @@ func _physics_process(_delta):
 			var vehicle = find_vehicle()
 			if vehicle != null:
 				get_in(vehicle)
-		elif get_offer() != "" and !(body.has_method("use") and body.use()):
-			get_out()
+		elif get_offer() != "":
+			var next = body.get_next() if body.has_method("get_next") else null
+			if next != null:
+				control(next)
+			elif !(body.has_method("use") and body.use()):
+				get_out()
 	elif is_walking() and passenger.is_inside_tree() and passenger.walk_in(body):
 		get_in(passenger)
 	elif body == passenger and passenger.is_out:
@@ -89,6 +99,9 @@ func get_out():
 	var vehicle = body
 	var place = find_exit(vehicle)
 	if place == null:
+		var inside = vehicle.get_inside() if vehicle.has_method("get_inside") else null
+		if inside != null:
+			control(inside)
 		return
 	var person = Person.instantiate()
 	person.map = scene.map

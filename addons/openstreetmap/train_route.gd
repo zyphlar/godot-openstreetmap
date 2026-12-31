@@ -10,6 +10,8 @@ const JOIN_DISTANCE = 1.2
 const MIN_COSINE = 0.9
 # Tracks that turn by nearly the same angle are the same one, in radians
 const SAME_TURN = 0.015
+# Trains can't take a switch any more when it's closer than this
+const SWITCH_ROOM = 6.0
 
 # Places of trains are this far apart, in scene units
 const SPACING = 3.0
@@ -135,6 +137,46 @@ func take_detour(tiles: Array, after: float, reach: float, wanted_length: float,
 					set(key, other.get(key))
 				return true
 	return false
+
+# Keeps enough track before and behind a train that a player drives, and returns how much longer the start got
+func look_ahead(tiles: Array, tail: float, head: float, view: float) -> float:
+	extend(tiles, head+view)
+	if tail > 0.5*view:
+		return 0.0
+	var added = restore_start()
+	if added == 0.0:
+		var old = length()
+		reverse()
+		extend(tiles, old+view)
+		added = length()-old
+		reverse()
+	return added
+
+# Takes the leftmost or rightmost track at the next switch that has one, and side is 1 for left. Returns how much longer the start got
+func choose_track(tiles: Array, tail: float, head: float, is_back: bool, side: int, view: float) -> float:
+	if !is_back:
+		_turn_after(tiles, head, side, view)
+		return 0.0
+	var restored = restore_start()
+	var rest = length()-tail-restored
+	reverse()
+	_turn_after(tiles, rest, -side, view)
+	var added = length()-rest-tail
+	reverse()
+	return added
+
+func _turn_after(tiles: Array, nose: float, side: int, view: float):
+	for joint in joints:
+		if joint < nose+SWITCH_ROOM:
+			continue
+		var options = find_next(tiles, place_at(joint), direction_at(joint-1.5))
+		if options.size() < 2:
+			continue
+		options.sort_custom(func(a, b): return a.turn*side > b.turn*side)
+		cut(joint)
+		add(options[0].rail, options[0].origin, options[0].forward)
+		extend(tiles, nose+view)
+		return
 
 # Forgets everything after a joint, and another track can follow there
 func cut(distance: float):

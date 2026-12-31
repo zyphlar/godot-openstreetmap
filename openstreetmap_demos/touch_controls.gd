@@ -119,7 +119,7 @@ func start():
 func choose_controls():
 	car = driver.body as VehicleBody3D
 	offer = driver.get_offer()
-	var new_buttons = (PLAYER_BUTTONS if driver.is_walking() else AIRCRAFT_BUTTONS if driver.body.has_method("get_climb") else TRAIN_BUTTONS if driver.body.has_method("get_closing") else [ ]).duplicate()
+	var new_buttons = (PLAYER_BUTTONS if driver.is_walking() else AIRCRAFT_BUTTONS if driver.body.has_method("get_climb") else TRAIN_BUTTONS if driver.body.has_method("choose_track") else [ ]).duplicate()
 	if car != null:
 		new_buttons = CAR_BUTTONS.duplicate() if size.y <= size.x else [ ]
 	var had_stick = has_stick
