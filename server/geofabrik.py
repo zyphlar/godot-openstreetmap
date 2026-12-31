@@ -18,6 +18,8 @@ MARGIN = 0.1
 MAX_WAITING = 20
 # The cutter stops with this code when a region is too dense
 TOO_MUCH = 3
+# Those get cut in quarters, and quarters that are still too dense once more
+MAX_SPLITS = 2
 # Old regions that can't be renewed don't get another try for this many seconds
 RENEWAL_PAUSE = 6 * 3600
 FAILURE_PAUSE = 60
@@ -295,9 +297,8 @@ class Regions:
             for extract in extracts:
                 with self.extracts.use(extract.id, extract.name, extract.url, self.make_report(job, extract)) as (path, created):
                     job.missing[extract.id] = 0
-                    parts.append("part%d.osm.pbf" % len(parts))
                     times.append(created)
-                    self.cut(job, extract, path, folder / parts[-1])
+                    parts += self.cut(job, extract, path, folder, "part%d" % len(parts))
             (folder / "parts.json").write_text(json.dumps(parts))
             os.utime(folder / "parts.json", (min(times), min(times)))
             is_renewed = self.cache.size(self.name(job.place)) > 0
@@ -324,18 +325,29 @@ class Regions:
 
         return report
 
-    def cut(self, job, extract, source, output):
+    def cut(self, job, extract, source, folder, name):
+        """Returns the names of the files with the region, and dense ones have several."""
         job.cut_start = time.monotonic()
-        south, west, north, east = self.box(job.place, MARGIN)
+        parts = self.cut_box(source, folder, name, self.box(job.place, MARGIN), MAX_SPLITS)
+        self.cut_speed = 0.5 * self.cut_speed + 0.5 * job.sizes[extract.id] / max(0.1, time.monotonic() - job.cut_start)
+        job.uncut.remove(extract)
+        job.cut_start = None
+        return parts
+
+    def cut_box(self, source, folder, name, box, splits):
+        south, west, north, east = box
+        output = folder / (name + ".osm.pbf")
         command = ["nice", "-n", "19", self.settings["MAP_CUTTER"], "region", west, south, east, north, self.settings["MAP_MAX_NODES"], output, source]
         result = subprocess.run(list(map(str, command)), env={**os.environ, **SMALL_QUEUES}, stderr=subprocess.PIPE, text=True)
+        if result.returncode == TOO_MUCH and splits and self.is_open:
+            lat, lon = (south + north) / 2, (west + east) / 2
+            quarters = (south, west, lat, lon), (south, lon, lat, east), (lat, west, north, lon), (lat, lon, north, east)
+            return [part for i, quarter in enumerate(quarters) for part in self.cut_box(source, folder, "%s_%d" % (name, i), quarter, splits - 1)]
         if result.returncode == TOO_MUCH:
             raise Refused(503, 3600, "The map of this region is too large for the map server")
         if result.returncode:
             raise OSError("the cutter stopped with %d, %s" % (result.returncode, result.stderr[-300:]))
-        self.cut_speed = 0.5 * self.cut_speed + 0.5 * job.sizes[extract.id] / max(0.1, time.monotonic() - job.cut_start)
-        job.uncut.remove(extract)
-        job.cut_start = None
+        return [output.name]
 
     @staticmethod
     def box(place, margin):

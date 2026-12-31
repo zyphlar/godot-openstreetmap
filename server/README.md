@@ -102,7 +102,7 @@ Change these in `.env` or with environment variables. `python3 map_server.py --h
 | `MAP_NEW_REGIONS_PER_DAY` | 100 | Geofabrik and your processor, from all visitors together. |
 | `MAP_NEW_BLOCKS_PER_HOUR` | 300 | Your processor, from a single visitor. A block has 8 by 8 tiles, and up to four of them get cut together, which takes a few seconds in a city and counts once. |
 | `MAP_MAX_EXTRACT_MB` | 1500 | Your disk. Only a few countries without smaller extracts are larger. |
-| `MAP_MAX_NODES` | 15000000 | Your memory. Paris needs about 350 MB. |
+| `MAP_MAX_NODES` | 15000000 | Your memory. Paris needs about 350 MB. Regions with more points, such as Tokyo, get cut in up to 16 parts, which takes longer and no more memory. |
 | `MAP_NEW_WIDE_MAPS_PER_HOUR` | 30 | Your processor, from a single visitor who scans the large map. |
 | `MAP_CONVERTERS` | 0 | Your processor and memory. Every converter keeps one core busy while tiles wait, and 0 means one for each core up to 2. |
 | `MAP_TILES_PER_HOUR` | 1500 | Your processor, from a single visitor. Devices convert the tiles above this number. |

@@ -540,6 +540,19 @@ class MapServerTest(unittest.TestCase):
         self.assertIn("no space", json.loads(self.ask(self.path(NEXT_X))[1])["problem"])
         self.assertEqual(sorted(self.server.maps.cache.sizes), names)
 
+    def test_cuts_dense_regions_in_parts(self):
+        # This road crosses the middle of the region
+        nodes = f'<node id="6" {place(X + 29.5, Y + 0.5)}/><node id="7" {place(X + 32.5, Y + 0.5)}/>'
+        body = make_extract(make_map(nodes, '<way id="13"><nd ref="6"/><nd ref="7"/><tag k="highway" v="service"/></way>'))
+        tiles = []
+        for settings in {}, {"MAP_MAX_NODES": 3}:
+            self.start(**settings)
+            self.geofabrik.body = body
+            tiles.append([self.tile(x)[1] for x in (X, X + 29, X + 32)])
+        self.assertEqual(tiles[0], tiles[1])
+        folder = self.server.maps.cache.folder / ("region_%d_%d" % REGION)
+        self.assertGreater(len(json.loads((folder / "parts.json").read_text())), 1)
+
     def test_tells_when_a_region_is_too_large(self):
         self.start(MAP_MAX_NODES=1)
         self.tile()
