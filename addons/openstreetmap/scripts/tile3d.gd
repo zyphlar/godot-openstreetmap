@@ -16,6 +16,9 @@ var render_to_texture
 
 var trees_positions = []
 
+# Tells whether the ground of this place has its colors. The simple ground of horizon.gd stays visible until then
+var is_drawn = false
+
 const WATER_HEIGHT  = 0.02
 const ROAD_HEIGHT  = 0.04
 const GRASS_HEIGHT = 0.06
@@ -45,6 +48,7 @@ func set_tile(_x, _y):
 	osm_x = int(x/OSM_SIZE)*OSM_SIZE
 	osm_y = int(y/OSM_SIZE)*OSM_SIZE
 	data = {}
+	is_drawn = false
 	clear_objects()
 	update_position()
 	set_name("tile_3d_"+str(x)+"_"+str(y))
@@ -213,9 +217,15 @@ func show_data(new_data, built_objects = { }):
 	data = new_data
 	set_state("Loading")
 	var objects = get_children().filter(func(c): return c.has_method("update_data"))
-	objects.sort_custom(func(a, b): return a is CollisionObject3D and !(b is CollisionObject3D))
+	var get_rank = func(c): return 0 if c is CollisionObject3D else 1 if c.has_method("set_ground_texture") else 2
+	objects.sort_custom(func(a, b): return get_rank.call(a) < get_rank.call(b))
+	var has_texture = false
 	for c in objects:
-		c.show()
+		if get_rank.call(c) == 2 and !has_texture:
+			has_texture = true
+			get_parent().generate_ground_texture(self)
+		if get_rank.call(c) != 1:
+			c.show()
 		if c.has_method("set_terrain"):
 			c.set_terrain(data.terrain)
 		if built_objects.has(c.scene_file_path):
@@ -229,7 +239,8 @@ func show_data(new_data, built_objects = { }):
 			if !is_same(data, new_data) or !is_inside_tree():
 				return
 	data.erase("meshes")
-	get_parent().generate_ground_texture(self)
+	if !has_texture:
+		get_parent().generate_ground_texture(self)
 	if !FileAccess.file_exists(osm.finished_file(x, y)):
 		get_parent().renew_areas(data.areas)
 	set_state("Ready")
@@ -244,6 +255,11 @@ func set_ground_texture(t):
 	for c in get_children():
 		if c.has_method("set_ground_texture"):
 			c.set_ground_texture(t)
+
+func show_ground(is_shown: bool):
+	for c in get_children():
+		if c.has_method("set_ground_texture"):
+			c.visible = is_shown
 
 func set_center(p):
 	for c in get_children():

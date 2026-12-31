@@ -22,6 +22,8 @@ const SINK = 2.0
 # Pictures of the ground have this color where the sea is, see cut_map.cpp
 const SEA = 0x3c7a9f
 const OVERLAP = 6.0
+# The shader has room for this many rows of tiles
+const MAX_COLUMNS = 9
 
 # Cameras need at least this far distance to show all of it
 const VIEW_DISTANCE = 6000.0
@@ -89,10 +91,29 @@ func update_position():
 func set_picture_area(area: Rect2):
 	material_override.set_shader_parameter("picture_area", Vector4(area.position.x, area.position.y, area.size.x, area.size.y))
 
-# Pass the place of the loaded tiles in the scene
-func set_uncovered(square: Rect2):
-	var inner = square.grow(-OVERLAP)
-	material_override.set_shader_parameter("tiles", Vector4(inner.position.x, inner.position.y, inner.end.x, inner.end.y))
+# Pass the place of the square of tiles in the scene
+func set_uncovered(area: Rect2):
+	material_override.set_shader_parameter("tiles", Vector4(area.position.x, area.position.y, area.end.x, area.end.y))
+	update_drawn()
+
+# Call this when a tile has its ground. Those without one leave the simple ground visible, or show their own plain square where it doesn't reach
+func update_drawn():
+	var columns = 2*map.size+1
+	var rows = PackedInt32Array()
+	rows.resize(MAX_COLUMNS)
+	for tile in map.tiles:
+		var cell = Vector2i(tile.x-map.x+map.size, tile.y-map.y+map.size) if tile.x != null else -Vector2i.ONE
+		if cell == cell.clamp(Vector2i.ZERO, (columns-1)*Vector2i.ONE) and (tile.is_drawn or !covers(tile)):
+			rows[cell.y] |= 1 << cell.x
+			tile.show_ground(true)
+		elif !tile.is_drawn:
+			tile.show_ground(false)
+	material_override.set_shader_parameter("columns", columns)
+	material_override.set_shader_parameter("drawn", rows)
+
+# Tells whether the simple ground reaches below a tile
+func covers(tile) -> bool:
+	return mesh != null and Vector2i(tile.x, tile.y)/Terrain.TILES in shown
 
 # Returns the place of all pictures together in the scene
 func picture_area(middle: Vector2i) -> Rect2:
@@ -116,6 +137,7 @@ func _process(delta):
 
 func show_result(result: Dictionary):
 	mesh = result.mesh
+	update_drawn()
 	if result.image != null:
 		material_override.set_shader_parameter("ground", ImageTexture.create_from_image(result.image))
 

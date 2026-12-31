@@ -411,8 +411,11 @@ func plan_quiet_downloads():
 					if !maps.has(map) and max(abs(map.x-x), abs(map.y-y)) <= rings:
 						maps[map] = { url = osm.map_url(map.x, map.y), file = osm.map_file(map.x, map.y) }
 	quiet_downloads.append_array(maps.values())
-	if horizon != null:
-		(later_downloads if is_loading else quiet_downloads).append_array(horizon.missing_downloads())
+	# Aircraft reach new land before its tiles are ready, and these pictures show it until then
+	if horizon != null and is_loading:
+		later_downloads.append_array(horizon.missing_downloads())
+	elif horizon != null:
+		quiet_downloads = horizon.missing_downloads()+quiet_downloads
 
 func renew_areas(ids: Array):
 	for id in ids:
@@ -571,3 +574,7 @@ func generate_ground_texture(o):
 	await RenderingServer.frame_post_draw
 	if is_instance_valid(o) and is_same(o.data, data):
 		o.set_ground_texture(generator.get_texture())
+		o.is_drawn = true
+		o.show_ground(true)
+		if horizon != null and x != null:
+			horizon.update_drawn()

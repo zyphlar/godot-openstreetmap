@@ -3,8 +3,12 @@ render_mode cull_back, diffuse_lambert, specular_disabled;
 
 #include "res://addons/openstreetmap/materials/vertex_color.gdshaderinc"
 
-// The place of the loaded tiles in the scene, as west, north, east and south, which hides the simple ground below them
+// The place of the square of tiles in the scene, as west, north, east and south. The simple ground hides below those with a bit in drawn, which has a number for every row
 uniform vec4 tiles = vec4(0.0);
+uniform int columns = 0;
+uniform int drawn[9];
+// The simple ground reaches this far under the edges of drawn tiles
+const float OVERLAP = 6.0;
 // Pictures of the ground from above, and their place in the scene as west, north, width and height. The vertex alpha tells where they count
 uniform sampler2D ground : source_color, repeat_disable, filter_linear_mipmap_anisotropic;
 uniform vec4 picture_area = vec4(0.0, 0.0, 1.0, 1.0);
@@ -17,12 +21,17 @@ uniform float haze_end = 5000.0;
 
 varying vec3 place;
 
+bool is_drawn(vec2 p) {
+	ivec2 cell = ivec2(floor((p - tiles.xy) / (tiles.zw - tiles.xy) * float(columns)));
+	return cell.x >= 0 && cell.y >= 0 && cell.x < columns && cell.y < columns && (drawn[cell.y] >> cell.x & 1) == 1;
+}
+
 void vertex() {
 	place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
-	if (place.x > tiles.x && place.x < tiles.z && place.z > tiles.y && place.z < tiles.w) {
+	if (is_drawn(place.xz - OVERLAP) && is_drawn(place.xz + OVERLAP) && is_drawn(place.xz + vec2(OVERLAP, -OVERLAP)) && is_drawn(place.xz + vec2(-OVERLAP, OVERLAP))) {
 		discard;
 	}
 	float share = 0.85 * smoothstep(haze_start, haze_end, length(VERTEX));

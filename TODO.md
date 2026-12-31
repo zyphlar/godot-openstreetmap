@@ -42,7 +42,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - The track on SW Yamhill Street in Portland lies up to a meter too low where the street climbs to the bridge over I-405. Tracks in a street should follow its ramps.
 
 ## Loading in flight
-- Keep the picture of the ground from above visible until a tile is ready. Over new areas the land turns into plain brown ground at first, which looks worse than the simple picture, above all from a plane. `horizon.gdshader` hides the simple ground below the whole square of tiles, also below those that are still empty, so it needs to know which tiles are drawn. `show_data` in `tile3d.gd` also shows the ground of a tile several frames before `generate_ground_texture` gives it colors. Swap both at once, or fade from one to the other.
 - Show more gently that tiles are on their way, such as a small symbol on the minimap or a faint outline or shimmer on the tiles themselves. It could tell apart whether the server prepares a place, the download runs or the game builds the tile. Today there's only the text "Loading map, 3 of 9", and only while the tile below the player is missing.
 
 ## Automobiles

@@ -53,6 +53,9 @@ func _process(delta):
 	position = Vector3(square.position.x, -FLAT_SINK, square.position.y)
 	set_uncovered(square)
 
+func covers(tile) -> bool:
+	return ground_place != null and edges == [ picture_area(ground_place) ] and edges[0].encloses(Rect2(tile.position.x, tile.position.z, osm.TILE_SIZE, osm.TILE_SIZE))
+
 # False when the pictures don't reach around the loaded tiles
 func show_ground() -> bool:
 	var area = picture_area(ground_place)
