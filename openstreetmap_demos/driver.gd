@@ -23,7 +23,7 @@ var body = null
 func _ready():
 	control(scene.get_node("Car"))
 	var seat = PassengerSeat.new()
-	seat.map = scene.map
+	seat.map = scene.get_node("Map")
 	seat.add_to_group(VEHICLES)
 	scene.add_child.call_deferred(seat)
 

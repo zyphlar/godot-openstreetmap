@@ -294,7 +294,7 @@ func find_gap() -> float:
 			return sqrt(2.0*BRAKING*max(0.0, ahead-7.0))
 	return INF
 
-# The sound comes from the part of the train closest to the camera
+# The wheels sound from the car closest to the camera, and the engine and horn from the locomotive in front
 func update_sounds():
 	var camera = get_viewport().get_camera_3d()
 	if route == null or head < 0.0 or camera == null:
@@ -306,7 +306,7 @@ func update_sounds():
 		var place = place_at(head-car.at-0.5*car.size)
 		if place.distance_to(ear) < nearest.distance_to(ear):
 			nearest = place
-	sounds.move_to(nearest)
+	sounds.move_to(nearest, place_at(head-0.5*cars[0].size))
 	var is_diesel = kind == "rail"
 	var has_horn = is_diesel and route.nodes.any(func(node): return node[0] > head and node[0] < head+HORN_SECONDS*speed)
 	sounds.play_train(speed/osm.units_per_meter(int(map.y)), 0.5, is_diesel, has_horn)

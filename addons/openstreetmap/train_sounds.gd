@@ -48,9 +48,11 @@ func play_train(speed: float, new_throttle: float, is_running: bool, has_horn: b
 	play(wheels, 0.6+0.5*pace, 0.8*pow(pace, 0.7))
 	play(horn, 1.0, 0.75*blowing)
 
-func move_to(place: Vector3):
-	for player in [ engine, wheels, horn ]:
-		player.position = place
+# Takes the place of the closest wheels, and the place of the locomotive for its engine and horn
+func move_to(wheels_place: Vector3, engine_place: Vector3):
+	wheels.position = wheels_place
+	for player in [ engine, horn ]:
+		player.position = engine_place
 
 func play(player, pitch: float, volume: float):
 	player.stream_paused = volume < 0.001

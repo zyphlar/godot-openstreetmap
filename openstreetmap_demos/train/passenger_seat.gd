@@ -47,6 +47,7 @@ func _physics_process(_delta):
 	if is_driven and is_instance_valid(trains) and car in trains.cars and car.get("is_visible", false):
 		follow_car()
 		linear_velocity = trains.speed*trains.get_direction()
+		map.set_center(Vector2(position.x, position.z))
 	else:
 		linear_velocity = Vector3.ZERO
 
