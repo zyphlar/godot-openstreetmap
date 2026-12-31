@@ -9,6 +9,10 @@ const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd"
 
 # Heights are sampled this often along a road, in meters
 const STEP = 10.0
+# The ground stays this far below the roads on it, in meters. Curbs hide that step, and these small roads without curbs would seem to float
+const BELOW_ROAD = 0.12
+const BELOW_CURBLESS = 0.02
+const CURBLESS = [ "service", "track" ]
 # Hills shorter than this get leveled, in meters. Larger numbers make a road smoother and its banks higher
 const LENGTHS = { "motorway": 150.0, "trunk": 130.0, "primary": 90.0, "secondary": 75.0, "tertiary": 60.0, "service": 30.0 }
 const OTHER_LENGTH = 45.0
@@ -361,7 +365,8 @@ static func strips(ways: Dictionary, nodes: Dictionary, cells: Dictionary, profi
 		var line = _simplify(way, nodes, profiles[id])
 		for i in range(line.size()-1):
 			if Rect2(line[i].point, Vector2.ZERO).expand(line[i+1].point).grow(reach).intersects(area, true):
-				result.append({ from = line[i].point, to = line[i+1].point, from_height = scale*line[i].height, to_height = scale*line[i+1].height, reach = reach, is_bridge = !is_on_ground(tags), cells = cells.get(id, 1) })
+				result.append({ from = line[i].point, to = line[i+1].point, from_height = scale*line[i].height, to_height = scale*line[i+1].height, reach = reach, is_bridge = !is_on_ground(tags), cells = cells.get(id, 1),
+					clearance = scale*(BELOW_CURBLESS if tags.get("highway", "") in CURBLESS else BELOW_ROAD) })
 	return result
 
 # Turns every road into a surface of its own just above the ground, which stays smooth where the ground has bends

@@ -68,7 +68,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 
 ## Land use and barriers
 - Show gates as real gates that are held open. `barriers.gd` only leaves a gap for them today.
-- Avoid rendering service roads quite so high; they practically float.
 - Render bollards. `barriers.gd` has a model for them, so check where mapped ones are still missing.
 - Render fountains mapped as areas (just resize the existing model)
 - Render farmland and the other major types of land use.

@@ -22,8 +22,6 @@ const MAX_BANK = 2.0
 const BLEND = 9.0
 # Free space between a bridge and the ground
 const BELOW_BRIDGE = 0.9
-# The ground stays this far below the roads on it, in meters
-const BELOW_ROAD = 0.12
 const HALF_ROOT = 0.70710678
 
 var place : Vector2i
@@ -303,7 +301,7 @@ func shape_at(p: Vector2, strips: Array, view: int = 0) -> float:
 		var height = lerpf(strip.from_height, strip.to_height, t)
 		if distance < inner:
 			# Triangles that reach below this stretch end here, and its slope tells how high they may go
-			top = minf(top, lerpf(strip.from_height, strip.to_height, ahead))
+			top = minf(top, lerpf(strip.from_height, strip.to_height, ahead)-strip.clearance)
 		# Roads that overlap share the ground, and beside them it belongs to the closest one
 		var beside = maxf(0.0, distance-strip.reach)*CELLS/size
 		var share = weight*weight/(0.02+pow(minf(distance/strip.reach, 1.0), 4))*pow(2.0, -SHARPNESS*beside)
@@ -329,7 +327,7 @@ func shape_at(p: Vector2, strips: Array, view: int = 0) -> float:
 	if result > cap:
 		result = lerpf(result, cap, cap_weight*(1.0-best))
 	# No triangle that reaches below a road may cover it
-	return minf(result, top-BELOW_ROAD*units)
+	return minf(result, top)
 
 # Returns the height of a grid at a place in its tile. Every cell consists of two triangles, and the ground has the same ones
 static func sample(heights: PackedFloat32Array, p: Vector2, tile_size: float) -> float:
