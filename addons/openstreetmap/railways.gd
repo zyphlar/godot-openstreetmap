@@ -33,21 +33,47 @@ const STREET_LENGTH = 40.0
 # Roads at a smaller angle than this (as a sine) only touch a track
 const MIN_ANGLE = 0.25
 const MAX_ARM = 11.0
+const STATION_DISTANCE = 160.0
 
-# Lists the places in a tile where passenger trains stop, which are on or beside a track
-static func find_stops(map: Dictionary, rect: Rect2) -> PackedVector2Array:
-	var result = PackedVector2Array()
+# Lists the places where passenger trains stop with their names. Stations are often mapped beside the track, and stops on it
+static func find_stops(map: Dictionary, scale: float) -> Array:
+	var result = [ ]
 	for id in map.node_tags:
 		var tags = map.node_tags[id]
-		var is_stop = tags.get("railway", "") in [ "stop", "tram_stop", "station", "halt" ] or (tags.get("public_transport", "") == "stop_position" and [ "train", "tram", "light_rail", "subway", "monorail" ].any(func(key): return tags.get(key, "") == "yes"))
-		if is_stop and map.nodes.has(id) and rect.has_point(map.nodes[id]):
-			result.append(map.nodes[id])
+		if (_is_stop(tags) or tags.get("railway", "") in [ "station", "halt" ]) and map.nodes.has(id):
+			result.append({ position = map.nodes[id], name = tags.get("name", ""), is_on_track = !(tags.get("railway", "") in [ "station", "halt" ]) })
+	# Stops without a name belong to the closest station that has one
+	var named = result.filter(func(stop): return stop.name != "")
+	for stop in result:
+		var nearest = STATION_DISTANCE*scale
+		for other in named if stop.name == "" else [ ]:
+			if other.position.distance_to(stop.position) < nearest:
+				nearest = other.position.distance_to(stop.position)
+				stop.name = other.name
+	return result
+
+static func _is_stop(tags: Dictionary) -> bool:
+	return tags.get("railway", "") in [ "stop", "tram_stop" ] or (tags.get("public_transport", "") == "stop_position" and [ "train", "tram", "light_rail", "subway", "monorail" ].any(func(key): return tags.get(key, "") == "yes"))
+
+# Large stations have sidings with platforms, and trains also need the sidings that lead there
+static func _find_station_ways(ways: Array, node_tags: Dictionary) -> Dictionary:
+	var sidings = ways.filter(func(way): return way.tags.get("service", "") in [ "siding", "crossover" ])
+	var result = { }
+	var reached = { }
+	var found = sidings.filter(func(way): return way.refs.any(func(ref): return _is_stop(node_tags.get(ref, { }))))
+	while !found.is_empty():
+		for way in found:
+			result[way.id] = true
+			for ref in way.refs:
+				reached[ref] = true
+		found = sidings.filter(func(way): return !result.has(way.id) and way.refs.any(func(ref): return reached.has(ref)))
 	return result
 
 # Returns a piece for every track, with embedded set for the segments that lie on a road
-static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, road_pieces: Array, rect: Rect2, scale: float, terrain = null) -> Array:
+static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, road_pieces: Array, rect: Rect2, scale: float, terrain = null, node_tags: Dictionary = { }) -> Array:
 	var pieces = [ ]
 	var uses = { }
+	var station_ways = _find_station_ways(ways, node_tags)
 	var grid = Network._segment_grid(road_pieces, Network.CELL*scale) if !ways.is_empty() else { }
 	for way in ways:
 		if way.tags.get("tunnel", "no") != "no" or way.tags.get("indoor", "no") == "yes":
@@ -66,7 +92,7 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 		var road = {
 			is_foreign = way.get("is_foreign", false), tiles = tiles, level = LEVEL, crossing = "", elevation = elevation, is_raised = elevation != null, is_bridge = elevation != null and (elevation.is_bridge or Network.Elevation.is_rail_bridge(way.tags)), is_sunken = false,
 			lanes = [ { type = "track", forward = true, width = WIDTH, turns = [ ] } ], bounds = PackedFloat32Array([ -half, half ]), kind = way.tags.railway, layer = 0, speed = _speed_of(way.tags),
-			is_main = way.tags.get("usage", "") in MAIN_USES and !way.tags.has("service") and (way.tags.railway == "rail" or way.tags.railway in PASSENGER_KINDS),
+			is_main = (way.tags.get("usage", "") in MAIN_USES and !way.tags.has("service") or station_ways.has(way.get("id", ""))) and (way.tags.railway == "rail" or way.tags.railway in PASSENGER_KINDS),
 			service = way.tags.get("service", ""), way = way.get("id", ""),
 		}
 		var piece = Network._make_piece(road, refs, nodes, 0.0)

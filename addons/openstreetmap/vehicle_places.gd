@@ -19,7 +19,7 @@ static func build(network: Dictionary, rect: Rect2, scale: float) -> Array:
 
 # The tile with the middle of a track has its train
 static func _add_trains(result: Array, tracks: Array, rect: Rect2, scale: float):
-	var candidates = tracks.filter(func(track): return TRACK_SHARES.has(track.service) and MIN_TRACK.has(track.kind) and hash(track.way)%TRACK_SHARES[track.service] == 0 and !track.is_bridge and track.length > MIN_TRACK[track.kind]*scale)
+	var candidates = tracks.filter(func(track): return !track.is_main and TRACK_SHARES.has(track.service) and MIN_TRACK.has(track.kind) and hash(track.way)%TRACK_SHARES[track.service] == 0 and !track.is_bridge and track.length > MIN_TRACK[track.kind]*scale)
 	candidates = candidates.filter(func(track): return rect.has_point(Network.point_at(track, 0.5*track.length, 0.0)))
 	candidates.sort_custom(func(a, b): return a.length > b.length)
 	for track in candidates.slice(0, MAX_TRAINS):

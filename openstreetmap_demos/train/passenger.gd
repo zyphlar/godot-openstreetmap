@@ -140,6 +140,10 @@ func _physics_process(_delta):
 	if is_driven:
 		map.set_center(Vector2(position.x, position.z))
 
+# The HUD shows these lines
+func get_notice() -> Array:
+	return trains.get_notice() if is_instance_valid(trains) and trains.route != null else [ ]
+
 func can_leave() -> bool:
 	return !is_instance_valid(trains) or trains.speed < 0.5
 
@@ -149,8 +153,8 @@ func get_doors() -> Array:
 	var places = [ ]
 	for car in get_cars():
 		for door in get_car_doors(car):
-			for side in [ 1, -1 ] if across >= 0 else [ -1, 1 ]:
+			for side in [ 1, -1 ]:
 				for out in [ 0.7, 1.4 ]:
-					places.append([ abs(door-behind)+0.01*places.size(), trains.global_transform*trains.floor_at(door)*Vector3(side*(0.5*Models.CARS[car.model][1]+out)*factor, 0.0, 0) ])
+					places.append([ abs(door-behind)+0.01*places.size()+(0.0 if side in trains.open_sides else 1000.0), trains.global_transform*trains.floor_at(door)*Vector3(side*(0.5*Models.CARS[car.model][1]+out)*factor, 0.0, 0) ])
 	places.sort_custom(func(a, b): return a[0] < b[0])
 	return places.map(func(place): return global_transform.affine_inverse()*place[1])

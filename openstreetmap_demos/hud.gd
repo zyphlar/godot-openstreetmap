@@ -19,6 +19,8 @@ func _draw():
 	var body = find_body()
 	if body != null:
 		draw_speed(font, get_speed(body))
+		if body.has_method("get_notice"):
+			draw_notice(font, body.get_notice())
 
 # North is at zero degrees and east at 90
 func get_heading() -> float:
@@ -52,6 +54,16 @@ func draw_compass():
 		draw_colored_polygon(PackedVector2Array([ -side, end[0], Vector2.ZERO ]), end[1])
 		draw_colored_polygon(PackedVector2Array([ side, end[0], Vector2.ZERO ]), end[1].darkened(0.25))
 	draw_set_transform(Vector2.ZERO)
+
+# Shows lines of text below the compass
+func draw_notice(font: Font, lines: Array):
+	if lines.is_empty():
+		return
+	var width = min(24.0+lines.map(func(line): return font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x).max(), size.x-8.0)
+	var corner = Vector2(0.5*(size.x-width), 14+2*COMPASS_RADIUS)
+	draw_rect(Rect2(corner, Vector2(width, 8+24*lines.size())), BACKGROUND)
+	for i in range(lines.size()):
+		draw_string(font, corner+Vector2(12, 24+24*i), lines[i], HORIZONTAL_ALIGNMENT_CENTER, width-24, 18)
 
 func draw_speed(font: Font, speed: float):
 	# The buttons of the touch controls need the corner

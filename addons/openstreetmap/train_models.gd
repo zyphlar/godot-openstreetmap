@@ -50,10 +50,10 @@ const YELLOW = Color(0.9, 0.68, 0.1)
 const PANE = preload("res://addons/openstreetmap/materials/train_window.tres")
 
 # Returns the models of a random train from the front to the back
-static func compose(kind: String, random: RandomNumberGenerator, has_stations: bool = false) -> Array:
+static func compose(kind: String, random: RandomNumberGenerator, is_awaited: bool = false, has_stations: bool = false) -> Array:
 	if kind != "rail":
 		return [ "tram", "tram" ]
-	if random.randf() < (0.7 if has_stations else 0.35):
+	if is_awaited or random.randf() < (0.7 if has_stations else 0.35):
 		return [ "locomotive" ]+range(random.randi_range(4, 6)).map(func(_i): return "coach")
 	var result = [ "locomotive", "locomotive" ]
 	while result.size() < 14:
@@ -220,8 +220,8 @@ static func add_coach(shapes, panes, model: String, has_doors: bool):
 					shapes.frame = door_place(model, door, side, leaf, 0.0)
 					panes.frame = shapes.frame
 					add_door(shapes, panes, model)
-	shapes.frame = Transform3D.IDENTITY
-	panes.frame = Transform3D.IDENTITY
+			shapes.frame = Transform3D.IDENTITY
+			panes.frame = Transform3D.IDENTITY
 
 # Lists the parts of both side walls from the front to the back with their start, their end, and whether they are a wall, a window or a door
 static func get_columns(model: String) -> Array:
@@ -253,7 +253,7 @@ static func add_seats(shapes, model: String):
 	var from = -half+room.cab+0.15
 	for door in room.doors+[ INF ]:
 		var to = min(door-0.5*DOOR_WIDTH-0.2, half-0.25)
-		var count = floori((to-from)/SEAT_STEP)
+		var count = floori((to-from)/SEAT_STEP+0.05)
 		var step = (to-from)/max(count, 1)
 		for i in range(count):
 			for side in [ -1, 1 ]:
@@ -264,7 +264,7 @@ static func add_seats(shapes, model: String):
 				shapes.add_box(Vector3(x, room.floor+0.72, z+0.56), Vector3(inner-AISLE, 0.75, 0.1))
 				shapes.color = FLOOR_GRAY
 				# Wheels reach into low cars
-				shapes.add_box(Vector3(x, room.floor+(0.17 if room.cab == 0 else 0.22), z+0.3), Vector3(inner-AISLE-0.1, 0.34, 0.4) if room.cab == 0 else Vector3(inner-AISLE+0.02, 0.45, step))
+				shapes.add_box(Vector3(x, room.floor+0.17, z+0.3) if room.cab == 0 else Vector3(x, room.floor+0.22, z+0.5*step), Vector3(inner-AISLE-0.1, 0.34, 0.4) if room.cab == 0 else Vector3(inner-AISLE+0.02, 0.45, step))
 		from = door+0.5*DOOR_WIDTH+0.2
 
 # A wall with an opening, and half of the bellows to the next car

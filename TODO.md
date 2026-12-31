@@ -36,8 +36,8 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Get over obstacles of up to 9 inches (23 centimeters). `step_up` in `person.gd` already does something similar for people on foot.
 
 ## Trains
-- Render stations and platforms. Open the doors of trains there, and show the player inside. Today people only board and get off.
-- Give passenger cars windows to look through, and let people take control when they're near the locomotive.
+- Let people take control of a train when they're near the locomotive.
+- Put other passengers on the seats and platforms.
 
 ## Loading in flight
 - Keep the picture of the ground from above visible until a tile is ready. Over new areas the land turns into plain brown ground at first, which looks worse than the simple picture, above all from a plane. `horizon.gdshader` hides the simple ground below the whole square of tiles, also below those that are still empty, so it needs to know which tiles are drawn. `show_data` in `tile3d.gd` also shows the ground of a tile several frames before `generate_ground_texture` gives it colors. Swap both at once, or fade from one to the other.

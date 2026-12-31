@@ -58,6 +58,17 @@ func cut(distance: float):
 	nodes = nodes.filter(func(node): return node[0] <= distance)
 	joints = joints.filter(func(joint): return joint < distance-0.01)
 
+# Forgets the part before a distance
+func trim_start(distance: float):
+	var first = lengths.bsearch(distance)
+	if first <= 0 or first > points.size()-2:
+		return
+	var start = lengths[first]
+	points = points.slice(first)
+	lengths = Lanes.lengths_of(points)
+	nodes = nodes.filter(func(node): return node[0] >= start).map(func(node): return [ node[0]-start, node[1] ])
+	joints = joints.filter(func(joint): return joint > start).map(func(joint): return joint-start)
+
 func place_at(distance: float) -> Vector3:
 	return Lanes.place_at(points, lengths, clamp(distance, 0.0, length()))
 
