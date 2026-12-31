@@ -13,11 +13,23 @@ const GLASS = Color(0.07, 0.09, 0.11)
 const BLACK = Color(0.05, 0.05, 0.055)
 const GRAY = Color(0.62, 0.63, 0.65)
 const LAMP = Color(0.93, 0.94, 0.9)
+const REFLECTOR = Color(0.95, 0.5, 0.08)
 
-# Motions of the shader, together with their strength in the UV. Limbs swing around the height in UV2.x, and pedals turn from the angle in UV2.y
+# Motions of the shader, together with their strength in the UV. Limbs swing around the height in UV2.x, pedals turn from the angle in UV2.y, and wheels turn around the place in UV2.x
 const STILL = 0.0
 const SWING = 1.0
 const PEDAL = 2.0
+const WHEEL = 3.0
+
+# Places on a bicycle, which looks towards -Z
+const WHEEL_RADIUS = 0.34
+const BACK_WHEEL = Vector3(0, WHEEL_RADIUS, 0.5)
+const FRONT_WHEEL = Vector3(0, WHEEL_RADIUS, -0.52)
+const CRANK = Vector3(0, 0.3, 0.08)
+const PEDAL_RADIUS = 0.16
+const HEAD = Vector3(0, 0.86, -0.36)
+const GRIP = Vector3(0.24, 1.0, -0.36)
+const SEAT = Vector3(0, 0.88, 0.2)
 
 # Length, width and height, then the height of the hood and the belt line, and where the cabin begins and ends at its bottom and its roof as parts of the length from the front
 const CARS = {
@@ -102,30 +114,79 @@ static func pedestrian(material: Material) -> Mesh:
 	shapes.add_ball(Vector3(0, 1.71, 0.02), Vector3(0.09, 0.1, 0.1), 8)
 	return shapes.commit(material)
 
-# An empty bicycle, which looks the same as below a cyclist
-static func bicycle(material: Material) -> Mesh:
+# An empty bicycle, and a lower seat suits the player
+static func bicycle(material: Material, seat: Vector3 = SEAT) -> Mesh:
 	var shapes = Shapes.new()
-	add_bicycle(shapes)
+	add_bicycle(shapes, seat)
 	return shapes.commit(material)
 
-static func add_bicycle(shapes):
+static func add_bicycle(shapes, seat: Vector3 = SEAT):
+	for hub in [ FRONT_WHEEL, BACK_WHEEL ]:
+		shapes.uv = Vector2(WHEEL, 0)
+		shapes.uv2 = Vector2(hub.z, 0)
+		add_wheel(shapes, hub)
+		shapes.uv = Vector2.ZERO
+		shapes.uv2 = Vector2.ZERO
+	add_frame(shapes, seat)
+	add_fork(shapes)
+
+# These make single parts for bicycles that move them one by one
+static func bicycle_frame(material: Material, seat: Vector3) -> Mesh:
+	var shapes = Shapes.new()
+	add_frame(shapes, seat)
+	return shapes.commit(material)
+
+static func bicycle_fork(material: Material) -> Mesh:
+	var shapes = Shapes.new()
+	add_fork(shapes)
+	return shapes.commit(material)
+
+# The hub is at zero
+static func bicycle_wheel(material: Material) -> Mesh:
+	var shapes = Shapes.new()
+	add_wheel(shapes, Vector3.ZERO)
+	return shapes.commit(material)
+
+# The axis is at zero, and the right pedal is in front
+static func bicycle_crank(material: Material) -> Mesh:
+	var shapes = Shapes.new()
+	shapes.color = GRAY
+	shapes.add_tube([ Vector3(-0.07, 0, 0), Vector3(0.07, 0, 0) ], [ 0.018, 0.018 ], 6)
+	shapes.add_tube([ Vector3(0.035, 0, 0), Vector3(0.045, 0, 0) ], [ 0.08, 0.08 ], 12)
+	for side in [ -1.0, 1.0 ]:
+		shapes.add_tube([ Vector3(0.07*side, 0, 0), Vector3(0.07*side, 0, -PEDAL_RADIUS*side) ], [ 0.012, 0.012 ], 5)
+	return shapes.commit(material)
+
+static func bicycle_pedal(material: Material) -> Mesh:
+	var shapes = Shapes.new()
 	shapes.color = BLACK
-	for z in [ -0.52, 0.5 ]:
-		shapes.add_tube(range(17).map(func(i): return Vector3(0, 0.34+0.32*sin(TAU*i/16), z+0.32*cos(TAU*i/16))), range(17).map(func(_i): return 0.022), 5)
-		shapes.color = GRAY
-		for i in range(4):
-			var spoke = 0.31*Vector3(0, sin(PI*i/4), cos(PI*i/4))
-			shapes.add_tube([ Vector3(0, 0.34, z)-spoke, Vector3(0, 0.34, z)+spoke ], [ 0.005, 0.005 ], 3)
-		shapes.color = BLACK
+	shapes.add_box(Vector3.ZERO, Vector3(0.1, 0.025, 0.09))
+	return shapes.commit(material)
+
+static func add_wheel(shapes, hub: Vector3):
+	shapes.color = BLACK
+	shapes.add_tube(range(17).map(func(i): return hub+0.32*Vector3(0, sin(TAU*i/16), cos(TAU*i/16))), range(17).map(func(_i): return 0.022), 5)
+	shapes.color = GRAY
+	for i in range(4):
+		var spoke = 0.31*Vector3(0, sin(PI*i/4), cos(PI*i/4))
+		shapes.add_tube([ hub-spoke, hub+spoke ], [ 0.005, 0.005 ], 3)
+	# Reflectors show how fast the wheel turns
+	shapes.color = REFLECTOR
+	for side in [ -1.0, 1.0 ]:
+		shapes.add_box(hub+side*0.21*Vector3(0, sin(PI/8), cos(PI/8)), Vector3(0.02, 0.05, 0.05))
+
+static func add_frame(shapes, seat: Vector3):
 	shapes.color = SECOND_TINT
-	var crank = Vector3(0, 0.3, 0.08)
-	var seat = Vector3(0, 0.88, 0.2)
-	var head = Vector3(0, 0.86, -0.36)
-	for line in [ [ Vector3(0, 0.34, 0.5), crank ], [ Vector3(0, 0.34, 0.5), seat ], [ crank, seat ], [ crank, head ], [ seat-Vector3(0, 0.08, 0), head ], [ head+Vector3(0, 0.12, 0.03), Vector3(0, 0.34, -0.52) ] ]:
+	for line in [ [ BACK_WHEEL, CRANK ], [ BACK_WHEEL, seat ], [ CRANK, seat ], [ CRANK, HEAD ], [ seat-Vector3(0, 0.08, 0), HEAD ] ]:
 		shapes.add_tube(line, [ 0.02, 0.02 ], 5)
 	shapes.color = BLACK
-	shapes.add_tube([ Vector3(-0.24, 1.0, -0.36), Vector3(0.24, 1.0, -0.36) ], [ 0.016, 0.016 ], 5)
 	shapes.add_box(seat+Vector3(0, 0.04, 0.02), Vector3(0.14, 0.05, 0.26))
+
+static func add_fork(shapes):
+	shapes.color = SECOND_TINT
+	shapes.add_tube([ HEAD+Vector3(0, 0.12, 0.03), FRONT_WHEEL ], [ 0.02, 0.02 ], 5)
+	shapes.color = BLACK
+	shapes.add_tube([ GRIP*Vector3(-1, 1, 1), GRIP ], [ 0.016, 0.016 ], 5)
 
 static func cyclist(material: Material) -> Mesh:
 	var shapes = Shapes.new()

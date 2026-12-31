@@ -13,6 +13,8 @@ var collision_exception=[]
 @export var stops_at_walls=false
 @export var max_height = 2.0
 var min_height = 0
+# How quickly the camera gets behind a vehicle that turns, for small ones that turn on the spot. Zero lets the vehicle drag it along
+var swing_speed = 0.0
 # People on foot keep looking where the player turns the camera, and vehicles look ahead again after a while
 @export var keeps_look=false
 # Radians for every unit that a finger or the mouse moves, and for every second of a gamepad stick
@@ -64,6 +66,10 @@ func _physics_process(dt):
 	var up = Vector3(0,1,0)
 
 	var delta = pos - target
+	if swing_speed > 0.0:
+		var ahead = get_parent().global_basis.z
+		var turn = angle_difference(atan2(delta.x, delta.z), atan2(-ahead.x, -ahead.z))
+		delta = delta.rotated(Vector3.UP, turn*(1.0-exp(-swing_speed*dt)))
 
 	if (delta.length() < min_distance):
 		delta = delta.normalized() * min_distance

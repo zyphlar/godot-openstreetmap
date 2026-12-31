@@ -374,7 +374,7 @@ func move(user, delta: float) -> bool:
 	if user.kind == Lanes.CAR:
 		user.custom.a = 1.0 if user.is_braking else 0.0
 	elif user.speed > 0.1:
-		user.custom.r = fposmod(user.custom.r+user.speed*delta/(1.45 if user.kind == Lanes.PEDESTRIAN else 5.5), 1.0)
+		user.custom.r = fposmod(user.custom.r+user.speed*delta/(1.45 if user.kind == Lanes.PEDESTRIAN else 3.0*TAU*Models.WHEEL_RADIUS), 1.0)
 	else:
 		user.custom.r = move_toward(user.custom.r, roundf(2.0*user.custom.r)*0.5, delta)
 	return true

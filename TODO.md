@@ -28,13 +28,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Add the sound of footsteps.
 - Give the player a random race, gender and clothing.
 
-## Bicycles
-- Make the bicycle more agile at low speeds. It's fine at full speed but from a stop it has a huge turning radius and laggy camera.
-- Spin the wheels. The bicycle is a single mesh from `traffic_models.gd`, so the wheels need meshes of their own.
-- Show the player on the bicycle. `bicycle.gd` uses the cyclist of the traffic today, who looks like somebody else.
-- Raise the camera or lower the cyclist, so that people can see straight ahead.
-- Get over obstacles of up to 9 inches (23 centimeters). `step_up` in `person.gd` already does something similar for people on foot.
-
 ## Trains
 - Let people take control of a train when they're near the locomotive.
 - Put other passengers on the seats and platforms.

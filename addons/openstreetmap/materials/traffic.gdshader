@@ -18,7 +18,14 @@ varying flat float shine;
 // INSTANCE_CUSTOM is the step of the walk from 0 to 1, both tints, and the skin of people or the brake light of cars
 void vertex() {
 	float step_angle = 6.2832 * INSTANCE_CUSTOM.x;
-	if (UV.x > 1.5) {
+	if (UV.x > 2.5) {
+		// Wheels turn three times for every turn of the pedals
+		float angle = -3.0 * step_angle;
+		vec2 hub = vec2(0.34, UV2.x);
+		mat2 turn = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
+		VERTEX.yz = turn * (VERTEX.yz - hub) + hub;
+		NORMAL.yz = turn * NORMAL.yz;
+	} else if (UV.x > 1.5) {
 		float angle = step_angle + UV2.y;
 		VERTEX += UV.y * pedal_radius * vec3(0.0, cos(angle), -sin(angle));
 	} else if (UV.x > 0.5) {

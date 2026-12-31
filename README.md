@@ -14,7 +14,7 @@ Open the project in Godot 4.8 and run it, then choose a place in the menu. Tiles
 
 - **Driving**: arrow keys to drive, space to brake, and E to get out and in
 - **Walking**: arrow keys to walk, and space to jump, also onto cars and low roofs
-- **Cycling**: one in three mapped bike racks has a bicycle, and every game picks others. The arrow keys pedal, slow down and steer, and space brakes harder
+- **Cycling**: one in three mapped bike racks has a bicycle, and every game picks others. The arrow keys pedal, slow down and steer, and space brakes harder. It turns on the spot when it stands, and its wheels climb edges of up to 9 inches (23 centimeters)
 - **Trains**: some sidings, spurs and yards have a train. Get in at the locomotive, use the up and down keys for the speed, and hold space for the horn. Left and right choose the track at the next switch, and crossings close when the train comes. Your train stops by itself before other trains. Passenger trains that run on their own wait 20 seconds at each station, and the boards there tell when the next one comes. Press E beside an open door to get in, walk through the cars while the train moves, and press E again at a stop to get off
 - **Flying**: airports have a biplane and a helicopter, and helipads have a helicopter. In the biplane W and S change the speed, left and right turn, down lifts the nose and up lowers it. In the helicopter W and S climb and descend, and the arrow keys turn and fly forward and back. Space and shift work like W and S. The biplane needs a few seconds on the runway first
 - **Other cars**: one of ten parking lots has a car to drive
