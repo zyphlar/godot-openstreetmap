@@ -25,6 +25,8 @@ var nodes = [ ]
 # Distances where the route goes on to another track
 var joints = [ ]
 var visited = { }
+# What trim_start left out, for trains that come back
+var trimmed = null
 
 func length() -> float:
 	return lengths[-1]
@@ -61,6 +63,7 @@ func copy():
 	var result = get_script().new()
 	for key in [ "points", "lengths", "nodes", "joints", "visited" ]:
 		result.set(key, get(key).duplicate())
+	result.trimmed = trimmed
 	return result
 
 # Lists places on the route as pairs of a position and the direction and speed of the train there
@@ -139,10 +142,23 @@ func trim_start(distance: float):
 	if first <= 0 or first > points.size()-2:
 		return
 	var start = lengths[first]
+	trimmed = { points = points.slice(0, first), nodes = nodes.filter(func(node): return node[0] < start), joints = joints.filter(func(joint): return joint <= start), length = start }
 	points = points.slice(first)
 	lengths = Lanes.lengths_of(points)
 	nodes = nodes.filter(func(node): return node[0] >= start).map(func(node): return [ node[0]-start, node[1] ])
 	joints = joints.filter(func(joint): return joint > start).map(func(joint): return joint-start)
+
+# Brings back the part before the start, and returns how much longer the route is
+func restore_start() -> float:
+	if trimmed == null:
+		return 0.0
+	var added = trimmed.length
+	points = trimmed.points+points
+	lengths = Lanes.lengths_of(points)
+	nodes = trimmed.nodes+nodes.map(func(node): return [ node[0]+added, node[1] ])
+	joints = trimmed.joints+joints.map(func(joint): return joint+added)
+	trimmed = null
+	return added
 
 func place_at(distance: float) -> Vector3:
 	return Lanes.place_at(points, lengths, clamp(distance, 0.0, length()))
@@ -174,12 +190,13 @@ static func find_next(tiles: Array, end: Vector3, ahead: Vector3) -> Array:
 	result.sort_custom(func(a, b): return abs(a.turn) < abs(b.turn))
 	return result
 
-# Follows the straightest tracks until the route is long enough or the loaded map ends. The callable can turn down tracks
-func extend(tiles: Array, wanted_length: float, accepts = Callable()):
+# Follows the straightest tracks until the route is long enough or the loaded map ends. The first callable can turn down tracks, and the second one picks from those when none is left
+func extend(tiles: Array, wanted_length: float, accepts = Callable(), accepts_too = Callable()):
 	while length() < wanted_length:
 		var options = find_next(tiles, points[-1], (points[-1]-points[-2]).normalized())
 		if accepts.is_valid():
-			options = options.filter(func(option): return accepts.call(option.rail))
+			var liked = options.filter(func(option): return accepts.call(option.rail))
+			options = liked if !liked.is_empty() or !accepts_too.is_valid() else options.filter(func(option): return accepts_too.call(option.rail))
 		if options.is_empty():
 			return
 		add(options[0].rail, options[0].origin, options[0].forward)

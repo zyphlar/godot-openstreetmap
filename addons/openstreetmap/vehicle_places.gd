@@ -21,9 +21,13 @@ static func build(network: Dictionary, rect: Rect2, scale: float) -> Array:
 	_add_trains(result, network.tracks, rect, scale)
 	return result
 
+# Other tracks stay free for trains on their way
+static func may_have_train(track) -> bool:
+	return !track.is_main and TRACK_SHARES.has(track.service) and hash(track.way)%TRACK_SHARES[track.service] == 0
+
 # The tile with the middle of the free part of a track has its train
 static func _add_trains(result: Array, tracks: Array, rect: Rect2, scale: float):
-	var candidates = tracks.filter(func(track): return !track.is_main and TRACK_SHARES.has(track.service) and MIN_TRACK.has(track.kind) and hash(track.way)%TRACK_SHARES[track.service] == 0 and !track.is_bridge and track.length > MIN_TRACK[track.kind]*scale)
+	var candidates = tracks.filter(func(track): return may_have_train(track) and MIN_TRACK.has(track.kind) and !track.is_bridge and track.length > MIN_TRACK[track.kind]*scale)
 	var places = candidates.map(func(track): return [ track, _free_part(track, scale) ])
 	places = places.filter(func(place): return place[1].y-place[1].x > SHORTEST*scale and rect.has_point(Network.point_at(place[0], 0.5*(place[1].x+place[1].y), 0.0)))
 	places.sort_custom(func(a, b): return a[0].length > b[0].length)

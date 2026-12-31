@@ -2,12 +2,16 @@ extends RefCounted
 
 # Turns the road network of a tile into lines that cars, cyclists and pedestrians follow
 
+const VehiclePlaces = preload("res://addons/openstreetmap/vehicle_places.gd")
 const Network = preload("res://addons/openstreetmap/road_network.gd")
 const Lanes = preload("res://addons/openstreetmap/thirdparty/osm2lanes/lanes.gd")
 const Railways = preload("res://addons/openstreetmap/railways.gd")
 
 # Every lane has the users that may follow it as a combination of these
 enum { CAR = 1, CYCLIST = 2, PEDESTRIAN = 4 }
+
+# Trains take these tracks when no main track goes on
+const LINKS = [ "siding", "crossover" ]
 
 # Shorter lanes are left out, in meters
 const MIN_LENGTH = 0.5
@@ -81,7 +85,7 @@ static func _finish_rail(result, track, run, run_start, is_in_street):
 		if node[0] > run_start-0.01 and node[0] < run_start+lengths[-1]+0.01 and result.crossings.has(node[1]):
 			nodes.append([ node[0]-run_start, node[1] ])
 	var middle = clampi(track.s.bsearch(run_start+0.5*lengths[-1])-1, 0, track.embedded.size()-1)
-	var rail = { points = run, lengths = lengths, nodes = nodes, speed = track.speed, kind = track.kind, is_main = track.is_main, in_street = is_in_street[middle], id = hash([ run[0], run[-1], track.nodes[0][1], track.nodes[-1][1] ]) }
+	var rail = { points = run, lengths = lengths, nodes = nodes, speed = track.speed, kind = track.kind, is_main = track.is_main, is_link = track.service in LINKS and !VehiclePlaces.may_have_train(track), in_street = is_in_street[middle], id = hash([ run[0], run[-1], track.nodes[0][1], track.nodes[-1][1] ]) }
 	result.rails.append(rail)
 	for at_start in [ true, false ]:
 		var cell = cell_of(run[0 if at_start else -1])

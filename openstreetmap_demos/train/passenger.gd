@@ -114,6 +114,13 @@ func get_height() -> float:
 	var room = Models.INTERIORS[get_cars()[0].model]
 	return (room.eave-room.floor)*get_scale_factor()
 
+# The train calls this when its back becomes its front, with its length
+func turn_around(length: float):
+	behind = length-behind
+	across = -across
+	facing += PI
+	camera.yaw += PI
+
 func stand():
 	global_transform = (trains.global_transform*trains.floor_at(behind)).translated_local(Vector3(across, 0, 0)).rotated_local(Vector3.UP, PI+facing)
 

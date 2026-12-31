@@ -79,6 +79,13 @@ const WAITING_SECONDS = 40.0
 # Trains begin their way this far before a station where the player waits
 const APPROACH = 900.0
 const STATION_SPACING = 130.0
+# Trains stop up to this far from the mapped place when more cars get a platform there
+const MAX_SHIFT = 120.0
+const PLATFORM_STEP = 10.0
+# Platforms within this distance belong to a station
+const PLATFORM_REACH = 80.0
+# Trains turn back after the last station when the track ends within this distance
+const TURN_DISTANCE = 250.0
 const SCHEDULED = "scheduled_trains"
 const WHITE = 0.0
 
@@ -86,6 +93,12 @@ var route : Route = null
 # Stations ahead with their name, the place of the nose where the train stops and the sides of their platforms, and the place of the last one
 var stops = [ ]
 var last_stop = -INF
+# Where the last station is on the map, because trains may stop a bit before or behind it
+var last_mark = -INF
+# The place where the player waits for this train
+var awaited = null
+# Tells that the track ends ahead, and that loading more of the map won't change it
+var is_ending = false
 # Seconds that it still stands at a station
 var dwell = 0.0
 var station_name = ""
@@ -237,6 +250,9 @@ func start_train(rest: float):
 			var near = [ ]
 			for other in tiles:
 				near.append_array(other.data.railways.rails.filter(func(track): return is_used(track) and Array(track.points).any(func(p): return Vector2(p.x+other.position.x-station.position.x, p.z+other.position.z-station.position.z).length() < 0.5*STATION_REACH)).map(func(track): return [ other, track ]))
+			var served = near.filter(func(choice): return has_platform(choice[1], choice[0].position, station.position))
+			if !served.is_empty():
+				near = served
 			if !near.is_empty():
 				var choice = near[random.randi()%near.size()]
 				tile = choice[0]
@@ -249,11 +265,18 @@ func start_train(rest: float):
 			option.reverse()
 		if option.find_train(0.0, option.length(), planned, scale_factor) < INF and !option.take_detour(get_parent().loaded_tiles(), 0.0, option.length(), option.length(), planned, scale_factor, is_used):
 			continue
-		var ends = [ option.points[0], option.points[-1] ]
-		if option.length() > MIN_ROUTE and ends.all(func(p): return Vector2(p.x-center.x, p.z-center.z).length() > HIDDEN_DISTANCE):
+		var is_awaited = station != null and attempt < 6
+		# People at a station want to get somewhere
+		if is_awaited and attempt < 4 and range(2).all(func(_i): option.reverse(); return is_dead_end(option)):
+			continue
+		var is_hidden = func(p): return Vector2(p.x-center.x, p.z-center.z).length() > HIDDEN_DISTANCE
+		if !is_hidden.call(option.points[0]):
+			option.reverse()
+		# Players may see where the track ends when the train turns back there
+		if option.length() > MIN_ROUTE and is_hidden.call(option.points[0]) and (is_hidden.call(option.points[-1]) or (is_awaited and is_dead_end(option))):
 			route = option
 			kind = rail.kind
-			var is_awaited = station != null and attempt < 6
+			awaited = station.position if is_awaited else null
 			if is_awaited:
 				shorten_way(station.position)
 			make_train(rail, is_awaited)
@@ -283,6 +306,7 @@ func make_train(rail, is_awaited: bool):
 	head = -cruising_speed*WARNING
 	stops = [ ]
 	last_stop = -INF
+	last_mark = -INF
 	dwell = 0.0
 	train_limit = INF
 	held_seconds = 0.0
@@ -337,12 +361,63 @@ func near_stops(points: PackedVector3Array) -> Array:
 func find_stops():
 	if !carries_people():
 		return
+	is_ending = is_dead_end(route)
 	for station in near_stops(route.points):
-		var nose = station.at+0.5*length
-		var is_new = !stops.any(func(stop): return abs(stop.nose-nose) < (4.0 if stop.name == station.name and stop.name != "" else 1.0)*STATION_SPACING) and abs(last_stop-nose) > STATION_SPACING
-		if is_new and nose < route.length() and nose > max(head+20.0, length):
-			stops.append({ nose = nose, name = station.name, sides = find_sides(station.at) })
+		var mark = station.at+0.5*length
+		var is_new = !stops.any(func(stop): return abs(stop.mark-mark) < (4.0 if stop.name == station.name and stop.name != "" else 1.0)*STATION_SPACING) and abs(last_mark-mark) > STATION_SPACING
+		if !is_new or (mark > route.length() and !is_ending):
+			continue
+		var nose = min(mark+find_shift(station.at), route.length()-6.0)
+		if nose > max(head+20.0, length) and is_served(nose-0.5*length):
+			stops.append({ nose = nose, mark = mark, name = station.name, sides = find_sides(nose-0.5*length) })
 	stops.sort_custom(func(a, b): return a.nose < b.nose)
+
+# Returns how far the train goes on or stays behind a place to have a platform beside as many cars as possible
+func find_shift(at: float) -> float:
+	var reach = MAX_SHIFT+0.5*length
+	var count = ceili(2.0*reach/PLATFORM_STEP)
+	var found = range(count+1).map(func(i): return !find_platforms(at-reach+i*PLATFORM_STEP).is_empty())
+	var best = 0.0
+	var most = -1
+	var size = ceili(length/PLATFORM_STEP)
+	for i in range(count-size+1):
+		var shift = i*PLATFORM_STEP-MAX_SHIFT
+		var sum = found.slice(i, i+size+1).count(true)
+		if sum > most or (sum == most and abs(shift) < abs(best)):
+			most = sum
+			best = shift
+	return best if most > 0 else 0.0
+
+# Tells whether the track ends inside the loaded map, where nothing can follow
+func is_dead_end(option: Route) -> bool:
+	var ahead = (option.points[-1]-option.points[-2]).normalized()
+	var tiles = get_parent().loaded_tiles()
+	var is_loaded = [ 0.0, 15.0 ].all(func(distance): return tiles.any(func(tile): return Rect2(tile.position.x, tile.position.z, osm.TILE_SIZE, osm.TILE_SIZE).has_point(Vector2(option.points[-1].x, option.points[-1].z)+distance*Vector2(ahead.x, ahead.z))))
+	return is_loaded and Route.find_next(tiles, option.points[-1], ahead).filter(func(next): return (is_used(next.rail) or next.rail.is_link) and !option.visited.has(next.rail.id)).is_empty()
+
+# The back of the train becomes its front, and people on board stay where they are
+func turn_back():
+	var added = route.restore_start()
+	head += added
+	last_stop += added
+	last_mark += added
+	var whole = route.length()
+	route.reverse()
+	var end = length-Models.COUPLING*osm.units_per_meter(int(map.y))
+	# The last station is next again, unless the train still stands there
+	last_mark = whole-last_mark+length if abs(head-last_stop) < 3.0 else -INF
+	last_stop = whole-last_stop+length if last_stop > 0.0 else -INF
+	head = whole-head+end
+	for car in cars:
+		car.at = end-car.at-car.size
+		car.is_flipped = !car.is_flipped
+	cars.reverse()
+	open_sides = open_sides.map(func(side): return -side)
+	if has_passenger():
+		seat.turn_around(end)
+	stops = [ ]
+	extend_route(route, route.length()+osm.TILE_SIZE)
+	find_stops()
 
 # Lets a train start closer to the station where people wait, and still out of sight
 func shorten_way(station: Vector3):
@@ -357,15 +432,49 @@ func shorten_way(station: Vector3):
 
 # Lists the sides of the track with a platform, where 1 is on the right, and both when there's none
 func find_sides(at: float) -> Array:
-	var scale_factor = osm.units_per_meter(int(map.y))
-	var result = [ ]
-	for side in [ -1, 1 ]:
-		for step in range(-3, 4):
-			var ahead = direction_at(at+6.0*step)
-			var place = place_at(at+6.0*step)+side*PLATFORM_DISTANCE*scale_factor*Vector3(-ahead.z, 0, ahead.x)
-			if !(side in result) and is_on_platform(Vector2(place.x, place.z)):
-				result.append(side)
+	var sides = range(-3, 4).map(func(step): return find_platforms(at+6.0*step))
+	var result = [ -1, 1 ].filter(func(side): return sides.any(func(found): return side in found))
 	return result if !result.is_empty() else [ -1, 1 ]
+
+# Fast trains pass stations where only other tracks have a platform
+func is_served(at: float) -> bool:
+	var place = place_at(at)
+	if range(-3, 4).any(func(step): return !find_platforms(at+6.0*step).is_empty()) or (awaited != null and Vector2(place.x-awaited.x, place.z-awaited.z).length() < STATION_SPACING):
+		return true
+	return find_slabs(place).is_empty()
+
+# Lists the outlines of the platforms around a place
+func find_slabs(place: Vector3) -> Array:
+	var result = [ ]
+	for tile in get_parent().loaded_tiles():
+		var local = Vector2(place.x-tile.position.x, place.z-tile.position.z)
+		for slab in tile.data.road_network.platforms.slabs:
+			if Array(slab.points).any(func(p): return p.distance_to(local) < PLATFORM_REACH):
+				result.append(Transform2D(0.0, Vector2(tile.position.x, tile.position.z))*slab.points)
+	return result
+
+# Tells whether people reach a track from a platform close to a place
+func has_platform(rail: Dictionary, origin: Vector3, place: Vector3) -> bool:
+	var slabs = find_slabs(place)
+	var space = PLATFORM_DISTANCE*osm.units_per_meter(int(map.y))
+	for i in range(rail.points.size()-1) if !slabs.is_empty() else [ ]:
+		var from = Vector2(rail.points[i].x+origin.x, rail.points[i].z+origin.z)
+		var to = Vector2(rail.points[i+1].x+origin.x, rail.points[i+1].z+origin.z)
+		if Geometry2D.get_closest_point_to_segment(Vector2(place.x, place.z), from, to).distance_to(Vector2(place.x, place.z)) > PLATFORM_REACH:
+			continue
+		for step in range(ceili(from.distance_to(to)/PLATFORM_STEP)+1):
+			var p = from.move_toward(to, step*PLATFORM_STEP)
+			for side in [ -space, space ]:
+				if slabs.any(func(slab): return Geometry2D.is_point_in_polygon(p+side*(to-from).normalized().orthogonal(), slab)):
+					return true
+	return false
+
+func find_platforms(at: float) -> Array:
+	if at < 0.0 or at > route.length():
+		return [ ]
+	var ahead = direction_at(at)
+	var across = PLATFORM_DISTANCE*osm.units_per_meter(int(map.y))*Vector3(-ahead.z, 0, ahead.x)
+	return [ -1, 1 ].filter(func(side): return is_on_platform(Vector2(place_at(at).x+side*across.x, place_at(at).z+side*across.z)))
 
 func is_on_platform(p: Vector2) -> bool:
 	return get_parent().loaded_tiles().any(func(tile): return tile.data.road_network.platforms.slabs.any(func(slab): return Geometry2D.is_point_in_polygon(p-Vector2(tile.position.x, tile.position.z), slab.points)))
@@ -416,7 +525,7 @@ func get_notice() -> Array:
 
 # Goes on over tracks that the route doesn't have yet
 func extend_route(option: Route, wanted_length: float):
-	option.extend(get_parent().loaded_tiles(), wanted_length, func(rail): return is_used(rail) and !option.visited.has(rail.id))
+	option.extend(get_parent().loaded_tiles(), wanted_length, func(rail): return is_used(rail) and !option.visited.has(rail.id), func(rail): return rail.is_link and !option.visited.has(rail.id))
 
 # Lists where this train is, and the track that it needs to stop, for the other trains
 func get_places() -> Array:
@@ -483,6 +592,9 @@ func move_train(delta):
 		dwell -= delta
 		speed = 0.0
 		return
+	if is_ending and speed < 0.5 and stops.is_empty() and carries_people() and !is_backing and route.length()-head < (TURN_DISTANCE if abs(head-last_stop) < 3.0 else 8.0):
+		turn_back()
+		return
 	var limit = min(cruising_speed, find_gap(), train_limit)
 	update_hold(delta, limit)
 	if is_backing:
@@ -494,7 +606,7 @@ func move_train(delta):
 		if head < 0.0 or unseen > 10.0:
 			remove_train()
 		return
-	if has_passenger():
+	if has_passenger() or (is_ending and carries_people()):
 		# Waits for more track instead of leaving the map with somebody on board
 		limit = min(limit, sqrt(2.0*STATION_BRAKING*max(0.0, route.length()-head-5.0)))
 	if !stops.is_empty():
@@ -502,6 +614,7 @@ func move_train(delta):
 		if rest < 1.0:
 			var stop = stops.pop_front()
 			last_stop = stop.nose
+			last_mark = stop.mark
 			station_name = stop.name
 			open_sides = stop.sides
 			dwell = STATION_SECONDS
@@ -548,7 +661,9 @@ func update_sounds():
 		var place = place_at(head-car.at-0.5*car.size)
 		if place.distance_to(ear) < nearest.distance_to(ear):
 			nearest = place
-	sounds.move_to(nearest, place_at(head-0.5*cars[0].size))
+	var engines = cars.filter(func(car): return car.model == "locomotive")
+	var engine = engines[0] if !engines.is_empty() else cars[0]
+	sounds.move_to(nearest, place_at(head-engine.at-0.5*engine.size))
 	var is_diesel = kind == "rail"
 	var has_horn = is_diesel and route.nodes.any(func(node): return node[0] > head and node[0] < head+HORN_SECONDS*speed)
 	sounds.play_train(speed/osm.units_per_meter(int(map.y)), 0.5, is_diesel, has_horn)
@@ -644,7 +759,7 @@ func draw_doors():
 					add_door(counts, car.model+"_door", car, Models.door_place(car.model, door, side, leaf, door_opening if (-side if car.is_flipped else side) in open_sides else 0.0))
 		if car.model == "coach":
 			for end in [ -1, 1 ]:
-				if is_same(car, riding[0 if end < 0 else -1]):
+				if is_same(car, riding[0 if (end < 0) != car.is_flipped else -1]):
 					add_door(counts, "end_door", car, Transform3D(Basis.IDENTITY, Vector3(0, 0, end*(0.5*Models.CARS.coach[0]-0.04))))
 	for model in counts:
 		meshes[model].visible_instance_count = counts[model]
