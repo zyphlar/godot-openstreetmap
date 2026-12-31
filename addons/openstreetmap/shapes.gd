@@ -130,9 +130,10 @@ func add_person(joints = { }, paint = Callable(), sides = 8):
 	add_tube([ neck, at.head-Vector3(0, 0.06, 0) ], [ 0.055, 0.052 ], sides)
 	add_ball(at.head, Vector3(0.082, 0.118, 0.1), sides)
 
-func commit(material: Material) -> ArrayMesh:
+# Pass a mesh to add these shapes to it as another surface
+func commit(material: Material, mesh: ArrayMesh = null) -> ArrayMesh:
 	if vertices.is_empty():
-		return null
+		return mesh
 	var arrays = [ ]
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -140,7 +141,8 @@ func commit(material: Material) -> ArrayMesh:
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
-	var mesh = ArrayMesh.new()
+	if mesh == null:
+		mesh = ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, material)
+	mesh.surface_set_material(mesh.get_surface_count()-1, material)
 	return mesh

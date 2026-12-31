@@ -45,10 +45,14 @@ func step_up(delta):
 	if test_move(global_transform.translated(up+reach), -up, landing) and landing.get_normal().y > 0.7:
 		position.y += STEP_HEIGHT+landing.get_travel().y+0.02
 
-# Returns a direction on the ground with a length of up to 1
-func get_direction() -> Vector2:
+# Returns what the keys or the left stick ask for, with x to the right, y to the back and a length of up to 1
+static func read_direction() -> Vector2:
 	var direction = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
 	var stick = Vector2(Input.get_joy_axis(0, JOY_AXIS_LEFT_X), Input.get_joy_axis(0, JOY_AXIS_LEFT_Y))
 	if direction == Vector2.ZERO and stick.length() > DEAD_ZONE:
 		direction = stick.limit_length(1.0)
-	return direction.rotated(-get_viewport().get_camera_3d().global_rotation.y)
+	return direction
+
+# Returns a direction on the ground
+func get_direction() -> Vector2:
+	return read_direction().rotated(-get_viewport().get_camera_3d().global_rotation.y)

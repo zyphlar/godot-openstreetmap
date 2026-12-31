@@ -35,6 +35,10 @@ const OPEN_ANGLE = 1.5
 const MAX_ARM_PARTS = 900
 const MAX_LAMPS = 240
 const MAX_CARS = 24
+const MAX_DOORS = 64
+# Seconds that doors take to open, and how long before the departure they start to close
+const DOOR_SECONDS = 1.2
+const CLOSING_SECONDS = 2.0
 # Road users closer than this to the middle of the track are in the way
 const USER_DISTANCE = 2.9
 # After this many seconds a train ignores the road users in its way for a while
@@ -62,6 +66,8 @@ var stops = [ ]
 var last_stop = -INF
 # Seconds that it still stands at a station
 var dwell = 0.0
+# How far the doors are open from 0 to 1
+var door_opening = 0.0
 # The node that carries the player on this train. It needs is_driven
 var seat = null
 var kind = ""
@@ -95,10 +101,15 @@ var random = RandomNumberGenerator.new()
 
 func _ready():
 	random.randomize()
+	# People inside a train would see it shake otherwise
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_to_group(SCHEDULED)
 	pause = first_pause
 	for model in Models.CARS:
-		meshes[model] = add_mesh(Models.make(model, material), MAX_CARS)
+		meshes[model] = add_mesh(Models.make(model, material, false), MAX_CARS)
+	for model in PASSENGER_CARS:
+		meshes[model+"_door"] = add_mesh(Models.door(model, material), MAX_DOORS)
+	meshes.end_door = add_mesh(Models.end_door("coach", material), 2)
 	meshes.arm = add_mesh(Models.arm(material), MAX_ARM_PARTS)
 	meshes.lamp = add_mesh(Models.lamp(material), MAX_LAMPS)
 	sounds = Sounds.new()
@@ -142,7 +153,9 @@ func _process(delta):
 			start_train()
 	else:
 		move_train(delta)
+	door_opening = move_toward(door_opening, 1.0 if dwell > CLOSING_SECONDS else 0.0, delta/DOOR_SECONDS)
 	draw_train()
+	draw_doors()
 	update_sounds()
 	update_crossings(delta)
 	update_equipment(delta)
@@ -239,7 +252,7 @@ func find_stops():
 		return
 	for at in near_stops(route.points):
 		var nose = at+0.5*length
-		if nose < route.length() and nose > head+20.0 and !stops.any(func(stop): return abs(stop-nose) < STATION_SPACING) and abs(last_stop-nose) > STATION_SPACING:
+		if nose < route.length() and nose > max(head+20.0, length) and !stops.any(func(stop): return abs(stop-nose) < STATION_SPACING) and abs(last_stop-nose) > STATION_SPACING:
 			stops.append(nose)
 	stops.sort()
 
@@ -366,6 +379,50 @@ func draw_train():
 				street_places.append(middle+(step*PLACE_STEP-0.5*car.size)*direction)
 	for model in Models.CARS:
 		meshes[model].visible_instance_count = counts.get(model, 0)
+
+# Returns the place on the floor at a distance behind the nose, with -Z to the front. People can also stand between two cars
+func floor_at(behind: float) -> Transform3D:
+	var before = null
+	for car in cars:
+		if car.get("is_visible", false) and car.model in PASSENGER_CARS:
+			if behind < car.at:
+				if before == null:
+					return car_floor(car, car.at)
+				return car_floor(before, before.at+before.size).interpolate_with(car_floor(car, car.at), inverse_lerp(before.at+before.size, car.at, behind))
+			if behind <= car.at+car.size:
+				return car_floor(car, behind)
+			before = car
+	return car_floor(before, before.at+before.size) if before != null else Transform3D.IDENTITY
+
+func car_floor(car: Dictionary, behind: float) -> Transform3D:
+	var frame = car.place.orthonormalized()
+	if car.is_flipped:
+		frame = frame.rotated_local(Vector3.UP, PI)
+	return frame.translated_local(Vector3(0, Models.INTERIORS[car.model].floor*car.place.basis.get_scale().x, behind-car.at-0.5*car.size))
+
+func draw_doors():
+	var counts = { "coach_door": 0, "tram_door": 0, "end_door": 0 }
+	var riding = cars.filter(func(car): return car.model in PASSENGER_CARS)
+	for car in riding:
+		if !car.get("is_visible", false):
+			continue
+		for door in Models.INTERIORS[car.model].doors:
+			for side in [ -1, 1 ]:
+				for leaf in [ -1, 1 ]:
+					add_door(counts, car.model+"_door", car, Models.door_place(car.model, door, side, leaf, door_opening))
+		if car.model == "coach":
+			for end in [ -1, 1 ]:
+				if is_same(car, riding[0 if end < 0 else -1]):
+					add_door(counts, "end_door", car, Transform3D(Basis.IDENTITY, Vector3(0, 0, end*(0.5*Models.CARS.coach[0]-0.04))))
+	for model in counts:
+		meshes[model].visible_instance_count = counts[model]
+
+func add_door(counts: Dictionary, model: String, car: Dictionary, place: Transform3D):
+	var index = counts[model]
+	if index < meshes[model].instance_count:
+		meshes[model].set_instance_transform(index, car.place*place)
+		meshes[model].set_instance_custom_data(index, car.custom)
+		counts[model] = index+1
 
 # Collects the lamps and arms of new tiles
 func update_equipment(delta):

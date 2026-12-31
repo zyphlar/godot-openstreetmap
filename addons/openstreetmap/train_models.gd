@@ -29,6 +29,26 @@ const FLOOR = 1.15
 const LAMP_HEIGHT = 2.3
 const ARM_HEIGHT = 1.05
 
+# Heights of cars that people can enter above the rails, the middle of each door along the car, and how much the cab in front takes of the length
+const INTERIORS = {
+	"coach": { floor = 1.2, low = 1.0, sill = 2.0, lintel = 3.05, eave = 3.75, door_top = 3.35, doors = [ -7.2, 7.2 ], cab = 0.0 },
+	"tram": { floor = 0.5, low = 0.38, sill = 1.35, lintel = 2.5, eave = 3.05, door_top = 2.6, doors = [ -1.9, 1.9 ], cab = 2.0 },
+}
+const WALL = 0.1
+const DOOR_WIDTH = 1.5
+const WINDOW_STEP = 1.9
+const PILLAR = 0.24
+const SEAT_STEP = 1.0
+# Half of the width of the aisle and of the openings between cars, and where the poles beside the doors stand
+const AISLE = 0.5
+const PASSAGE = 0.5
+const POLE_OFFSET = 0.62
+const BODY = Color(0.82, 0.83, 0.84)
+const FLOOR_GRAY = Color(0.3, 0.31, 0.33)
+const SEAT_BLUE = Color(0.13, 0.25, 0.42)
+const YELLOW = Color(0.9, 0.68, 0.1)
+const PANE = preload("res://addons/openstreetmap/materials/train_window.tres")
+
 # Returns the models of a random train from the front to the back
 static func compose(kind: String, random: RandomNumberGenerator, has_stations: bool = false) -> Array:
 	if kind != "rail":
@@ -43,19 +63,20 @@ static func compose(kind: String, random: RandomNumberGenerator, has_stations: b
 			result.append(model)
 	return result
 
-static func make(model: String, material: Material) -> Mesh:
+# Leave out the doors when door meshes move at their places
+static func make(model: String, material: Material, has_doors: bool = true) -> Mesh:
 	var shapes = Shapes.new()
+	var panes = Shapes.new()
 	var size = CARS[model]
-	add_wheels(shapes, size)
+	add_wheels(shapes, size, INTERIORS.get(model, { }).get("low", FLOOR))
 	match model:
 		"locomotive": add_locomotive(shapes, size)
 		"boxcar": add_boxcar(shapes, size)
 		"hopper": add_hopper(shapes, size)
 		"tank": add_tank(shapes, size)
 		"container": add_container(shapes, size)
-		"coach": add_coach(shapes, size, false)
-		"tram": add_coach(shapes, size, true)
-	return shapes.commit(material)
+		"coach", "tram": add_coach(shapes, panes, model, has_doors)
+	return panes.commit(PANE, shapes.commit(material))
 
 # One meter of a barrier
 static func arm(material: Material) -> Mesh:
@@ -70,7 +91,7 @@ static func lamp(material: Material) -> Mesh:
 	shapes.add_ball(Vector3.ZERO, Vector3(0.17, 0.17, 0.05), 10)
 	return shapes.commit(material)
 
-static func add_wheels(shapes, size):
+static func add_wheels(shapes, size, bottom: float):
 	for end in [ -1, 1 ]:
 		var middle = end*(0.5*size[0]-0.18*size[0])
 		shapes.color = BLACK
@@ -80,9 +101,9 @@ static func add_wheels(shapes, size):
 				shapes.color = RUST
 				shapes.add_tube([ Vector3(0.68*side, 0.46, middle+axle), Vector3(0.8*side, 0.46, middle+axle) ], [ 0.46, 0.46 ], 12)
 				shapes.color = BLACK
-		shapes.add_box(Vector3(0, 0.85, end*(0.5*size[0]+0.3)), Vector3(0.25, 0.25, 1.0))
+		shapes.add_box(Vector3(0, min(0.85, bottom-0.13), end*(0.5*size[0]+0.3)), Vector3(0.25, 0.25, 1.0))
 	shapes.color = BLACK
-	shapes.add_box(Vector3(0, 0.95, 0), Vector3(0.8*size[1], 0.3, size[0]))
+	shapes.add_box(Vector3(0, min(0.95, bottom-0.07), 0), Vector3(0.8*size[1], 0.3 if bottom > 0.9 else 0.14, size[0]))
 
 # A cab behind a short nose, with a long hood over the engine
 static func add_locomotive(shapes, size):
@@ -157,25 +178,153 @@ static func add_container(shapes, size):
 		for i in range(20):
 			shapes.add_box(Vector3(1.22*side, FLOOR+1.45, (i-9.5)*0.6), Vector3(0.07, 2.3, 0.25))
 
-static func add_coach(shapes, size, is_front: bool):
+# People see through the windows of these cars and walk inside. Get their dimensions from INTERIORS
+static func add_coach(shapes, panes, model: String, has_doors: bool):
+	var size = CARS[model]
+	var room = INTERIORS[model]
 	var half = 0.5*size[0]
 	var wide = 0.5*size[1]
 	var top = size[2]
-	var low = 0.45 if is_front else FLOOR-0.2
-	var ring = func(z, w, t): return [ Vector3(-w, low, z), Vector3(w, low, z), Vector3(w, t-0.6, z), Vector3(0.7*w, t, z), Vector3(-0.7*w, t, z), Vector3(-w, t-0.6, z) ]
-	shapes.color = Color(0.82, 0.83, 0.84)
-	shapes.add_loft([ ring.call(-half, 0.8*wide, top-0.5), ring.call(-half+1.3, wide, top), ring.call(half, wide, top) ] if is_front else [ ring.call(-half, wide, top), ring.call(half, wide, top) ])
-	var windows = 5 if is_front else 11
-	var step = (size[0]-3.2)/windows
+	var start = -half+room.cab
+	if room.cab > 0:
+		add_tram_cab(shapes, size, room)
+	shapes.color = FLOOR_GRAY
+	shapes.add_box(Vector3(0, 0.5*(room.low+room.floor), 0.5*(start+half)), Vector3(size[1], room.floor-room.low, half-start))
+	# The bottom of the roof is the ceiling
+	shapes.color = BODY
+	shapes.add_loft([ start, half ].map(func(z): return [ Vector3(-wide, room.eave, z), Vector3(wide, room.eave, z), Vector3(0.7*wide, top, z), Vector3(-0.7*wide, top, z) ]))
+	for column in get_columns(model):
+		var middle = 0.5*(column[0]+column[1])
+		var length = column[1]-column[0]
+		for side in [ -1, 1 ]:
+			var x = side*(wide-0.5*WALL)
+			for part in { "wall": [ [ room.floor, room.eave ] ], "window": [ [ room.floor, room.sill ], [ room.lintel, room.eave ] ], "door": [ [ room.door_top, room.eave ] ] }[column[2]]:
+				shapes.color = BODY
+				shapes.add_box(Vector3(x, 0.5*(part[0]+part[1]), middle), Vector3(WALL, part[1]-part[0], length))
+			if column[2] != "door":
+				shapes.color = TINT
+				shapes.add_box(Vector3(side*(wide+0.01), room.floor+0.4, middle), Vector3(0.03, 0.45, length))
+			if column[2] == "window":
+				add_pane(panes, Vector3(side*(wide-0.5*WALL), 0.5*(room.sill+room.lintel), middle), Vector2(length, room.lintel-room.sill))
+	add_seats(shapes, model)
+	for end in [ -1, 1 ] if room.cab == 0 else [ 1 ]:
+		add_gangway(shapes, end*half, end, wide, room)
+	for door in room.doors:
+		for z in [ -0.5*DOOR_WIDTH-0.12, 0.5*DOOR_WIDTH+0.12 ]:
+			for x in [ -POLE_OFFSET, POLE_OFFSET ]:
+				shapes.color = YELLOW
+				shapes.add_tube([ Vector3(x, room.floor, door+z), Vector3(x, room.eave, door+z) ], [ 0.022, 0.022 ], 5)
+		if has_doors:
+			for side in [ -1, 1 ]:
+				for leaf in [ -1, 1 ]:
+					shapes.frame = door_place(model, door, side, leaf, 0.0)
+					panes.frame = shapes.frame
+					add_door(shapes, panes, model)
+	shapes.frame = Transform3D.IDENTITY
+	panes.frame = Transform3D.IDENTITY
+
+# Lists the parts of both side walls from the front to the back with their start, their end, and whether they are a wall, a window or a door
+static func get_columns(model: String) -> Array:
+	var half = 0.5*CARS[model][0]
+	var room = INTERIORS[model]
+	var result = [ ]
+	var from = -half+room.cab
+	for door in room.doors+[ INF ]:
+		var to = min(door-0.5*DOOR_WIDTH, half)
+		var count = max(1, roundi((to-from)/WINDOW_STEP))
+		var step = (to-from)/count
+		for i in range(count):
+			var z = from+i*step
+			result.append_array([ [ z, z+0.5*PILLAR, "wall" ], [ z+0.5*PILLAR, z+step-0.5*PILLAR, "window" ], [ z+step-0.5*PILLAR, z+step, "wall" ] ])
+		if door < INF:
+			result.append([ to, to+DOOR_WIDTH, "door" ])
+			from = to+DOOR_WIDTH
+	return result
+
+static func add_pane(panes, center: Vector3, size: Vector2):
+	var corners = [ [ -0.5, -0.5 ], [ -0.5, 0.5 ], [ 0.5, 0.5 ], [ 0.5, -0.5 ] ].map(func(corner): return center+Vector3(0, corner[0]*size.y, corner[1]*size.x))
+	panes.add_face(corners, Vector3(0, center.y, center.z))
+
+# Rows of benches on both sides of the aisle, which hide the wheels of low cars
+static func add_seats(shapes, model: String):
+	var room = INTERIORS[model]
+	var half = 0.5*CARS[model][0]
+	var inner = 0.5*CARS[model][1]-WALL
+	var from = -half+room.cab+0.15
+	for door in room.doors+[ INF ]:
+		var to = min(door-0.5*DOOR_WIDTH-0.2, half-0.25)
+		var count = floori((to-from)/SEAT_STEP)
+		var step = (to-from)/max(count, 1)
+		for i in range(count):
+			for side in [ -1, 1 ]:
+				var x = 0.5*side*(AISLE+inner)
+				var z = from+i*step
+				shapes.color = SEAT_BLUE
+				shapes.add_box(Vector3(x, room.floor+0.4, z+0.28), Vector3(inner-AISLE, 0.12, 0.5))
+				shapes.add_box(Vector3(x, room.floor+0.72, z+0.56), Vector3(inner-AISLE, 0.75, 0.1))
+				shapes.color = FLOOR_GRAY
+				# Wheels reach into low cars
+				shapes.add_box(Vector3(x, room.floor+(0.17 if room.cab == 0 else 0.22), z+0.3), Vector3(inner-AISLE-0.1, 0.34, 0.4) if room.cab == 0 else Vector3(inner-AISLE+0.02, 0.45, step))
+		from = door+0.5*DOOR_WIDTH+0.2
+
+# A wall with an opening, and half of the bellows to the next car
+static func add_gangway(shapes, z: float, end: int, wide: float, room):
+	var opening = room.floor+2.05
+	shapes.color = BODY
 	for side in [ -1, 1 ]:
-		shapes.color = TINT
-		shapes.add_box(Vector3(side*wide, low+0.45, 0.6 if is_front else 0.0), Vector3(0.04, 0.5, size[0]-(1.4 if is_front else 0.1)))
+		shapes.add_box(Vector3(0.5*side*(wide+PASSAGE), 0.5*(room.floor+room.eave), z-0.04*end), Vector3(wide-PASSAGE, room.eave-room.floor, 0.08))
+	shapes.add_box(Vector3(0, 0.5*(opening+room.eave), z-0.04*end), Vector3(2.0*PASSAGE, room.eave-opening, 0.08))
+	shapes.color = BLACK
+	var middle = z+end*0.27*COUPLING
+	for side in [ -1, 1 ]:
+		shapes.add_box(Vector3(side*(PASSAGE+0.05), 0.5*(room.floor+opening), middle), Vector3(0.1, opening-room.floor+0.1, 0.54*COUPLING))
+	shapes.add_box(Vector3(0, opening+0.05, middle), Vector3(2.0*PASSAGE+0.2, 0.1, 0.54*COUPLING))
+	shapes.color = FLOOR_GRAY
+	shapes.add_box(Vector3(0, room.floor-0.05, middle), Vector3(2.0*PASSAGE+0.2, 0.1, 0.54*COUPLING))
+
+static func add_tram_cab(shapes, size, room):
+	var half = 0.5*size[0]
+	var wide = 0.5*size[1]
+	var top = size[2]
+	var ring = func(z, w, t): return [ Vector3(-w, room.low, z), Vector3(w, room.low, z), Vector3(w, t-0.6, z), Vector3(0.7*w, t, z), Vector3(-0.7*w, t, z), Vector3(-w, t-0.6, z) ]
+	shapes.color = BODY
+	shapes.add_loft([ ring.call(-half, 0.8*wide, top-0.5), ring.call(-half+1.3, wide, top), ring.call(-half+room.cab, wide, top) ])
+	shapes.color = GLASS
+	shapes.add_face([ Vector3(-0.72*wide, 1.75, -half-0.02), Vector3(0.72*wide, 1.75, -half-0.02), Vector3(0.72*wide, top-1.15, -half-0.02), Vector3(-0.72*wide, top-1.15, -half-0.02) ], Vector3(0, 2, 0))
+	for side in [ -1, 1 ]:
 		shapes.color = GLASS
-		for i in range(windows):
-			shapes.add_box(Vector3(side*wide, 2.55, -half+2.0+(i+0.5)*step), Vector3(0.05, 0.95, 0.78*step))
-	if is_front:
-		shapes.color = GLASS
-		shapes.add_face([ Vector3(-0.72*wide, 1.75, -half-0.02), Vector3(0.72*wide, 1.75, -half-0.02), Vector3(0.72*wide, top-1.15, -half-0.02), Vector3(-0.72*wide, top-1.15, -half-0.02) ], Vector3(0, 2, 0))
+		shapes.add_box(Vector3(side*wide, 0.5*(room.sill+room.lintel), -half+1.65), Vector3(0.03, room.lintel-room.sill, 0.5))
 		shapes.color = LAMP
-		for x in [ -1, 1 ]:
-			shapes.add_box(Vector3(0.6*x*wide, 1.1, -half), Vector3(0.3, 0.18, 0.1))
+		shapes.add_box(Vector3(0.6*side*wide, 1.1, -half), Vector3(0.3, 0.18, 0.1))
+
+# Returns where one of the two leaves of a door is in the space of its car. Side is 1 on the right and leaf is 1 at the back, and the door is open at 1
+static func door_place(model: String, door: float, side: int, leaf: int, open: float) -> Transform3D:
+	var out = 0.05*smoothstep(0.0, 0.2, open)
+	return Transform3D(Basis.IDENTITY, Vector3(side*(0.5*CARS[model][1]-0.5*WALL+out), INTERIORS[model].floor, door+leaf*DOOR_WIDTH*(0.25+0.48*open)))
+
+# One leaf of a sliding door, which stands on zero
+static func add_door(shapes, panes, model: String):
+	var room = INTERIORS[model]
+	var height = room.door_top-room.floor
+	var leaf = 0.5*DOOR_WIDTH
+	shapes.color = TINT
+	shapes.add_box(Vector3(0, 0.4, 0), Vector3(0.06, 0.8, leaf))
+	shapes.add_box(Vector3(0, height-0.1, 0), Vector3(0.06, 0.2, leaf))
+	for z in [ -0.5*leaf+0.05, 0.5*leaf-0.05 ]:
+		shapes.add_box(Vector3(0, 0.5*(height+0.6), z), Vector3(0.06, height-1.0, 0.1))
+	add_pane(panes, Vector3(0.01, 0.5*(height+0.6), 0), Vector2(leaf-0.2, height-1.0))
+
+static func door(model: String, material: Material) -> Mesh:
+	var shapes = Shapes.new()
+	var panes = Shapes.new()
+	add_door(shapes, panes, model)
+	return panes.commit(PANE, shapes.commit(material))
+
+# Closes the gangway at the first and last car
+static func end_door(model: String, material: Material) -> Mesh:
+	var shapes = Shapes.new()
+	shapes.color = TINT
+	shapes.add_box(Vector3(0, INTERIORS[model].floor+1.0, 0), Vector3(2.0*PASSAGE, 2.05, 0.06))
+	shapes.color = GLASS
+	shapes.add_box(Vector3(0, INTERIORS[model].floor+1.45, 0), Vector3(0.5, 0.7, 0.08))
+	return shapes.commit(material)
