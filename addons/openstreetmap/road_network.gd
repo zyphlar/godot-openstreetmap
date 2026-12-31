@@ -189,6 +189,7 @@ static func build(ways: Array, nodes: Dictionary, node_tags: Dictionary, rect: R
 	Garages.build(network, pieces, buildings, rect, scale, terrain)
 	network.tunnel_areas = Passages.build(network, pieces, junctions, nodes, buildings, scale, func(piece, i, offset): return height_at(piece, piece.s[i], offset) if piece.is_raised else 0.0)
 	var rails = Railways.make_pieces(railways, nodes, elevations, pieces, rect, scale, terrain, node_tags)
+	Passages.open_for_rails(network, rails, buildings, scale)
 	Railways.add_crossings(network, pieces, rails, node_tags, scale, drive_on_left)
 	_add_decks(network, pieces+rails, raised+rails.filter(func(piece): return piece.is_raised), creeks, scale, bridges, rect, terrain)
 	_open_ground(network, pieces, junctions, nodes, raised, rect, scale, terrain, Garages.add_rooms(network, map_ways, nodes, pieces, rect, scale, terrain))

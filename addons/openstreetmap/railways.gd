@@ -34,6 +34,7 @@ const STREET_LENGTH = 40.0
 const MIN_ANGLE = 0.25
 const MAX_ARM = 11.0
 const STATION_DISTANCE = 160.0
+const TRUNK_DISTANCE = 2.4
 
 # Lists the places where passenger trains stop with their names. Stations are often mapped beside the track, and stops on it
 static func find_stops(map: Dictionary, scale: float) -> Array:
@@ -76,7 +77,7 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 	var station_ways = _find_station_ways(ways, node_tags)
 	var grid = Network._segment_grid(road_pieces, Network.CELL*scale) if !ways.is_empty() else { }
 	for way in ways:
-		if way.tags.get("tunnel", "no") != "no" or way.tags.get("indoor", "no") == "yes":
+		if !(way.tags.get("tunnel", "no") in [ "no", "building_passage" ]) or way.tags.get("indoor", "no") == "yes":
 			continue
 		var refs = [ ]
 		for ref in way.refs:
@@ -117,6 +118,13 @@ static func make_pieces(ways: Array, nodes: Dictionary, elevations: Dictionary, 
 		for i in range(piece.s.size()-1):
 			piece.embedded.append(1 if _is_on_road(0.5*(piece.positions[i]+piece.positions[i+1]), 0.5*(piece.heights[i]+piece.heights[i+1]), grid, scale) else 0)
 	return pieces
+
+# Returns the places of trees and other narrow things that leave room for trains
+static func find_clear(tracks: Array, places: Array, scale: float) -> Array:
+	if tracks.is_empty():
+		return places
+	var grid = Network._segment_grid(tracks, Network.CELL*scale)
+	return places.filter(func(p): return !grid.get(Vector2i((p/(Network.CELL*scale)).floor()), [ ]).any(func(entry): return Geometry2D.get_closest_point_to_segment(p, entry[0].positions[entry[1]], entry[0].positions[entry[1]+1]).distance_to(p) < TRUNK_DISTANCE*scale))
 
 static func _speed_of(tags) -> float:
 	var limit = tags.get("maxspeed", "")

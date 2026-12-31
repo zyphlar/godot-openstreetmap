@@ -612,6 +612,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	network.stops = stops.filter(func(stop): return rect.has_point(stop.position))
 	network.platforms = Platforms.find(network, map, nodes, stops, rect, scale, buildings, hills)
 	Platforms.open_walls(network.decks, network.platforms.slabs, scale)
+	trees = Railways.find_clear(network.tracks, trees, scale)
 	for list in [ trees, rocks, post_boxes, fountains ]:
 		for i in range(list.size()-1, -1, -1):
 			if network.tunnel_areas.any(func(area): return Geometry2D.is_point_in_polygon(list[i], area)):

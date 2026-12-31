@@ -25,6 +25,8 @@ const PUMP_SPACING = 7.0
 const ROW_SPACING = 7.5
 const POST_SPACING = 8.0
 const MAX_POSTS = 16
+# Distance from the middle of a track, in meters
+const TRACK_ROOM = 2.4
 # Pumps move by one of these when a road is in the way
 const SHIFTS = [ Vector2(0, 0), Vector2(0, 1.5), Vector2(0, -1.5), Vector2(0, 3), Vector2(0, -3), Vector2(2.5, 0), Vector2(-2.5, 0), Vector2(2.5, 2), Vector2(-2.5, 2), Vector2(2.5, -2), Vector2(-2.5, -2) ]
 const PAVED_AROUND = 6.0
@@ -58,6 +60,9 @@ static func prepare(outlines: Array, ways: Dictionary, nodes: Dictionary, node_t
 	for outline in outlines:
 		var tags = outline.tags
 		var type = Heights.building_type(tags)
+		for part in outline.parts:
+			if Heights.building_type(part.tags) in Heights.WALLLESS and !part.has("landmark"):
+				part.landmark = { kind = "roof" }
 		if is_control_tower(tags) and outline.parts.is_empty():
 			_make_tower(outline)
 		elif type == "roof" and outline.parts.is_empty():
@@ -250,6 +255,8 @@ static func furnish(buildings: Array, network: Dictionary, scale: float) -> Arra
 	var result = [ ]
 	var cell = 12.0*scale
 	var grid = null
+	var track_grid = null
+	var solid = [ ]
 	for building in buildings:
 		var landmark = building.get("landmark")
 		if landmark == null:
@@ -262,9 +269,15 @@ static func furnish(buildings: Array, network: Dictionary, scale: float) -> Arra
 			continue
 		if grid == null:
 			grid = Network._segment_grid(network.pieces, cell)
+			track_grid = Network._segment_grid(network.tracks, cell)
+			solid = buildings.filter(func(other): return other.bottom < 1.0*scale)
+		var bounds = Network._box(building.points)
+		var beside = solid.filter(func(other): return !is_same(other, building) and bounds.intersects(Network._box(other.points)))
+		# Posts and pumps leave room for trains, and roofs over other buildings need none there
+		var is_blocked = func(p): return track_grid.get(Vector2i((p*scale/cell).floor()), [ ]).any(func(entry): return Geometry2D.get_closest_point_to_segment(p*scale, entry[0].positions[entry[1]], entry[0].positions[entry[1]+1]).distance_to(p*scale) < TRACK_ROOM*scale) or beside.any(func(other): return Geometry2D.is_point_in_polygon(p*scale, other.points))
 		# Aisles between the pumps are mapped as roads that look wider than they are
-		var is_beside_aisles = func(p, _reach): return !grid.get(Vector2i((p*scale/cell).floor()), [ ]).any(func(entry): return _is_on_aisle(entry, p*scale, scale))
-		var is_free = func(p, reach): return [ Vector2.ZERO, Vector2(reach, 0), Vector2(-reach, 0), Vector2(0, reach), Vector2(0, -reach) ].all(func(offset): return !Barriers._is_on_lanes((p+offset)*scale, grid, cell, network, scale))
+		var is_beside_aisles = func(p, _reach): return !is_blocked.call(p) and !grid.get(Vector2i((p*scale/cell).floor()), [ ]).any(func(entry): return _is_on_aisle(entry, p*scale, scale))
+		var is_free = func(p, reach): return !is_blocked.call(p) and [ Vector2.ZERO, Vector2(reach, 0), Vector2(-reach, 0), Vector2(0, reach), Vector2(0, -reach) ].all(func(offset): return !Barriers._is_on_lanes((p+offset)*scale, grid, cell, network, scale))
 		var polygon = PackedVector2Array(Array(building.points).map(func(p): return p/scale))
 		var parts = _pumps(polygon, building.bottom/scale, [ is_free, is_beside_aisles ]) if landmark.kind == "fuel" else _posts(polygon, building.bottom/scale, is_free)
 		if parts.is_empty():

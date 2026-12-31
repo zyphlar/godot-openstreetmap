@@ -113,7 +113,7 @@ City streets go down to their tunnels on ramps between two walls, and everything
 
 - `elevation.gd` picks the tunnels to draw with `MAX_TUNNEL`, because streets above a long one would all go up. `LEVEL_TUNNELS` lists the roads that stay on the ground, and `maxheight` sets how deep the others go.
 - `cuttings.gd` opens the ground above ramps. Tiles without any keep a plain square.
-- `passages.gd` works out the walls and ceilings when a tile is converted. It also opens buildings where a road runs through, such as `tunnel=building_passage`.
+- `passages.gd` works out the walls and ceilings when a tile is converted. It also opens buildings where a road runs through, such as `tunnel=building_passage`. Tracks get an opening that trains fit through, and buildings or roofs that are too low for them become higher.
 - `bridges.tscn` draws tunnels and passages, and `collider.tscn` makes them solid together with the bridges.
 
 ### Railways

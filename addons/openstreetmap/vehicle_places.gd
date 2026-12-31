@@ -11,18 +11,38 @@ const MAX_TRAINS = 2
 const MIN_TRACK = { "rail": 70.0, "light_rail": 45.0, "tram": 45.0, "subway": 45.0 }
 # Trains fill this part of their track at most
 const TRACK_PART = 0.8
+# Trains leave this much room at switches and roads, and stand on parts of a track that are longer than the last one, in meters
+const SWITCH_ROOM = 28.0
+const ROAD_ROOM = 14.0
+const SHORTEST = 25.0
 
 static func build(network: Dictionary, rect: Rect2, scale: float) -> Array:
 	var result = [ ]
 	_add_trains(result, network.tracks, rect, scale)
 	return result
 
-# The tile with the middle of a track has its train
+# The tile with the middle of the free part of a track has its train
 static func _add_trains(result: Array, tracks: Array, rect: Rect2, scale: float):
 	var candidates = tracks.filter(func(track): return !track.is_main and TRACK_SHARES.has(track.service) and MIN_TRACK.has(track.kind) and hash(track.way)%TRACK_SHARES[track.service] == 0 and !track.is_bridge and track.length > MIN_TRACK[track.kind]*scale)
-	candidates = candidates.filter(func(track): return rect.has_point(Network.point_at(track, 0.5*track.length, 0.0)))
-	candidates.sort_custom(func(a, b): return a.length > b.length)
-	for track in candidates.slice(0, MAX_TRAINS):
-		var middle = 0.5*track.length
+	var places = candidates.map(func(track): return [ track, _free_part(track, scale) ])
+	places = places.filter(func(place): return place[1].y-place[1].x > SHORTEST*scale and rect.has_point(Network.point_at(place[0], 0.5*(place[1].x+place[1].y), 0.0)))
+	places.sort_custom(func(a, b): return a[0].length > b[0].length)
+	for place in places.slice(0, MAX_TRAINS):
+		var track = place[0]
+		var middle = 0.5*(place[1].x+place[1].y)
 		var direction = (Network.point_at(track, middle+scale, 0.0)-Network.point_at(track, middle-scale, 0.0)).normalized()
-		result.append({ kind = "train", position = Network.point_at(track, middle, 0.0), direction = direction, id = "train/way/%s" % track.way, track = track.kind, length = TRACK_PART*track.length })
+		result.append({ kind = "train", position = Network.point_at(track, middle, 0.0), direction = direction, id = "train/way/%s" % track.way, track = track.kind, length = min(place[1].y-place[1].x, TRACK_PART*track.length) })
+
+# Returns the longest part of a track away from switches and roads, where a train is in nobody's way
+static func _free_part(track, scale: float) -> Vector2:
+	var taken = track.nodes.map(func(node): return Vector2(node[0]-SWITCH_ROOM*scale, node[0]+SWITCH_ROOM*scale))
+	taken.append_array(track.shared_nodes.map(func(node): return Vector2(node[0]-ROAD_ROOM*scale, node[0]+ROAD_ROOM*scale)))
+	taken.append(Vector2(track.length, track.length))
+	taken.sort()
+	var best = Vector2.ZERO
+	var from = 0.0
+	for part in taken:
+		if part.x-from > best.y-best.x:
+			best = Vector2(from, part.x)
+		from = max(from, part.y)
+	return best

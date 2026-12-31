@@ -26,6 +26,8 @@ const MAX_ON_ROAD = 4.0
 const SUPPORT_REACH = 12.0
 const SUPPORT_GAP = 0.9
 const PYLON_HEIGHT = 6.0
+# Roofs higher than this stay open below, in meters
+const OPEN_HEIGHT = 2.0
 
 # Literal buildings get one level and a flat roof where OSM has no tags, and the color callable takes tags, either building or roof, and a kind with a seed.
 static func build(ways: Dictionary, relations: Array, nodes: Dictionary, rect: Rect2, scale: float, literal: bool, pitched_houses: bool, get_color: Callable, terrain = null, decks = null, node_tags = { }) -> Array:
@@ -148,6 +150,10 @@ static func _with_house_roof(tags: Dictionary, outer: PackedVector2Array) -> Dic
 # Heights of a part or outline when its roof shape doesn't matter
 static func _plain_heights(tags, building_tags, literal) -> Dictionary:
 	return Heights.resolve(tags, building_tags, "flat", 10.0, 0.0, 1 if literal else 3)
+
+# Tells whether a part only stands on posts
+static func is_open_roof(tags: Dictionary) -> bool:
+	return Heights.building_type(tags) in Heights.WALLLESS
 
 static func _has_ground_parts(outline, literal) -> bool:
 	return outline.parts.any(func(part): return _plain_heights(part.tags, outline.tags, literal).bottom < 0.5)
@@ -322,6 +328,9 @@ static func _add_remainder(result, outline, tile, scale, literal, get_color):
 		if heights.bottom < 0.5:
 			cutters.append_array(Geometry2D.offset_polygon(part.outer, 0.05))
 			lowest = min(lowest, heights.eave)
+		elif is_open_roof(part.tags) and heights.bottom > OPEN_HEIGHT:
+			# People, cars and trains use the space below
+			cutters.append_array(Geometry2D.offset_polygon(part.outer, 0.05))
 	var holes = [ ]
 	for cutter in cutters:
 		var remaining = [ ]
