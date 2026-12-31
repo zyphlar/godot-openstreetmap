@@ -19,7 +19,6 @@ Hills work behind the project setting `openstreetmap/terrain`, which is off by d
 - Places below sea level end up at sea level, because the pictures also contain the floor of the sea. Telling both apart needs the coastline, and neighboring tiles have to agree on it.
 
 ## Flight controls
-- Helipads should always be flat and level
 - The up/down controls separate from the D-pad should look llike what they do (throttle, elevation, etc)
 - Find out why people and planes seem less nimble when they turn left than when they turn right, with the joystick straight to the side (90 degrees). The code treats both sides the same at first sight, so look at the touch stick too, whose left side is close to the edge of the screen.
 - Put hang gliders on the tallest points in about 100 kilometers.

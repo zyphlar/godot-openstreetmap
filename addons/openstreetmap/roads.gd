@@ -170,7 +170,7 @@ func build(data) -> Mesh:
 	return result
 
 func add_pad(pad, terrain):
-	is_bridge = pad.roof > 0
+	is_bridge = pad.roof > 0 or pad.has("level")
 	ground = base_height
 	var first = vertices.size()
 	height = base_height+PAD_LAYER
@@ -181,9 +181,15 @@ func add_pad(pad, terrain):
 		height = base_height+PAD_MARKING_LAYER
 		for line in pad.lines:
 			add_line(line.from, line.to, line.width, YELLOW if line.is_yellow else WHITE)
-	# Roofs are level, and everything else follows the ground
+	# Roofs and level pads have one height, and everything else follows the ground
 	for i in range(first, vertices.size()) if is_bridge else [ ]:
-		vertices[i].y += pad.roof+ROOF_GAP*scale_factor-terrain.ground_at(Vector2(vertices[i].x, vertices[i].z))
+		vertices[i].y += pad.get("level", pad.roof+ROOF_GAP*scale_factor)-terrain.ground_at(Vector2(vertices[i].x, vertices[i].z))
+	height = base_height+PAD_LAYER
+	var skirt = pad.get("skirt", PackedVector3Array())
+	for i in range(0, skirt.size(), 3):
+		var places = range(3).map(func(k): return Vector2(skirt[i+k].x, skirt[i+k].z))
+		var raises = range(3).map(func(k): return skirt[i+k].y-terrain.ground_at(places[k]))
+		add_triangle(places[0], places[1], places[2], SURFACES[pad.surface], Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector3(raises[0], raises[1], raises[2]))
 
 # The first two corners are where cars drive in, and drivers see the symbol upright from there
 func add_wheelchair(points: PackedVector2Array):

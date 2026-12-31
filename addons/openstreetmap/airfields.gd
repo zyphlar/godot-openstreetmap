@@ -7,11 +7,14 @@ const Geometry = preload("res://addons/openstreetmap/global/geometry.gd")
 const Heights = preload("res://addons/openstreetmap/thirdparty/osm2world/heights.gd")
 const Parking = preload("res://addons/openstreetmap/parking.gd")
 const RoadNetwork = preload("res://addons/openstreetmap/road_network.gd")
+const Skirts = preload("res://addons/openstreetmap/skirts.gd")
 
 # Usual widths in meters for lines without one, and a higher order covers the others
 const PAVED = { "runway": { width = 30.0, order = 2 }, "taxiway": { width = 15.0, order = 1 } }
 const SOFT_SURFACES = [ "grass", "dirt", "earth", "ground", "sand", "snow", "ice", "water" ]
 const PAD_RADIUS = 7.0
+# Pads on ground that differs by more than this many meters become level discs with a slope around them
+const PAD_STEP = 0.03
 # Markings in meters
 const DASH = 36.0
 const DASH_GAP = 24.0
@@ -38,7 +41,7 @@ const STROKES = {
 }
 
 # Returns lots for the road network, lines with their ends, width and color, pads, and a helicopter with its position, direction and id for every helipad
-static func build(ways: Dictionary, relations: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, buildings: Array) -> Dictionary:
+static func build(ways: Dictionary, relations: Array, nodes: Dictionary, node_tags: Dictionary, rect: Rect2, scale: float, buildings: Array, terrain = null) -> Dictionary:
 	var result = { lots = [ ], field_lines = [ ], pads = [ ], vehicles = [ ] }
 	for relation in relations:
 		if relation.tags.get("aeroway", "") == "apron" and !_is_soft(relation.tags):
@@ -51,14 +54,14 @@ static func build(ways: Dictionary, relations: Array, nodes: Dictionary, node_ta
 		var kind = way.tags.get("aeroway", "")
 		var is_closed = way.refs.size() > 3 and way.refs[0] == way.refs[-1]
 		if is_closed and kind == "helipad":
-			_add_helipad(result, center_of(way.refs.slice(1), nodes), "way/"+str(way.get("id", "")), way.tags, rect, scale, buildings)
+			_add_helipad(result, center_of(way.refs.slice(1), nodes), "way/"+str(way.get("id", "")), way.tags, rect, scale, buildings, terrain)
 		elif is_closed and kind == "apron" and !_is_soft(way.tags):
 			Parking._add_lot(result.lots, [ ], way.refs, [ ], way.tags, nodes, rect, scale)
 		elif !is_closed and PAVED.has(kind) and way.refs.size() > 1:
 			_add_strip(result, way, kind, nodes, rect, scale, runways)
 	for id in node_tags:
 		if node_tags[id].get("aeroway", "") == "helipad":
-			_add_helipad(result, nodes[id], "node/"+str(id), node_tags[id], rect, scale, buildings)
+			_add_helipad(result, nodes[id], "node/"+str(id), node_tags[id], rect, scale, buildings, terrain)
 	return result
 
 static func _is_soft(tags: Dictionary) -> bool:
@@ -184,8 +187,8 @@ static func runway_number(ref: String, ahead: Vector2) -> String:
 			return number
 	return ""
 
-# Pads lie on top of roads, taxiways and roofs
-static func _add_helipad(result: Dictionary, center: Vector2, id: String, tags: Dictionary, rect: Rect2, scale: float, buildings: Array):
+# Pads lie on top of roads, taxiways and roofs. Level ones have their height above the sea and the triangles of their slope
+static func _add_helipad(result: Dictionary, center: Vector2, id: String, tags: Dictionary, rect: Rect2, scale: float, buildings: Array, terrain):
 	if !rect.has_point(center) or result.vehicles.any(func(other): return other.position.distance_to(center) < 2.0*PAD_RADIUS*scale):
 		return
 	result.vehicles.append({ kind = "helicopter", position = center, direction = Vector2.UP, id = "helicopter/"+id })
@@ -203,4 +206,27 @@ static func _add_helipad(result: Dictionary, center: Vector2, id: String, tags: 
 		lines.append({ from = center.lerp(circle[i-1], 0.92), to = center.lerp(circle[i], 0.92), width = 0.3*scale, is_yellow = true })
 	for stroke in [ [ -1.3, -2.0, -1.3, 2.0 ], [ 1.3, -2.0, 1.3, 2.0 ], [ -1.3, 0.0, 1.3, 0.0 ] ]:
 		lines.append({ from = center+scale*Vector2(stroke[0], stroke[1]), to = center+scale*Vector2(stroke[2], stroke[3]), width = 0.6*scale, is_yellow = false })
-	result.pads.append({ circle = circle, lines = lines, surface = RoadNetwork.surface_of(tags, "footway"), roof = roof })
+	var pad = { circle = circle, lines = lines, surface = RoadNetwork.surface_of(tags, "footway"), roof = roof }
+	if terrain != null and roof < 0:
+		_level_pad(pad, center, scale, terrain)
+	result.pads.append(pad)
+
+static func _level_pad(pad: Dictionary, center: Vector2, scale: float, terrain):
+	var heights = [ 0.0, 0.35, 0.7, 1.0 ].reduce(func(sum, share): return sum+Array(pad.circle).map(func(p): return terrain.ground_at(center.lerp(p, share))), [ ])
+	if heights.max()-heights.min() < PAD_STEP*scale:
+		return
+	pad.level = heights.max()+PAD_STEP*scale
+	var tops = PackedFloat32Array()
+	tops.resize(pad.circle.size())
+	tops.fill(pad.level)
+	pad.skirt = Skirts.build(pad.circle, tops, terrain, scale, func(_p): return true)
+
+# Returns triangles that aircraft stand on
+static func collision_faces(pads: Array) -> PackedVector3Array:
+	var faces = PackedVector3Array()
+	for pad in pads:
+		if pad.has("level"):
+			for i in Geometry2D.triangulate_polygon(pad.circle):
+				faces.append(Vector3(pad.circle[i].x, pad.level, pad.circle[i].y))
+			faces.append_array(pad.skirt)
+	return faces

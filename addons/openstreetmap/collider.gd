@@ -8,6 +8,7 @@ const Bridges = preload("res://addons/openstreetmap/bridges.gd")
 const Terrain = preload("res://addons/openstreetmap/terrain.gd")
 const Passages = preload("res://addons/openstreetmap/passages.gd")
 const Barriers = preload("res://addons/openstreetmap/barriers.gd")
+const Airfields = preload("res://addons/openstreetmap/airfields.gd")
 const Platforms = preload("res://addons/openstreetmap/platforms.gd")
 
 # Tiles overlap a little to leave no seams between them
@@ -42,7 +43,7 @@ func update_data(data):
 
 # Tiles call this outside the main thread, so it only returns the faces
 func build(data) -> Dictionary:
-	return { ground = ground_faces(data.road_network, data.terrain), bridges = Bridges.collision_faces(data.road_network, data.terrain) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data)+Barriers.collision_faces(data.road_network.barriers, data.terrain, data.road_network.scale)+Platforms.collision_faces(data.road_network.platforms, data.terrain, data.road_network.scale) if walls else PackedVector3Array(), roofs = roof_faces(data.buildings) if walls else PackedVector3Array() }
+	return { ground = ground_faces(data.road_network, data.terrain), bridges = Bridges.collision_faces(data.road_network, data.terrain) if bridges else PackedVector3Array(), walls = wall_faces(data.buildings)+artwork_faces(data)+Barriers.collision_faces(data.road_network.barriers, data.terrain, data.road_network.scale)+Platforms.collision_faces(data.road_network.platforms, data.terrain, data.road_network.scale)+Airfields.collision_faces(data.road_network.pads) if walls else PackedVector3Array(), roofs = roof_faces(data.buildings) if walls else PackedVector3Array() }
 
 # Returns no triangles for flat tiles without openings and water
 static func ground_faces(network: Dictionary, terrain) -> PackedVector3Array:

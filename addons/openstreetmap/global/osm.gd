@@ -5,7 +5,7 @@ const TILE_SIZE = 256 * 156412.0 / (1 << ZOOM)
 
 const TWM_ID      = 7938
 # Increase this whenever the tile layout changes and cached tiles will be rebuilt
-const TWM_VERSION = 56
+const TWM_VERSION = 57
 
 # White with zero alpha marks a building part that has no color or material in OSM
 const UNKNOWN_COLOR = Color(1, 1, 1, 0)
@@ -628,7 +628,7 @@ func gen_twm(in_file, out_file, x, y) -> bool:
 	var cars = parking.cars
 	parking.erase("cars")
 	network.merge(parking)
-	var airfields = Airfields.build(map.ways, map.relations, nodes, map.node_tags, rect, scale, buildings)
+	var airfields = Airfields.build(map.ways, map.relations, nodes, map.node_tags, rect, scale, buildings, hills)
 	network.lots.append_array(airfields.lots)
 	network.field_lines = airfields.field_lines
 	network.pads = airfields.pads
