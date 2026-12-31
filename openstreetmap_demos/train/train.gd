@@ -20,8 +20,8 @@ const VIEW = 450.0
 # Trains can't take a switch any more when it's closer than this
 const SWITCH_ROOM = 6.0
 const MAX_WAGONS = 7
-# Trains closer than this to the middle of the track are in the way, in meters
-const TRAIN_ROOM = 2.4
+# Free track that stays between two trains, in scene units
+const GAP = 7.0
 # The camera stays this far behind the locomotive and above it, and larger numbers make the train smaller on the screen
 const VIEW_DISTANCE = 42.0
 const VIEW_HEIGHT = 19.0
@@ -47,7 +47,9 @@ var scale_factor = 1.0
 var cars = [ ]
 var sounds = null
 # Places of other trains, which must not overlap with this one
-var others = [ ]
+var others = { }
+# Tells the player that another train stopped this one
+var is_held = false
 
 func _init():
 	sync_to_physics = false
@@ -202,9 +204,14 @@ func _physics_process(delta):
 	else:
 		speed = move_toward(speed, MAX_SPEED*scale_factor if drive > 0 else -MAX_BACK_SPEED*scale_factor, ACCELERATION*abs(drive)*units)
 	# Tracks end somewhere, and the train stops there and before other trains by itself
-	if Engine.get_physics_frames()%6 == 0 and speed != 0:
+	if Engine.get_physics_frames()%6 == 0 and (speed != 0 or is_driven):
 		others = find_others()
-	var rooms = [ min(head-length, find_room(head-length, -1)), min(route.length()-head, find_room(head, 1)) ].map(func(room): return sqrt(2.0*BRAKING*scale_factor*max(room-1.0, 0.0)))
+	var free = [ find_room(-1), find_room(1) ]
+	# Trains that already touch may go apart
+	if free == [ 0.0, 0.0 ] and route.find_train(head-length, head, others, scale_factor) < INF:
+		free = [ INF, INF ]
+	is_held = free[1 if drive > 0 else 0] < 2.0 if drive != 0 else is_held and abs(speed) < 0.1
+	var rooms = [ min(head-length, free[0]), min(route.length()-head, free[1]) ].map(func(room): return sqrt(2.0*BRAKING*scale_factor*max(room-1.0, 0.0)))
 	speed = clamp(speed, -rooms[0], rooms[1])
 	head += speed*delta
 	put_on_rails()
@@ -212,27 +219,36 @@ func _physics_process(delta):
 	if is_driven:
 		map.set_center(Vector2(position.x, position.z))
 
-# Lists places along the parked trains nearby
-func find_others() -> Array:
-	var result = [ ]
-	for train in get_tree().get_nodes_in_group(Trains.DRIVEN):
-		if train != self and train.route != null and train.position.distance_to(position) < 2.0*VIEW:
-			for at in range(0, int(train.length)+1, 4):
-				result.append(train.route.place_at(train.head-at))
-	return result
+# Lists where the train is, and the track that it needs to stop, for the other trains
+func get_places() -> Array:
+	if route == null:
+		return [ ]
+	var braking = 0.5*speed*speed/(BRAKING*scale_factor)
+	return route.list_places(head-length-(braking if speed < 0 else 0.0), head+(braking if speed > 0 else 0.0), speed)
+
+# Lists the track that the player will probably use next, and trains without one choose another way
+func get_planned() -> Array:
+	if route == null or !is_driven or abs(speed) < 0.5:
+		return get_places()
+	return route.list_places(head-length-(VIEW if speed < 0 else 0.0), head+(VIEW if speed > 0 else 0.0), speed)
+
+func find_others() -> Dictionary:
+	var places = [ ]
+	for train in get_tree().get_nodes_in_group(Trains.DRIVEN)+get_tree().get_nodes_in_group(Trains.SCHEDULED):
+		if train != self:
+			places.append_array(train.get_places())
+	return Route.make_grid(places.filter(func(place): return place[0].distance_to(position) < 2.0*VIEW), scale_factor)
 
 # Returns how far the track is free from one end of the train, where side is 1 at the front
-func find_room(from: float, side: int) -> float:
-	if others.is_empty() or speed*side <= 0:
-		return INF
-	var reach = 0.5*speed*speed/(BRAKING*scale_factor)+12.0
-	var end = route.place_at(from)
-	var near = others.filter(func(place): return place.distance_to(end) < reach+4.0)
-	for ahead in range(0, int(reach), 2) if !near.is_empty() else [ ]:
-		var place = route.place_at(from+side*ahead)
-		if near.any(func(other): return other.distance_to(place) < TRAIN_ROOM*scale_factor):
-			return ahead-2.0
-	return INF
+func find_room(side: int) -> float:
+	var end = head if side > 0 else head-length
+	var reach = 0.5*speed*speed/(BRAKING*scale_factor)+GAP+15.0
+	var at = route.find_train(end, end+side*reach, others, scale_factor)
+	return max(abs(at-end)-GAP, 0.0) if at != INF else INF
+
+# The HUD shows these lines
+func get_notice() -> Array:
+	return [ "Another train is ahead", "Wait or go back" ] if is_held else [ ]
 
 func put_on_rails():
 	for car in cars:

@@ -11,6 +11,13 @@ const MIN_COSINE = 0.9
 # Tracks that turn by nearly the same angle are the same one, in radians
 const SAME_TURN = 0.015
 
+# Places of trains are this far apart, in scene units
+const SPACING = 3.0
+# Trains whose tracks are closer than this to each other would touch, in meters
+const TRAIN_ROOM = 2.6
+# Tracks on another level than this don't matter, in scene units
+const LEVEL_ROOM = 4.0
+
 var points = PackedVector3Array()
 var lengths = PackedFloat32Array()
 # Distances and OSM nodes of the crossings
@@ -49,6 +56,74 @@ func reverse():
 	lengths = Lanes.lengths_of(points)
 	nodes = _reversed(nodes.map(func(node): return [ whole-node[0], node[1] ]))
 	joints = _reversed(joints.map(func(joint): return whole-joint))
+
+func copy():
+	var result = get_script().new()
+	for key in [ "points", "lengths", "nodes", "joints", "visited" ]:
+		result.set(key, get(key).duplicate())
+	return result
+
+# Lists places on the route as pairs of a position and the direction and speed of the train there
+func list_places(from: float, to: float, speed: float = 0.0) -> Array:
+	var result = [ ]
+	var last = min(to, length())
+	var at = max(from, 0.0)
+	while at < last+SPACING:
+		result.append([ place_at(min(at, last)), speed*direction_at(min(at, last)) ])
+		at += SPACING
+	return result
+
+# Sorts the places of trains for find_train
+static func make_grid(places: Array, scale: float) -> Dictionary:
+	var room = TRAIN_ROOM*scale+SPACING
+	var grid = { }
+	for place in places:
+		var cells = { }
+		for corner in [ Vector2(-1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 1) ]:
+			cells[Vector2i(((Vector2(place[0].x, place[0].z)+room*corner)/(2.0*room)).floor())] = true
+		for cell in cells:
+			if !grid.has(cell):
+				grid[cell] = [ ]
+			grid[cell].append(place)
+	return grid
+
+# Returns the first distance between two places where a train is in the way, or INF. Pass true to skip trains that go in the same direction, and the second distance may be the smaller one
+func find_train(from: float, to: float, grid: Dictionary, scale: float, is_only_oncoming: bool = false) -> float:
+	if grid.is_empty():
+		return INF
+	var room = TRAIN_ROOM*scale
+	var side = 1.0 if to > from else -1.0
+	from = clamp(from, 0.0, length())
+	to = clamp(to, 0.0, length())
+	for i in range(floori(abs(to-from)/SPACING)+1):
+		var at = from+side*SPACING*i
+		var place = place_at(at)
+		var near = grid.get(Vector2i((Vector2(place.x, place.z)/(2.0*(room+SPACING))).floor()))
+		if near == null:
+			continue
+		var ahead = direction_at(at)
+		for other in near:
+			var way = other[0]-place
+			if abs(way.y) < LEVEL_ROOM and abs(way.x*ahead.x+way.z*ahead.z) < 0.55*SPACING and abs(way.x*ahead.z-way.z*ahead.x) < room and !(is_only_oncoming and other[1].dot(ahead)*side > 1.0):
+				return at
+	return INF
+
+# Takes another track at one of the switches after a distance that leads around the trains in the way. Returns false when there's none
+func take_detour(tiles: Array, after: float, reach: float, wanted_length: float, grid: Dictionary, scale: float, accepts: Callable) -> bool:
+	var blocked = find_train(after, after+reach, grid, scale, true)
+	var switches = joints.filter(func(joint): return joint > after and joint < blocked)
+	switches.reverse()
+	for joint in switches:
+		for option in find_next(tiles, place_at(joint), direction_at(joint-1.5)).filter(func(option): return !visited.has(option.rail.id) and accepts.call(option.rail)):
+			var other = copy()
+			other.cut(joint)
+			other.add(option.rail, option.origin, option.forward)
+			other.extend(tiles, wanted_length, func(rail): return accepts.call(rail) and !other.visited.has(rail.id))
+			if other.find_train(after, after+reach, grid, scale, true) == INF and other.length() > min(blocked, joint+100.0):
+				for key in [ "points", "lengths", "nodes", "joints", "visited" ]:
+					set(key, other.get(key))
+				return true
+	return false
 
 # Forgets everything after a joint, and another track can follow there
 func cut(distance: float):

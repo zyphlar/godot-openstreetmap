@@ -554,7 +554,7 @@ func is_car_coming(user) -> bool:
 func find_obstacles() -> Array:
 	return get_tree().get_nodes_in_group(OBSTACLES).filter(func(node): return node is Node3D and node.is_inside_tree()).map(func(node):
 		var is_person = node is CharacterBody3D
-		return { place = to_local(node.global_position), size = Vector2(0.8, 0.8) if is_person else Vector2(2.0, 4.8) })
+		return { place = to_local(node.global_position), size = Vector2(0.8, 0.8) if is_person else Vector2(2.0, 4.8), is_train = node.is_in_group(Trains.DRIVEN) })
 
 # Returns the speed that keeps a gap to everything ahead
 func find_gap(user, obstacles: Array) -> float:
@@ -568,10 +568,10 @@ func find_gap(user, obstacles: Array) -> float:
 		if along > 0 and along < 60 and abs(way.y) < 3.0 and abs(way.cross(ahead).y) < 0.5*(user.width+obstacle.size.x)+0.3:
 			limit = min(limit, speed_before(along-0.5*(user.length+obstacle.size.y)-GAP))
 	for place in trains.street_places if trains != null else [ ]:
-		var way = place-middle
+		var way = place[0]-middle
 		var along = way.dot(ahead)
 		if along > 0 and along < 60 and abs(way.y) < 3.0 and abs(way.cross(ahead).y) < 0.5*user.width+TRAM_ROOM:
-			limit = min(limit, speed_before(along-0.5*user.length-TRAM_ROOM-GAP, trains.speed*max(0.0, ahead.dot(trains.get_direction()))))
+			limit = min(limit, speed_before(along-0.5*user.length-TRAM_ROOM-GAP, max(0.0, ahead.dot(place[1]))))
 	if user.kind == Lanes.PEDESTRIAN:
 		return limit
 	# Whoever leaves an ending lane lets the others go first

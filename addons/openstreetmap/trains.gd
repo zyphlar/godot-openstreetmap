@@ -47,6 +47,15 @@ const USER_DISTANCE = 2.9
 const PERSON_SPACE = 1.6
 # After this many seconds a train ignores the road users in its way for a while
 const PATIENCE = 14.0
+# After this many seconds behind another train or anything else that stays, trains back away, and those with a player on board open their doors
+const HOLD_SECONDS = 20.0
+const BACKING_SPEED = 0.5
+# Free track that stays between two trains
+const GAP = 12.0
+# Dispatchers look this far ahead for oncoming trains and choose another track in time
+const DISPATCH = 700.0
+# Trains that backed away go on once this much track is free
+const FREE_TRACK = 200.0
 const HURRY_SECONDS = 5.0
 # Cars see a train in their street as places this far apart
 const PLACE_STEP = 3.0
@@ -102,8 +111,15 @@ var unseen = 0.0
 var closed = { }
 # Where those nodes are, each with the direction of the track
 var closed_places = [ ]
-# Cars in the same street brake for these places along the train
+# Cars in the same street brake for these places along all trains, each with the direction and speed of the train
 var street_places = [ ]
+# Places of the trains that players use or left behind, and how fast this train may go before them
+var others = { }
+var train_limit = INF
+# Seconds that the way has been blocked, and what the train does about it
+var held_seconds = 0.0
+var is_held = false
+var is_backing = false
 # Seconds since something blocked the track
 var waited = 0.0
 # Seconds that the train still ignores road users
@@ -174,18 +190,18 @@ func _process(delta):
 			start_train(pause)
 	else:
 		move_train(delta)
-	door_opening = move_toward(door_opening, 1.0 if dwell > CLOSING_SECONDS else 0.0, delta/DOOR_SECONDS)
+	door_opening = move_toward(door_opening, 1.0 if dwell > CLOSING_SECONDS or is_held else 0.0, delta/DOOR_SECONDS)
 	draw_train()
 	draw_doors()
 	update_sounds()
 	update_crossings(delta)
 	update_equipment(delta)
 
-# Trains that didn't leave yet get another route when the player went somewhere else, and arrive at the same time
+# Trains that didn't leave yet get another route when the player went somewhere else or another train takes the track, and arrive at the same time
 func check_plan():
 	var station = find_waiting_place()
 	var start = Vector2(route.points[0].x, route.points[0].z)
-	if (station != null and !stops.any(func(stop): return is_stop_near(stop, station.position, station.name))) or !get_parent().loaded_tiles().any(func(tile): return Rect2(tile.position.x, tile.position.z, osm.TILE_SIZE, osm.TILE_SIZE).grow(1.0).has_point(start)):
+	if (station != null and !stops.any(func(stop): return is_stop_near(stop, station.position, station.name))) or !get_parent().loaded_tiles().any(func(tile): return Rect2(tile.position.x, tile.position.z, osm.TILE_SIZE, osm.TILE_SIZE).grow(1.0).has_point(start)) or route.find_train(0.0, route.length(), find_planned(), osm.units_per_meter(int(map.y)), true) < INF:
 		var rest = -head/cruising_speed-WARNING
 		remove_train()
 		pause = rest
@@ -211,6 +227,8 @@ func start_train(rest: float):
 	var station = find_waiting_place()
 	if station != null:
 		rest = min(rest, WAITING_SECONDS)
+	var planned = find_planned()
+	var scale_factor = osm.units_per_meter(int(map.y))
 	for attempt in range(10):
 		var tile = tiles[random.randi()%tiles.size()]
 		var rails = tile.data.railways.rails.filter(is_used)
@@ -229,6 +247,8 @@ func start_train(rest: float):
 		for end in range(2):
 			extend_route(option, MAX_ROUTE)
 			option.reverse()
+		if option.find_train(0.0, option.length(), planned, scale_factor) < INF and !option.take_detour(get_parent().loaded_tiles(), 0.0, option.length(), option.length(), planned, scale_factor, is_used):
+			continue
 		var ends = [ option.points[0], option.points[-1] ]
 		if option.length() > MIN_ROUTE and ends.all(func(p): return Vector2(p.x-center.x, p.z-center.z).length() > HIDDEN_DISTANCE):
 			route = option
@@ -264,6 +284,10 @@ func make_train(rail, is_awaited: bool):
 	stops = [ ]
 	last_stop = -INF
 	dwell = 0.0
+	train_limit = INF
+	held_seconds = 0.0
+	is_held = false
+	is_backing = false
 	station_name = ""
 
 func remove_train():
@@ -283,7 +307,7 @@ func carries_people() -> bool:
 
 # Tells whether the doors are open
 func is_boarding() -> bool:
-	return route != null and dwell > 0.0 and carries_people()
+	return route != null and (dwell > 0.0 or is_held) and carries_people()
 
 # Lists the stations along some points with their name and their distance
 func near_stops(points: PackedVector3Array) -> Array:
@@ -379,6 +403,10 @@ func get_destination() -> String:
 
 # Returns two lines about the next station for people on board
 func get_notice() -> Array:
+	if is_held:
+		return [ "The track ahead is blocked", "Doors are open" ]
+	if held_seconds > 3.0:
+		return [ "The track ahead is blocked", "Waiting" ]
 	if dwell > 0.0:
 		return [ station_name if station_name != "" else "Station", "Doors close in %d s" % ceili(dwell-CLOSING_SECONDS) if dwell > CLOSING_SECONDS else "Doors close" ]
 	if stops.is_empty():
@@ -390,7 +418,63 @@ func get_notice() -> Array:
 func extend_route(option: Route, wanted_length: float):
 	option.extend(get_parent().loaded_tiles(), wanted_length, func(rail): return is_used(rail) and !option.visited.has(rail.id))
 
+# Lists where this train is, and the track that it needs to stop, for the other trains
+func get_places() -> Array:
+	if route == null or head < 0.0:
+		return [ ]
+	var braking = 0.5*speed*speed/BRAKING
+	return route.list_places(head-length-(braking if speed < 0.0 else 0.0), head+(braking if speed > 0.0 else 0.0), speed)
+
+func find_planned() -> Dictionary:
+	var places = [ ]
+	for train in get_tree().get_nodes_in_group(DRIVEN):
+		places.append_array(train.get_planned())
+	return Route.make_grid(places, osm.units_per_meter(int(map.y)))
+
+# Finds out how fast the train may go before others, and changes to a free track when one comes towards it
+func watch_trains():
+	var scale_factor = osm.units_per_meter(int(map.y))
+	var places = [ ]
+	for train in get_tree().get_nodes_in_group(DRIVEN):
+		places.append_array(train.get_places())
+	others = Route.make_grid(places, scale_factor)
+	var reach = 0.5*speed*speed/BRAKING+GAP+20.0
+	var end = head-length if is_backing else head
+	var at = route.find_train(end, end+(-reach if is_backing else reach), others, scale_factor)
+	train_limit = sqrt(2.0*BRAKING*max(0.0, abs(at-end)-GAP)) if at != INF else INF
+
+func dispatch():
+	var scale_factor = osm.units_per_meter(int(map.y))
+	var planned = find_planned()
+	if is_backing or route.find_train(head, head+DISPATCH, planned, scale_factor, true) == INF:
+		return
+	# Switches right in front of the train are too close
+	var after = head+0.5*speed*speed/BRAKING+5.0
+	if route.take_detour(get_parent().loaded_tiles(), after, DISPATCH, route.length(), planned, scale_factor, is_used):
+		stops = stops.filter(func(stop): return stop.nose < after)
+		find_stops()
+
+# Trains that wait for too long go back, and people on board may leave them
+func update_hold(delta, limit: float):
+	held_seconds = held_seconds+delta if limit < 0.5 and speed < 0.5 and !is_backing else 0.0
+	if is_held and limit > 2.0:
+		is_held = false
+		dwell = CLOSING_SECONDS
+	elif is_backing and route.find_train(head, head+FREE_TRACK, others, osm.units_per_meter(int(map.y))) == INF and find_gap() == INF:
+		is_backing = false
+	elif held_seconds > HOLD_SECONDS and head > 0.0:
+		if !has_passenger():
+			is_backing = true
+			is_held = false
+		elif !is_held:
+			is_held = true
+			open_sides = find_sides(head-0.5*length)
+
 func move_train(delta):
+	if head > 0.0 and Engine.get_process_frames()%6 == 0:
+		watch_trains()
+	if head > 0.0 and Engine.get_process_frames()%60 == 30:
+		dispatch()
 	# Tiles that load meanwhile make the route longer
 	if head > route.length()-300.0 and Engine.get_process_frames()%30 == 0:
 		extend_route(route, route.length()+osm.TILE_SIZE)
@@ -399,7 +483,17 @@ func move_train(delta):
 		dwell -= delta
 		speed = 0.0
 		return
-	var limit = min(cruising_speed, find_gap())
+	var limit = min(cruising_speed, find_gap(), train_limit)
+	update_hold(delta, limit)
+	if is_backing:
+		var tail = place_at(head-length-4.0)
+		var is_free = !get_parent().find_obstacles().any(func(obstacle): return !obstacle.is_train and obstacle.place.distance_to(tail) < 9.0)
+		speed = max(-min(BACKING_SPEED*cruising_speed, train_limit), speed-ACCELERATION*delta) if is_free else 0.0
+		head += speed*delta
+		unseen = 0.0 if cars.any(func(car): return car.get("is_visible", true)) else unseen+delta
+		if head < 0.0 or unseen > 10.0:
+			remove_train()
+		return
 	if has_passenger():
 		# Waits for more track instead of leaving the map with somebody on board
 		limit = min(limit, sqrt(2.0*STATION_BRAKING*max(0.0, route.length()-head-5.0)))
@@ -415,7 +509,7 @@ func move_train(delta):
 			limit = min(limit, max(1.5, sqrt(2.0*STATION_BRAKING*rest)))
 	waited = waited+delta if limit < 0.5 else 0.0
 	hurry = HURRY_SECONDS if waited > PATIENCE else hurry-delta
-	speed = move_toward(speed, limit, (1.4*BRAKING if limit < speed else ACCELERATION)*delta)
+	speed = min(move_toward(speed, limit, (1.4*BRAKING if limit < speed else ACCELERATION)*delta), train_limit)
 	head += speed*delta
 	unseen = 0.0 if head < 0.0 or cars.any(func(car): return car.get("is_visible", true)) else unseen+delta
 	if (head-length > route.length() or unseen > 10.0) and !has_passenger():
@@ -429,7 +523,7 @@ func find_gap() -> float:
 	var reach = 0.5*speed*speed/BRAKING+20.0
 	# People on a platform stand right beside the train
 	var person_distance = PERSON_SPACE*osm.units_per_meter(int(map.y))
-	var obstacles = get_parent().find_obstacles().map(func(obstacle): return [ obstacle.place, person_distance if obstacle.size.x < 1.0 else 4.2 ])
+	var obstacles = get_parent().find_obstacles().filter(func(obstacle): return !obstacle.is_train).map(func(obstacle): return [ obstacle.place, person_distance if obstacle.size.x < 1.0 else 4.2 ])
 	# Someone who can't get away must not stop the train forever
 	for user in get_parent().users if hurry <= 0.0 else [ ]:
 		obstacles.append([ user.middle(), USER_DISTANCE ])
@@ -463,7 +557,7 @@ func update_sounds():
 func update_crossings(delta):
 	var coming = [ ]
 	if route != null:
-		coming.append_array(find_closing(route, head-length-4.0, head+WARNING*cruising_speed))
+		coming.append_array(find_closing(route, head-length-4.0+min(speed, 0.0)*WARNING, head+(0.0 if is_backing else WARNING*cruising_speed)))
 	for train in get_tree().get_nodes_in_group(DRIVEN):
 		coming.append_array(train.get_closing())
 	var warned = { }
@@ -488,6 +582,9 @@ func place_at(distance: float) -> Vector3:
 func draw_train():
 	var counts = { }
 	street_places.clear()
+	for train in get_tree().get_nodes_in_group(DRIVEN):
+		if train.is_driven or train.speed != 0.0:
+			street_places.append_array(train.route.list_places(train.head-train.length, train.head, train.speed))
 	var tiles = get_parent().loaded_tiles() if route != null else [ ]
 	var scale_factor = osm.units_per_meter(int(map.y))
 	for car in cars:
@@ -511,7 +608,7 @@ func draw_train():
 		meshes[car.model].set_instance_custom_data(index, car.custom)
 		if kind in Railways.PASSENGER_KINDS:
 			for step in range(ceili(car.size/PLACE_STEP)+1):
-				street_places.append(middle+(step*PLACE_STEP-0.5*car.size)*direction)
+				street_places.append([ middle+(step*PLACE_STEP-0.5*car.size)*direction, speed*get_direction() ])
 	for model in Models.CARS:
 		meshes[model].visible_instance_count = counts.get(model, 0)
 
