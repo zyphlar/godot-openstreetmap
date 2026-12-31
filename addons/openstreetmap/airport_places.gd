@@ -1,6 +1,6 @@
 extends RefCounted
 
-# Finds the place for a biplane and a helicopter at every airport. Mapped parking positions come first, then aprons, the parking lots of small airfields and the grass beside the middle of a runway
+# Finds the places for a biplane, a jet and a helicopter at every airport. Mapped parking positions come first, then aprons, the parking lots of small airfields and the grass beside the middle of a runway
 
 const BuildingParts = preload("res://addons/openstreetmap/building_parts.gd")
 const Airfields = preload("res://addons/openstreetmap/airfields.gd")
@@ -18,6 +18,9 @@ const LOT_ROOM = 5.0
 const SPACING = 15.0
 const STEP = 9.0
 const RUNWAY_DISTANCE = 11.0
+# Jets have longer wings, and stand as close to the biplane as these allow
+const JET_ROOM = 9.0
+const JET_DISTANCES = [ 15.0, 20.0, 26.0, 34.0, 45.0, 60.0 ]
 # Aircraft only stand on the parking lots of airfields that are smaller than this
 const SMALL_AIRFIELD = 1500.0
 
@@ -30,6 +33,7 @@ static func build(map: Dictionary, neighbors: Array, size: float, scale_at: Call
 		var other = _find(neighbor, size, scale_at.call(neighbor.y))
 		if other.rank > own.rank or (other.rank == own.rank and hash([ neighbor.x, neighbor.y ]) > hash([ map.x, map.y ])):
 			return [ ]
+	_add_jet(own.places, map, size, scale_at.call(map.y))
 	for i in range(own.places.size()):
 		own.places[i].id = "%s/airport/%d/%d" % [ own.places[i].kind, map.x, map.y ]
 	return own.places
@@ -39,21 +43,7 @@ static func _find(map: Dictionary, size: float, scale: float) -> Dictionary:
 	var points = map.node_tags.keys().filter(func(id): return map.node_tags[id].has("aeroway"))
 	if aeroways.is_empty() and points.is_empty():
 		return { rank = NOTHING, places = [ ] }
-	var site = { rect = Rect2(Vector2.ZERO, size*Vector2.ONE), scale = scale, buildings = [ ], tower = null, hall = null }
-	for way in map.ways.values():
-		if way.refs.size() < 4 or way.refs[0] != way.refs[-1]:
-			continue
-		if way.tags.get("building", "no") != "no" or way.tags.get("aeroway", "") in HALLS:
-			site.buildings.append(_points(way.refs.slice(1), map.nodes))
-			if way.tags.get("building", "") in HALLS or way.tags.get("aeroway", "") in HALLS:
-				site.hall = Airfields.center_of(way.refs.slice(1), map.nodes)
-		if _is_tower(way.tags):
-			site.tower = Airfields.center_of(way.refs.slice(1), map.nodes)
-	for id in map.node_tags:
-		if _is_tower(map.node_tags[id]):
-			site.tower = map.nodes[id]
-	if site.tower != null and !site.rect.has_point(site.tower):
-		site.tower = null
+	var site = _find_site(map, size, scale)
 	var bonus = TOWER_BONUS if site.tower != null else 0
 	var stands = _find_stands(aeroways, points, map, site)
 	if stands.size() > 1:
@@ -88,6 +78,50 @@ static func _find(map: Dictionary, size: float, scale: float) -> Dictionary:
 			if site.rect.has_point(center) and _is_free(center, WING_ROOM, site):
 				return { rank = RUNWAY, places = [ { kind = "helicopter", position = center, direction = Vector2.UP } ] }
 	return { rank = NOTHING, places = [ ] }
+
+# Collects what matters for places on an airfield
+static func _find_site(map: Dictionary, size: float, scale: float) -> Dictionary:
+	var site = { rect = Rect2(Vector2.ZERO, size*Vector2.ONE), scale = scale, buildings = [ ], tower = null, hall = null }
+	for way in map.ways.values():
+		if way.refs.size() < 4 or way.refs[0] != way.refs[-1]:
+			continue
+		if way.tags.get("building", "no") != "no" or way.tags.get("aeroway", "") in HALLS:
+			site.buildings.append(_points(way.refs.slice(1), map.nodes))
+			if way.tags.get("building", "") in HALLS or way.tags.get("aeroway", "") in HALLS:
+				site.hall = Airfields.center_of(way.refs.slice(1), map.nodes)
+		if _is_tower(way.tags):
+			site.tower = Airfields.center_of(way.refs.slice(1), map.nodes)
+	for id in map.node_tags:
+		if _is_tower(map.node_tags[id]):
+			site.tower = map.nodes[id]
+	if site.tower != null and !site.rect.has_point(site.tower):
+		site.tower = null
+	return site
+
+# Adds a jet beside the biplane, on the same apron if there's room
+static func _add_jet(places: Array, map: Dictionary, size: float, scale: float):
+	var biplanes = places.filter(func(place): return place.kind == "biplane")
+	if biplanes.is_empty():
+		return
+	var biplane = biplanes[0]
+	var site = _find_site(map, size, scale)
+	var aprons = _rings(map, func(tags): return tags.get("aeroway", "") == "apron").filter(func(ring): return Geometry2D.is_point_in_polygon(biplane.position, ring))
+	var waters = _rings(map, func(tags): return tags.get("natural", "") == "water")
+	var runways = map.ways.values().filter(func(way): return way.tags.get("aeroway", "") == "runway" and way.refs.size() > 1)
+	for is_on_apron in [ true, false ] if !aprons.is_empty() else [ false ]:
+		for distance in JET_DISTANCES:
+			for i in range(16):
+				# Both sides come first, and places before and behind the biplane last
+				var angle = (1 if i%2 == 0 else -1)*(0.5*PI-(i/4)*PI/8*(1 if i%4 < 2 else -1))
+				var place = biplane.position+distance*scale*biplane.direction.rotated(angle)
+				if !site.rect.grow(-JET_ROOM*scale).has_point(place) or !_is_free(place, JET_ROOM, site) or places.any(func(other): return other.position.distance_to(place) < 0.95*SPACING*scale):
+					continue
+				if is_on_apron and !aprons.any(func(ring): return Geometry2D.is_point_in_polygon(place, ring)) or waters.any(func(ring): return Geometry2D.is_point_in_polygon(place, ring)):
+					continue
+				if runways.any(func(way): return range(way.refs.size()-1).any(func(j): return Geometry2D.get_closest_point_to_segment(place, map.nodes[way.refs[j]], map.nodes[way.refs[j+1]]).distance_to(place) < (0.5*Airfields.width_of(way.tags)+JET_ROOM)*scale)):
+					continue
+				places.append({ kind = "jet", position = place, direction = biplane.direction })
+				return
 
 static func _is_tower(tags: Dictionary) -> bool:
 	return "control_tower" in [ tags.get("aeroway", ""), tags.get("building", "") ] or tags.get("service", "") == "aircraft_control" or tags.get("tower:type", "") in TOWER_TYPES

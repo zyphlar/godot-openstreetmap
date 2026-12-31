@@ -1,13 +1,12 @@
 extends RigidBody3D
 
-# What the helicopter and the biplane share. The arrow keys steer and set the speed, and climb and descend change the height
+# What the helicopter and the planes share. The arrow keys steer and set the speed, and climb and descend change the height
 
 const Models = preload("res://openstreetmap_demos/aircraft/aircraft_models.gd")
 const FollowCamera = preload("res://openstreetmap_demos/car/follow_camera.gd")
 
 const Sounds = preload("res://openstreetmap_demos/aircraft/aircraft_sounds.gd")
 
-const MAX_HEIGHT = 900.0
 # Leaning and turning follow the controls this quickly
 const RESPONSE = 4.0
 # Nobody gets out higher than this above the ground
@@ -20,6 +19,7 @@ const HULL_SLOPE = 0.9
 
 # The map shows this
 var title = ""
+var max_height = 900.0
 # The driver node sets these
 var is_driven = false
 var map = null
@@ -78,6 +78,15 @@ func _process(delta):
 	spin = move_toward(spin, float(is_driven), 0.5*delta)
 	for blade in blades:
 		blade.rotate_object_local(blades[blade], 30.0*spin*delta)
+
+# Large aircraft need a camera farther away
+func set_view(height: float, distance: float, rise: float):
+	$cambase.position.y = height
+	var camera = $cambase/Camera
+	camera.position = Vector3(0, 0.6*rise, -distance)
+	camera.min_distance = 0.6*distance
+	camera.max_distance = 1.1*distance
+	camera.max_height = rise
 
 func can_leave() -> bool:
 	return get_height() < EXIT_HEIGHT and linear_velocity.length() < 4.0

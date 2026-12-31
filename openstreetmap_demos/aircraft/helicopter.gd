@@ -30,7 +30,7 @@ func _physics_process(delta):
 	var drive = Input.get_axis("ui_down", "ui_up")
 	var turn = Input.get_axis("ui_right", "ui_left")
 	var climb = get_climb()
-	if position.y > MAX_HEIGHT:
+	if position.y > max_height:
 		climb = min(climb, 0.0)
 	var is_landed = get_height() < 0.3 and climb <= 0
 	var yaw = get_yaw()

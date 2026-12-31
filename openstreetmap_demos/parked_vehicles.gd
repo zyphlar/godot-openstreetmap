@@ -6,7 +6,7 @@ const Driver = preload("res://openstreetmap_demos/driver.gd")
 const BikeRacks = preload("res://addons/openstreetmap/bike_racks.gd")
 const Car = preload("res://openstreetmap_demos/car/car_base.tscn")
 const KINDS = {
-	"helicopter": preload("res://openstreetmap_demos/aircraft/helicopter.gd"), "biplane": preload("res://openstreetmap_demos/aircraft/biplane.gd"),
+	"helicopter": preload("res://openstreetmap_demos/aircraft/helicopter.gd"), "biplane": preload("res://openstreetmap_demos/aircraft/biplane.gd"), "jet": preload("res://openstreetmap_demos/aircraft/jet.gd"),
 	"bicycle": preload("res://openstreetmap_demos/bicycle/bicycle.gd"), "train": preload("res://openstreetmap_demos/train/train.gd"),
 }
 const PAINTS = [ Color(0.75, 0.75, 0.74), Color(0.05, 0.05, 0.06), Color(0.35, 0.37, 0.4), Color(0.45, 0.04, 0.04), Color(0.05, 0.12, 0.32), Color(0.08, 0.2, 0.13), Color(0.6, 0.3, 0.06) ]
